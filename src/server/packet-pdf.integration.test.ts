@@ -55,9 +55,9 @@ function mediaBoxes(bytes: Uint8Array): string[] {
 	].map((m) => (m[1] as string).trim().replace(/\s+/g, " "));
 }
 
-// No database: this is about the blank's SHAPE. Every packet page is portrait
-// today, so the render-level test below cannot tell "copied the previous page's
-// orientation" from "always portrait". A landscape page can.
+// No database: this is about the blank's SHAPE, with the orientations
+// alternating so "copied the previous page's orientation" cannot be confused
+// with "always the same orientation".
 describe("duplex blanks copy the page before them (#1166)", () => {
 	it("a blank after a landscape page is landscape, after a portrait page portrait", async () => {
 		const pages = withDuplexBlanks([
@@ -113,6 +113,34 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 	it("prints three posters by default — three sheets of paper for the room", async () => {
 		const out = await renderPacketPdf(seed.meetingId, ["word-poster"], 3);
 		expect(pageCount(out?.bytes as Uint8Array)).toBe(3);
+	});
+
+	// The poster prints landscape in the packet, as it does from `/word`; the
+	// role sheets stay letter portrait.
+	it("prints the poster landscape and the role sheets portrait", async () => {
+		const out = await renderPacketPdf(
+			seed.meetingId,
+			["word-poster", "timer"],
+			2,
+		);
+		expect(mediaBoxes(out?.bytes as Uint8Array)).toEqual([
+			"0 0 792 612",
+			"0 0 792 612",
+			"0 0 612 792",
+		]);
+	});
+
+	// react-pdf flows overflow onto a new page. A 500-character definition (the
+	// column's cap) in wide glyphs spilled the poster onto a second sheet, so
+	// every copy printed as two and the page count lied.
+	it("keeps a poster with the longest allowed definition on one page", async () => {
+		await testDb
+			.update(meetings)
+			.set({ wodDefinition: "Mmmmmmm ".repeat(63).slice(0, 500) })
+			.where(eq(meetings.id, seed.meetingId));
+		const out = await renderPacketPdf(seed.meetingId, ["word-poster"], 3);
+		expect(pageCount(out?.bytes as Uint8Array)).toBe(3);
+		expect(out?.pages).toBe(3);
 	});
 
 	it("prints one sheet per selected role and nothing else", async () => {

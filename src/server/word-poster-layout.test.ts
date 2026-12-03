@@ -4,8 +4,7 @@
  * WHY THIS FILE EXISTS. `word-poster-layout.ts` is a second renderer for a
  * surface whose sizes are measured elsewhere: it takes `posterWordSize` /
  * `posterBodySize` out of `#/lib/word-poster` — px, derived against the HTML
- * poster's measure — and converts them to points on its own letter-portrait
- * page. That makes every size on this page a FUNCTION OF A CONSTANT IN ANOTHER
+ * poster's measure — and converts them to points on its own letter page. That makes every size on this page a FUNCTION OF A CONSTANT IN ANOTHER
  * MODULE, and until #718 nothing asserted the result.
  *
  * What that cost: #718 turned the HTML poster landscape, which moved
@@ -25,30 +24,38 @@
  * the implementation and cannot fail; these are the numbers `main` shipped
  * before #718, and they are what "the packet is unchanged" means.
  */
+import { Document, renderToBuffer } from "@react-pdf/renderer";
+import { createElement as h } from "react";
 import { describe, expect, it } from "vitest";
 import { pxToPt } from "#/lib/agenda-print-type";
 import { CONTENT_W, posterBodySize, posterWordSize } from "#/lib/word-poster";
 import {
 	buildWordPosterPage,
 	CONTENT_PT,
+	fitWordPosterScale,
+	pdfPageCount,
 	posterBodyPt,
 	posterWordPt,
 } from "./word-poster-layout";
 
 /**
- * What this page rendered on `main` immediately before #718, in points, for a
+ * What this page renders now that it is letter LANDSCAPE, in points, for a
  * short word. Recorded rather than derived — see the header.
  *
- * From `CONTENT_W = 704`, `posterWordSize("Apt") = 173`, `posterBodySize =
- * 32`, and the single converter `pxToPt(px) * (524 / (704 * 0.75))`.
+ * Word: `posterWordSize("Apt") = 233`px → 174.75pt, times the ratio of this
+ * page's 704pt measure to the poster's 708pt (`CONTENT_W = 944`px). Body: the
+ * 32px clamp → 24pt by the unit alone; the example is 0.82 of that.
+ *
+ * Before the packet's poster turned landscape it was portrait with a 524pt
+ * measure, and the word printed at 128.767pt. The body did not move.
  */
-const SHIPPED_BEFORE = {
-	word: 128.767,
-	definition: 23.818,
-	example: 19.531,
+const SHIPPED = {
+	word: 173.763,
+	definition: 24,
+	example: 19.68,
 };
 
-/** How far a size may drift and still count as "unchanged" for AC 3. */
+/** How far a size may drift from the recorded value. */
 const TOLERANCE = 0.01; // 1%
 
 function fontSizeOf(style: unknown): number | undefined {
@@ -128,24 +135,37 @@ describe("the packet poster's point sizes", () => {
 	});
 
 	/**
-	 * AC 3 OF #718: the meeting packet still prints letter portrait, UNCHANGED.
-	 * This is the line that says so in numbers.
+	 * The packet's poster is letter LANDSCAPE, like the one printed from
+	 * `/word`. This is the line that says what that page prints, in numbers.
 	 *
-	 * All three must hold. The word alone passed throughout the regression.
+	 * All three must hold. The word alone passed throughout #718's regression.
 	 */
-	it("matches what main shipped before the poster turned landscape", () => {
+	it("prints the recorded landscape sizes", () => {
 		const s = sizesFor("Apt");
-		for (const [key, before] of Object.entries(SHIPPED_BEFORE)) {
+		for (const [key, recorded] of Object.entries(SHIPPED)) {
 			const now = s[key as keyof typeof s] as number;
 			expect(
-				Math.abs(now / before - 1),
-				`the packet's ${key} is ${now?.toFixed(3)}pt against the ${before}pt ` +
-					"this page shipped before #718. The packet is a letter-PORTRAIT " +
-					"page and nothing about the HTML poster's orientation may move it — " +
-					"if CONTENT_W changed, the bug is in which converter this size uses " +
-					"(see word-poster-layout.ts), not in this number.",
+				Math.abs(now / recorded - 1),
+				`the packet's ${key} is ${now?.toFixed(3)}pt against the recorded ` +
+					`${recorded}pt. If CONTENT_W changed, the bug is in which converter ` +
+					"this size uses (see word-poster-layout.ts), not in this number.",
 			).toBeLessThan(TOLERANCE);
 		}
+	});
+
+	it("builds a letter landscape page", () => {
+		const page = buildWordPosterPage(
+			{
+				word: "Apt",
+				definition: null,
+				example: null,
+				clubName: "C",
+				dateLong: "D",
+			},
+			"k",
+		) as { props: { size?: string; orientation?: string } };
+		expect(page.props.size).toBe("LETTER");
+		expect(page.props.orientation).toBe("landscape");
 	});
 
 	/**
@@ -165,7 +185,7 @@ describe("the packet poster's point sizes", () => {
 		// out rather than compared to the implementation: this is the arithmetic
 		// the docblock claims, evaluated independently.
 		expect(posterWordPt(233)).toBeCloseTo((233 * CONTENT_PT) / CONTENT_W, 6);
-		expect(CONTENT_PT).toBe(524);
+		expect(CONTENT_PT).toBe(704);
 	});
 
 	/**
@@ -181,7 +201,7 @@ describe("the packet poster's point sizes", () => {
 	it("keeps the word at the same fraction of the measure across the turn", () => {
 		const fraction = posterWordSize("Apt") / CONTENT_W;
 		const before = 173 / 704;
-		// A RELATIVE tolerance, the same 1% AC 3 is held to, not a decimal-place
+		// A RELATIVE tolerance, the same 1% the recorded sizes are held to, not a decimal-place
 		// check: the two fractions are 24.57% and 24.68%, which differ by 0.44% of
 		// each other but by 0.001 absolutely — `toBeCloseTo(…, 3)` reads that as a
 		// failure and `(…, 2)` would pass the 23.31% the 220px ceiling produced.
@@ -190,7 +210,7 @@ describe("the packet poster's point sizes", () => {
 			Math.abs(fraction / before - 1),
 			`the ≤6 bucket occupies ${(fraction * 100).toFixed(2)}% of the poster's ` +
 				`measure against ${(before * 100).toFixed(2)}% before #718. The word's ` +
-				"size on the packet is that fraction of 524pt, so a re-derivation that " +
+				"size on the packet is that fraction of 704pt, so a re-derivation that " +
 				"moves it moves a page it has nothing to do with.",
 		).toBeLessThan(TOLERANCE);
 	});
@@ -213,4 +233,54 @@ describe("the packet poster's point sizes", () => {
 		expect(posterBodySize(long)).toBe(31); // 93/3, under the ceiling
 		expect(sizesFor(long).definition).toBe(pxToPt(31));
 	});
+});
+
+describe("fitWordPosterScale keeps the poster on one page", () => {
+	const base = {
+		clubName: "C".repeat(80),
+		dateLong: "Wednesday, September 30, 2026",
+	};
+
+	it("leaves an ordinary poster at full size", async () => {
+		expect(
+			await fitWordPosterScale({
+				...base,
+				word: "Ephemeral",
+				definition: "Lasting for a very short time; fleeting.",
+				example: null,
+			}),
+		).toBe(1);
+	});
+
+	// The widest content the columns allow. Each of these spilled onto a second
+	// (or third) page at scale 1 — measured before the fit existed.
+	const worst = [
+		["Apt", "W ".repeat(250), null],
+		["MMMMMM", "Mmmmmmm ".repeat(63).slice(0, 500), null],
+		[
+			"M".repeat(60),
+			"Mmmmmmm ".repeat(63).slice(0, 500),
+			"Mmmmmmm ".repeat(63).slice(0, 500),
+		],
+	] as const;
+	for (const [word, definition, example] of worst) {
+		it(`fits a ${word.length}-char word with a ${definition.length}-char definition${example ? " and example" : ""}`, async () => {
+			const fill = { ...base, word, definition, example };
+			const unfitted = await renderToBuffer(
+				h(Document, {}, buildWordPosterPage(fill, "k")) as Parameters<
+					typeof renderToBuffer
+				>[0],
+			);
+			// The fixture really overflows unfitted, or this proves nothing.
+			expect(pdfPageCount(new Uint8Array(unfitted))).toBeGreaterThan(1);
+			const scale = await fitWordPosterScale(fill);
+			expect(scale).toBeLessThan(1);
+			const fitted = await renderToBuffer(
+				h(Document, {}, buildWordPosterPage(fill, "k", scale)) as Parameters<
+					typeof renderToBuffer
+				>[0],
+			);
+			expect(pdfPageCount(new Uint8Array(fitted))).toBe(1);
+		});
+	}
 });

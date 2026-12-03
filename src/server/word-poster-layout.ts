@@ -46,7 +46,15 @@
  * `.ts` module, matching `role-sheet-layout.ts` and `minutes-pdf-logic.ts`.
  * No `#/db` import, so it never reaches the browser bundle.
  */
-import { Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import {
+	Document,
+	Image,
+	Page,
+	renderToBuffer,
+	StyleSheet,
+	Text,
+	View,
+} from "@react-pdf/renderer";
 import { createElement as h, type ReactNode } from "react";
 import { pxToPt } from "#/lib/agenda-print-type";
 import { TOASTMASTERS_DISCLAIMER } from "#/lib/brand";
@@ -58,10 +66,14 @@ import { CONTENT_W, posterBodySize, posterWordSize } from "#/lib/word-poster";
  * LETTER content width in points, at this page's horizontal padding.
  *
  * THIS PAGE'S OWN measure, and the only width this module is entitled to lay
- * out against. It is a property of the packet's letter-portrait page and its
- * 44pt padding — nothing about the HTML poster's sheet may move it.
+ * out against. It is a property of the packet's letter-LANDSCAPE page (792pt
+ * wide) and its 44pt padding — nothing about the HTML poster's sheet may move
+ * it. Landscape since the maintainer asked for the packet's poster to match the
+ * one printed from `/word`; before that it was portrait (612pt, a 524pt
+ * measure) and #718 had kept it so on purpose.
  */
-export const CONTENT_PT = 612 - 44 * 2;
+const PAGE_W_PT = 792;
+export const CONTENT_PT = PAGE_W_PT - 44 * 2;
 
 /**
  * A MEASURE-RELATIVE px size → pt on this page. For the word, and only the
@@ -71,7 +83,7 @@ export const CONTENT_PT = 612 - 44 * 2;
  * what is that fraction of MINE". Both `CONTENT_W` and `posterWordSize` move
  * together when the poster's sheet changes, so the quotient — and therefore
  * this page — does not: the ≤6 bucket was 173px of 704 (24.57%) portrait and is
- * 233px of 944 (24.68%) landscape, which lands 128.8pt and 129.3pt here.
+ * 233px of 944 (24.68%) landscape, which lands 172.9pt and 173.8pt here.
  *
  * The `* 0.75` converts `CONTENT_W` from px to pt so both sides of the ratio
  * are in the same unit.
@@ -158,6 +170,10 @@ export interface WordPosterFill {
 export function buildWordPosterPage(
 	fill: WordPosterFill,
 	reactKey: string,
+	/** Multiplies the word and body sizes. From `fitWordPosterScale`; 1 is the
+	 *  measured size, and anything less is only ever a long definition being
+	 *  kept on one sheet. */
+	scale = 1,
 ): ReactNode {
 	// Trimmed for sizing AND rendering, so padding can never widen the word —
 	// the same rule the HTML poster states. Capped on the way out because this
@@ -172,7 +188,10 @@ export function buildWordPosterPage(
 
 	return h(
 		Page,
-		{ key: reactKey, size: "LETTER", style: s.page },
+		// Landscape, like the HTML poster: one short word set as large as it will
+		// go wants the sheet's long edge. `withDuplexBlanks` reads `orientation`
+		// off these props, so a duplex blank behind a poster is landscape too.
+		{ key: reactKey, size: "LETTER", orientation: "landscape", style: s.page },
 		h(Text, { style: s.kicker }, "WORD OF THE DAY"),
 		h(
 			View,
@@ -181,7 +200,12 @@ export function buildWordPosterPage(
 			// it is ported as a fraction of this page's.
 			h(
 				Text,
-				{ style: [s.word, { fontSize: posterWordPt(posterWordSize(word)) }] },
+				{
+					style: [
+						s.word,
+						{ fontSize: posterWordPt(posterWordSize(word)) * scale },
+					],
+				},
 				word,
 			),
 			// Absolute: a legibility clamp, ported by the unit alone. Running this
@@ -190,7 +214,10 @@ export function buildWordPosterPage(
 				? h(
 						Text,
 						{
-							style: [s.body, { fontSize: posterBodyPt(posterBodySize(word)) }],
+							style: [
+								s.body,
+								{ fontSize: posterBodyPt(posterBodySize(word)) * scale },
+							],
 						},
 						def,
 					)
@@ -206,7 +233,7 @@ export function buildWordPosterPage(
 								{
 									// Absolute, like the definition it sits under — times the
 									// same 0.82 it always carried.
-									fontSize: posterBodyPt(posterBodySize(word)) * 0.82,
+									fontSize: posterBodyPt(posterBodySize(word)) * 0.82 * scale,
 									fontFamily: "Times-Italic",
 								},
 							],
@@ -229,4 +256,47 @@ export function buildWordPosterPage(
 			TOASTMASTERS_DISCLAIMER,
 		),
 	);
+}
+
+/**
+ * The scales `fitWordPosterScale` tries, largest first. The floor is what the
+ * longest content the columns allow (a 60-character word, a 500-character
+ * definition and a 500-character example, in the widest glyphs) needs to fit.
+ */
+export const POSTER_FIT_SCALES = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4] as const;
+
+/** Pages in a react-pdf buffer, read off the page tree's `/Count` — not by
+ *  counting `/Type /Page`, which a definition's own text could contain. */
+export function pdfPageCount(bytes: Uint8Array): number {
+	const m = /\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/s.exec(
+		Buffer.from(bytes).toString("latin1"),
+	);
+	return m ? Number(m[1]) : 0;
+}
+
+/**
+ * The largest scale at which this poster renders on ONE page.
+ *
+ * react-pdf flows overflowing text onto a new page rather than shrinking it,
+ * so a long definition used to print the poster across two sheets — already
+ * true on the portrait page, and more often on the landscape one, which is
+ * 180pt shorter. The sizes come from a table measured against the word alone,
+ * so nothing upstream knows how tall the definition makes the page.
+ *
+ * Measured by RENDERING the page, not by estimating glyph widths: the renderer
+ * is the only thing that knows where its lines break. Each try is one page;
+ * ordinary definitions fit at 1 and cost one render.
+ */
+export async function fitWordPosterScale(
+	fill: WordPosterFill,
+): Promise<number> {
+	for (const scale of POSTER_FIT_SCALES) {
+		const buf = await renderToBuffer(
+			h(Document, {}, buildWordPosterPage(fill, "fit", scale)) as Parameters<
+				typeof renderToBuffer
+			>[0],
+		);
+		if (pdfPageCount(new Uint8Array(buf)) <= 1) return scale;
+	}
+	return POSTER_FIT_SCALES[POSTER_FIT_SCALES.length - 1];
 }

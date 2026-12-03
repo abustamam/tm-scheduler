@@ -33,7 +33,11 @@ import {
 	RENDER_CAPS,
 } from "#/server/role-sheet-layout";
 import { loadRoleSheetFill } from "#/server/role-sheets-pdf-logic";
-import { buildWordPosterPage } from "#/server/word-poster-layout";
+import {
+	buildWordPosterPage,
+	fitWordPosterScale,
+	type WordPosterFill,
+} from "#/server/word-poster-layout";
 
 /**
  * WHAT BOUNDS THIS RENDER, since every page is laid out synchronously by
@@ -132,21 +136,19 @@ export async function renderPacketPdf(
 	const fill = await loadRoleSheetFill(meetingId);
 
 	const children = [];
-	if (wanted.has("word-poster")) {
+	if (wanted.has("word-poster") && copies > 0) {
+		const poster: WordPosterFill = {
+			word: fill.wod?.word ?? "",
+			definition: fill.wod?.note ?? null,
+			example: null,
+			clubName: fill.clubName,
+			dateLong: fill.date,
+			logoDataUri: fill.logoDataUri,
+		};
+		// Fitted once: every copy is the same page, so they share a scale.
+		const scale = await fitWordPosterScale(poster);
 		for (let i = 0; i < copies; i++) {
-			children.push(
-				buildWordPosterPage(
-					{
-						word: fill.wod?.word ?? "",
-						definition: fill.wod?.note ?? null,
-						example: null,
-						clubName: fill.clubName,
-						dateLong: fill.date,
-						logoDataUri: fill.logoDataUri,
-					},
-					`poster-${i}`,
-				),
-			);
+			children.push(buildWordPosterPage(poster, `poster-${i}`, scale));
 		}
 	}
 	for (const key of sheetKeys) {
