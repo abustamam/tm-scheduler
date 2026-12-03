@@ -58,6 +58,10 @@ import {
 	personalNudgeUrl,
 } from "#/lib/nudge";
 import type { ContactMethod } from "#/lib/preferred-contact";
+import {
+	DEFAULT_SPEECH_WINDOW,
+	speechWindowForProject,
+} from "#/lib/project-speech-windows";
 import { DUTY_TOAST_MS, roleFreedDutyText } from "#/lib/role-duty-copy";
 import { rolesGuideUrl } from "#/lib/role-guide";
 import { speechWindow, speechWindowInputError } from "#/lib/speech-window";
@@ -1205,6 +1209,8 @@ function ClaimSheet({
 	const [submitting, setSubmitting] = useState(false);
 	const [projectId, setProjectId] = useState<string | null>(null);
 	const [openedFor, setOpenedFor] = useState<string | null>(null);
+	const [minText, setMinText] = useState(String(DEFAULT_SPEECH_WINDOW.min));
+	const [maxText, setMaxText] = useState(String(DEFAULT_SPEECH_WINDOW.max));
 	const paths = useProjectOptions(claimantMemberId, slot !== null);
 
 	// A claim sheet always starts blank — abandoning one slot's pick must not
@@ -1218,6 +1224,18 @@ function ClaimSheet({
 	if (openSlotId !== openedFor) {
 		setOpenedFor(openSlotId);
 		setProjectId(null);
+		setMinText(String(DEFAULT_SPEECH_WINDOW.min));
+		setMaxText(String(DEFAULT_SPEECH_WINDOW.max));
+	}
+	// Picking (or clearing) a project re-fills the window; still editable (#1674).
+	function pickProject(id: string | null) {
+		setProjectId(id);
+		let name: string | null = null;
+		for (const path of paths)
+			for (const p of path.projects) if (p.id === id) name = p.name;
+		const w = speechWindowForProject(name);
+		setMinText(String(w.min));
+		setMaxText(String(w.max));
 	}
 
 	async function claimNonSpeaker() {
@@ -1310,7 +1328,7 @@ function ClaimSheet({
 						<ProjectPicker
 							paths={paths}
 							value={projectId}
-							onChange={setProjectId}
+							onChange={pickProject}
 							fallback={{
 								pathwayPath: null,
 								projectName: null,
@@ -1326,6 +1344,8 @@ function ClaimSheet({
 									type="number"
 									inputMode="numeric"
 									min={1}
+									value={minText}
+									onChange={(e) => setMinText(e.target.value)}
 									placeholder="4"
 								/>
 							</div>
@@ -1337,6 +1357,8 @@ function ClaimSheet({
 									type="number"
 									inputMode="numeric"
 									min={1}
+									value={maxText}
+									onChange={(e) => setMaxText(e.target.value)}
 									placeholder="6"
 								/>
 							</div>

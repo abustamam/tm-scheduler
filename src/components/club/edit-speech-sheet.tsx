@@ -17,6 +17,7 @@ import {
 } from "#/components/ui/sheet";
 import { Textarea } from "#/components/ui/textarea";
 import { showWriteError } from "#/components/write-error-toast";
+import { speechWindowForProject } from "#/lib/project-speech-windows";
 import { SPEAKER_LIMITS } from "#/lib/speaker-limits";
 import { speechWindowInputError } from "#/lib/speech-window";
 import { updateSpeakerDetails } from "#/server/slots";
@@ -101,6 +102,8 @@ export function EditSpeechSheet({
 	const [earlierYear, setEarlierYear] = useState("");
 	const [monthChoice, setMonthChoice] = useState("");
 	const [confirmingDelete, setConfirmingDelete] = useState(false);
+	const [minText, setMinText] = useState("");
+	const [maxText, setMaxText] = useState("");
 	const paths = useProjectOptions(slot?.assigneeId ?? null, slot !== null);
 
 	// Re-seed from the slot each time the sheet opens on a different speech. The
@@ -122,6 +125,20 @@ export function EditSpeechSheet({
 			slot?.past?.deliveredMonth ? String(slot.past.deliveredMonth) : "",
 		);
 		setConfirmingDelete(false);
+		// A stored window wins; otherwise the project's own, else 5-7 (#1674).
+		const hasWindow = slot?.minMinutes != null || slot?.maxMinutes != null;
+		const w = speechWindowForProject(slot?.projectName);
+		setMinText(String(hasWindow ? (slot?.minMinutes ?? "") : w.min));
+		setMaxText(String(hasWindow ? (slot?.maxMinutes ?? "") : w.max));
+	}
+	function pickProject(id: string | null) {
+		setProjectId(id);
+		let name: string | null = null;
+		for (const path of paths)
+			for (const p of path.projects) if (p.id === id) name = p.name;
+		const w = speechWindowForProject(name);
+		setMinText(String(w.min));
+		setMaxText(String(w.max));
 	}
 	const thisYear = new Date().getFullYear();
 	const yearOptions: number[] = [];
@@ -289,7 +306,7 @@ export function EditSpeechSheet({
 						<ProjectPicker
 							paths={paths}
 							value={projectId}
-							onChange={setProjectId}
+							onChange={pickProject}
 							fallback={{
 								pathwayPath: slot.pathwayPath,
 								projectName: slot.projectName,
@@ -376,7 +393,8 @@ export function EditSpeechSheet({
 									type="number"
 									inputMode="numeric"
 									min={1}
-									defaultValue={slot.minMinutes ?? ""}
+									value={minText}
+									onChange={(e) => setMinText(e.target.value)}
 									placeholder="4"
 								/>
 							</div>
@@ -388,7 +406,8 @@ export function EditSpeechSheet({
 									type="number"
 									inputMode="numeric"
 									min={1}
-									defaultValue={slot.maxMinutes ?? ""}
+									value={maxText}
+									onChange={(e) => setMaxText(e.target.value)}
 									placeholder="6"
 								/>
 							</div>

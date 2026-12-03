@@ -1,6 +1,7 @@
 // Speaker-slot management DB logic, split out from `slots.ts` (a createServerFn
 // module the guard test forbids from exporting db-touching functions).
 // Integration-testable by mocking `#/db`.
+
 import {
 	and,
 	eq,
@@ -36,6 +37,7 @@ import {
 	type SpeakerEvaluatorRoles,
 } from "#/lib/meeting-roles";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
+import { speechWindowForProject } from "#/lib/project-speech-windows";
 import { isRealSpeechTitle, TBA_SPEECH_TITLE } from "#/lib/speech-title";
 import {
 	isConnectorSelf,
@@ -1425,7 +1427,17 @@ export async function applyProjectDisplay(
 	// Through `conn`, never the pool (#1005): both callers run inside the
 	// claim / speech-edit transaction, which already holds a pool connection.
 	const display = await resolveProjectDisplay(content.projectId, conn);
-	return { ...content, ...display };
+	// A picked project with NO typed window gets the project's own (#1674). Only
+	// when BOTH ends are null: a typed pair, or a lone typed end, is never touched.
+	const window =
+		content.minMinutes === null && content.maxMinutes === null
+			? speechWindowForProject(display.projectName)
+			: null;
+	return {
+		...content,
+		...display,
+		...(window ? { minMinutes: window.min, maxMinutes: window.max } : {}),
+	};
 }
 
 /** Who owns a new speech (#1518): the slot holder's Person, or the guest. */
