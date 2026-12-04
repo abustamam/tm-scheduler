@@ -23,7 +23,6 @@ import {
 	roleSlots,
 } from "#/db/schema";
 import { roleFreedDutyText } from "#/lib/role-duty-copy";
-import { SIGN_IN_REQUIRED_MESSAGE } from "#/lib/write-proof";
 import {
 	cleanup,
 	hasTestDb,
@@ -80,7 +79,9 @@ const { declinePlannedAttendance } = await import(
 	"#/server/attendance-decline-logic"
 );
 const { SELF_ONLY_MESSAGE } = await import("#/server/attendance-actor-logic");
-const { confirmSlotCore } = await import("#/server/slots-logic");
+const { confirmSlotCore, NOT_THE_SLOT_HOLDER_MESSAGE } = await import(
+	"#/server/slots-logic"
+);
 const { lockMemberAttendance } = await import("#/server/attendance-plan-logic");
 
 const seeded: SeededClub[] = [];
@@ -474,21 +475,15 @@ describe.skipIf(!hasTestDb)("set_my_attendance (#1283)", () => {
 		expect(held).toHaveLength(1);
 	});
 
-	// Card: protects=AC5, the confirm gate refuses a connector proof;
-	// fails_when=confirming a held role accepts it; no_claim=voting, ballot and
-	// minutes are pinned by the guard test, not executed here.
-	it("slot confirm refuses a connector proof that would otherwise confirm", async () => {
+	// Card: protects=#1673, the confirm gate admits a connector proof ONLY for the
+	// holder (selfMemberId equals the slot's holder) and records it as
+	// proof/via "connector"; a connector proof naming a member who does not hold
+	// the slot is refused with NOT_THE_SLOT_HOLDER_MESSAGE; fails_when=the holder
+	// equality is removed, or the activity row loses proof/via; no_claim=voting,
+	// ballot and minutes are pinned by the guard test, not executed here.
+	it("slot confirm admits a connector proof for the holder only", async () => {
 		const s = await club();
 		const slotId = await holdSeededTimer(s);
-		// The holder, signed in, naming themselves: every other gate passes.
-		const same = {
-			slotId,
-			sessionUserId: s.memberUserId,
-			selfMemberId: s.memberId,
-		};
-		await expect(
-			confirmSlotCore({ ...same, proof: "connector" }),
-		).rejects.toThrow(SIGN_IN_REQUIRED_MESSAGE);
 		const statusOf = async () =>
 			(
 				await testDb
@@ -496,11 +491,54 @@ describe.skipIf(!hasTestDb)("set_my_attendance (#1283)", () => {
 					.from(roleSlots)
 					.where(eq(roleSlots.id, slotId))
 			)[0]?.status;
+		// A foreign member (the club's admin, not the holder) with a connector proof.
+		await expect(
+			confirmSlotCore({
+				slotId,
+				sessionUserId: null,
+				selfMemberId: s.adminMemberId,
+				proof: "connector",
+			}),
+		).rejects.toThrow(NOT_THE_SLOT_HOLDER_MESSAGE);
 		expect(await statusOf()).toBe("claimed");
-		// The control: the same call with a session proof confirms, so the refusal
-		// above is the connector's and nothing else's.
-		await confirmSlotCore({ ...same, proof: "session" });
+		// The holder's own connector call confirms.
+		await confirmSlotCore({
+			slotId,
+			sessionUserId: null,
+			selfMemberId: s.memberId,
+			proof: "connector",
+		});
 		expect(await statusOf()).toBe("confirmed");
+		const [row] = await testDb
+			.select({ detail: activityLog.detail })
+			.from(activityLog)
+			.where(
+				and(eq(activityLog.targetId, slotId), eq(activityLog.action, "claim")),
+			);
+		expect(row?.detail).toMatchObject({
+			confirmed: true,
+			grantedVia: "self",
+			proof: "connector",
+			via: "connector",
+		});
+	});
+
+	// The control: a session proof confirms the same slot, so the connector case
+	// above is not passing for a reason that has nothing to do with the proof.
+	it("slot confirm with a session proof still confirms (control)", async () => {
+		const s = await club();
+		const slotId = await holdSeededTimer(s);
+		await confirmSlotCore({
+			slotId,
+			sessionUserId: s.memberUserId,
+			selfMemberId: s.memberId,
+			proof: "session",
+		});
+		const [row] = await testDb
+			.select({ status: roleSlots.status })
+			.from(roleSlots)
+			.where(eq(roleSlots.id, slotId));
+		expect(row?.status).toBe("confirmed");
 	});
 
 	// Card: protects=the not-coming apply is ONE transaction: a failure after the

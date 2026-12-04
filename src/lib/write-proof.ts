@@ -51,10 +51,13 @@
  * `connector` (#1283): the actor id is the token owner's OWN active membership in
  * the meeting's club, resolved by `authorizeTokenForMeeting` from a verified
  * `tmk_` or OAuth credential. It is accepted ONLY where actor === subject
- * ({@link isConnectorSelf}); the session-only rulings (votes, ballots, slot
- * confirm, minutes) never admit it. One exception: `release_my_role`'s hand-off
- * calls `reassignSlotCore` with `connector` where the subject is the recipient
- * (maintainer decision 2026-11-09, #1568).
+ * ({@link isConnectorSelf}); the session-only rulings (votes, ballots,
+ * minutes) never admit it. Two exceptions: `release_my_role`'s hand-off calls
+ * `reassignSlotCore` with `connector` where the subject is the recipient
+ * (maintainer decision 2026-11-09, #1568), and slot confirm (#1673, reversing
+ * #1283 for confirm only) admits it on the holder arm when the token's member IS
+ * the slot's holder, and on the officer arm with the branded
+ * {@link ConnectorOfficerActor}, re-verified against the slot's own club.
  */
 export type WriteProof = "session" | "asserted" | "connector";
 

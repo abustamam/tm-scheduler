@@ -13,13 +13,14 @@ vi.mock("#/db", () => ({ db: {} }));
 const { MCP_TOOLS } = await import("#/server/mcp/tools");
 
 describe("MCP tool audiences (#1281)", () => {
-	it("exactly the thirteen member tools", () => {
+	it("exactly the fourteen member tools", () => {
 		expect(
 			MCP_TOOLS.filter((t) => t.audience === "member")
 				.map((t) => t.name)
 				.sort(),
 		).toEqual([
 			"claim_open_role",
+			"confirm_my_role",
 			"edit_meeting",
 			"edit_speaker_slots",
 			"get_my_feedback",

@@ -202,6 +202,8 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"cancel_meeting",
 			"claim_open_role",
 			"complete_meeting",
+			"confirm_my_role",
+			"confirm_roles",
 			"convert_guest",
 			"create_meetings",
 			"delete_agenda_template",
@@ -754,6 +756,16 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			toolsCall("release_my_role", {
 				meetingId: seed.meetingId,
 				role: "Toastmaster",
+			}),
+			// Preview only: the caller's own role / a named member's role, never a
+			// guest row.
+			toolsCall("confirm_my_role", {
+				meetingId: seed.meetingId,
+				role: "Toastmaster",
+			}),
+			toolsCall("confirm_roles", {
+				meetingId: seed.meetingId,
+				items: [{ memberId: seed.memberId, role: "Toastmaster" }],
 			}),
 			// #1571. Preview only: the caller's own speaker slot, never a guest row.
 			toolsCall("set_my_speech_details", {

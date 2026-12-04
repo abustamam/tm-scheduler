@@ -526,18 +526,16 @@ export const PARITY_ROWS: ParityRow[] = [
 	// app lets any signed-in member release or reassign any role, the connector
 	// tool acts only on a slot the token owner holds. Others stay `assign_roles`.
 	row("slots", "releaseSlot", "member", { tool: "release_my_role" }),
+	// Holder: `confirm_my_role` (token owner holds the slot). Officer relay:
+	// `confirm_roles` (#1673, reversing #1283's session-only ruling for confirm).
 	row("slots", "confirmSlot", "member", {
-		notOnConnector: {
-			category: "session-bound ruling",
-			reason:
-				"confirmSlotCore refuses a connector proof on purpose (#1283): confirming a held role needs a session bound to the holder",
-		},
+		tool: ["confirm_my_role", "confirm_roles"],
 	}),
 	row("slots", "unconfirmSlot", "admin", {
 		notOnConnector: {
 			category: "session-bound ruling",
 			reason:
-				"pairs with confirmSlot, which stays off the connector (#1283, 2026-11-09)",
+				"un-confirming is a session-bound ruling not yet on the connector (confirm is: #1673)",
 		},
 	}),
 	row("slots", "reassignSlot", "member", { tool: "release_my_role" }),

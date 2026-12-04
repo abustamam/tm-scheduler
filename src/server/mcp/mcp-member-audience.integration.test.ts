@@ -119,6 +119,12 @@ function officerInputs(
 			meetingId: s.meetingId,
 			operations: [{ op: "add", role: "Timer" }],
 		},
+		// #1673: a preview naming a member's role; an officer is served, a member
+		// is refused with NOT_OFFICER_MESSAGE by the sweep below.
+		confirm_roles: {
+			meetingId: s.meetingId,
+			items: [{ slotId: s.slotId }],
+		},
 		find_people: { clubId: s.clubId },
 		list_agenda_templates: { clubId: s.clubId },
 		apply_agenda_template: { meetingId: s.meetingId, templateId: null },
@@ -196,7 +202,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(34);
+		expect(OFFICER_TOOLS).toHaveLength(35);
 	});
 
 	it.each(

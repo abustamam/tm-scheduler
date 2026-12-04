@@ -3,12 +3,12 @@
  * admitted by the self-only seams and by NOTHING that rules on someone else.
  *
  * Card: protects=the session-only rulings stay session-only: ballot-session
- * voter, voting, minutes and the slot-confirm gate (`sessionIsHolder`) never
+ * voter, voting, minutes and the slot-confirm session gate (`sessionIsHolder`) never
  * mention `connector`; fails_when=a later change lets `connector` into any of
  * them (the mutation check inserts the word into one) or one of the files or
  * the function is renamed away so the check scans nothing;
  * no_claim=a lexical grep: it does not prove those paths REFUSE a connector
- * proof at runtime (the confirm case does, in `set-my-attendance.integration`),
+ * proof at runtime (the foreign-member confirm case does, in `set-my-attendance.integration`; the officer case in `confirm-roles.integration`),
  * and a rename of the proof string would slip past it, which the exhaustive
  * `WriteProof` union in typecheck covers.
  *
@@ -57,6 +57,15 @@ describe("the connector proof stays out of session-only rulings (#1283)", () => 
 		const body = functionSource(src, "sessionIsHolder");
 		expect(body).toContain("resolveWriteActorWithProof");
 		expect(body).not.toMatch(/connector/i);
+	});
+
+	it("resolveConfirmGrant, the confirm gate (#1673), admits connector only through the branded officer actor", () => {
+		const src = readSource(resolve(SERVER, "slots-logic.ts"));
+		const body = functionSource(src, "resolveConfirmGrant");
+		expect(body).toMatch(/connector/);
+		expect(body).toContain("isConnectorOfficer(");
+		expect(body).toContain("isEffectiveAdmin(");
+		expect(body).toContain("eq(members.clubId, slot.clubId)");
 	});
 
 	it("claimSlotCore, the self-claim, is where slots-logic may use it", () => {
