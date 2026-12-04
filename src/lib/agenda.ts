@@ -143,6 +143,11 @@ export type RosterEntry = {
 	 *  the sheet that prints it owes the reader the (V) key. Carried from the
 	 *  slot, never read back off `name`. Absent (not `false`) otherwise. */
 	visiting?: true;
+	/** Set only on the FIRST entry of the interleaved speaker/evaluator block
+	 *  (`buildRosterEntries`). The grid starts a fresh row there when the entry
+	 *  would otherwise land in the right column, so every Speaker N sits in the
+	 *  left column beside its Evaluator N. */
+	pairBlockStart?: true;
 };
 
 /** Subtle marker appended to a guest assignee's name everywhere it renders
@@ -271,9 +276,11 @@ function collapsedRosterEntry(
  * their GE as an evaluator. When there is no speaker or no such evaluator, the
  * roster is returned in its original order.
  *
- * Assumes the roles before the speaker block fill whole rows (the standard
- * template has two leadership roles), so the interleaved pairs start in the
- * left column and each speaker/evaluator pair shares a row.
+ * The roles before the speaker block need not fill whole rows: the first
+ * interleaved entry carries `pairBlockStart`, and `rosterGridPositions` breaks
+ * to a new row there when it would land in the right column (leaving one empty
+ * cell). Every pair then starts in the left column and shares a row, however
+ * many roles precede the speakers.
  *
  * An UNORDERED role (#624) is one entry, not one per slot: it is collapsed
  * FIRST, carried by its first slot so it keeps the role's position, and the
@@ -355,6 +362,8 @@ export function buildRosterEntries<T extends RosterSlot>(
 		if (sp) interleaved.push(sp.entry);
 		if (ev) interleaved.push(ev.entry);
 	}
+	// Copy, not mutate: the entry object is also what the early returns hand out.
+	interleaved[0] = { ...interleaved[0], pairBlockStart: true };
 
 	// Emit the interleaved block where the speaker block starts; drop the
 	// speaker and paired-evaluator slots from their original spots.
@@ -395,16 +404,24 @@ export type RosterGridPosition = {
  * entry occupies (the boxed variant tints the right one) and which cells have
  * nothing beneath them (`lastInColumn` — those draw no bottom rule, the frame
  * closes them): "odd index" and "the last two entries" stopped meaning those
- * things the moment a cell could span. A collapsed entry with one holder, or
+ * things the moment a cell could span. An entry marked `pairBlockStart` also
+ * starts a fresh row from the right column, leaving the left cell's neighbour
+ * empty. A collapsed entry with one holder, or
  * none, is an ordinary cell — "Faisal Ali and — open —" fits half a row.
  */
 export function rosterGridPositions(
-	entries: readonly { holderCount?: number }[],
+	entries: readonly { holderCount?: number; pairBlockStart?: true }[],
 ): RosterGridPosition[] {
 	const placed: Omit<RosterGridPosition, "lastInColumn">[] = [];
 	let row = 0;
 	let col: 0 | 1 = 0;
 	for (const e of entries) {
+		// The paired speaker/evaluator block must start in the left column, or
+		// every pair straddles a row. Same row break a wide entry makes.
+		if (e.pairBlockStart && col === 1) {
+			row++;
+			col = 0;
+		}
 		if ((e.holderCount ?? 0) > 1) {
 			if (col === 1) {
 				row++;

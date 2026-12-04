@@ -74,7 +74,7 @@ describe("buildRosterEntries", () => {
 			rosterSlot("Evaluator", 0, "evaluator", false, "Sudheer Isanaka"),
 		];
 		expect(buildRosterEntries(slots)).toEqual([
-			{ label: "Speaker", name: "Jagpal Singh" },
+			{ label: "Speaker", name: "Jagpal Singh", pairBlockStart: true },
 			{ label: "Evaluator", name: "Sudheer Isanaka" },
 		]);
 	});
@@ -883,6 +883,83 @@ describe("buildRosterEntries — an unordered role collapses into one entry (#62
 				holderCount: 2,
 			},
 			{ label: "Contestant 1", name: "B1" },
+		]);
+	});
+});
+
+describe("speaker/evaluator pairs share a row whatever precedes them", () => {
+	const speakerBlock = [
+		rosterSlot("Speaker", 0, "speaker", true),
+		rosterSlot("Speaker", 1, "speaker", true),
+		rosterSlot("Evaluator", 0, "evaluator"),
+		rosterSlot("Evaluator", 1, "evaluator"),
+	];
+	const layout = (before: string[], after: string[]) => {
+		const slots = [
+			...before.map((n) => rosterSlot(n, 0, "leadership")),
+			...speakerBlock,
+			...after.map((n) => rosterSlot(n, 0, "functionary")),
+		];
+		const entries = buildRosterEntries(slots);
+		const pos = rosterGridPositions(entries);
+		return Object.fromEntries(
+			entries.map((e, i) => [e.label, pos[i] as (typeof pos)[number]]),
+		);
+	};
+
+	it("three roles before the speakers: each Speaker N / Evaluator N pair is one row, speaker left", () => {
+		const p = layout(
+			["Toastmaster", "General Evaluator", "Table Topics Master"],
+			["Timer", "Ah-Counter", "Grammarian", "Vote Counter"],
+		);
+		for (const n of [1, 2]) {
+			const sp = p[`Speaker ${n}`];
+			const ev = p[`Evaluator ${n}`];
+			expect(sp?.col).toBe(0);
+			expect(ev?.col).toBe(1);
+			expect(sp?.row).toBe(ev?.row);
+		}
+		// The gap: Speaker 1 starts the row after the third role's row.
+		expect(p["Table Topics Master"]?.row).toBe(1);
+		expect(p["Speaker 1"]?.row).toBe(2);
+	});
+
+	it("an even number of roles before the speakers lays out exactly as before (no gap)", () => {
+		const p = layout(["Toastmaster", "Table Topics Master"], ["Timer"]);
+		expect(p["Speaker 1"]).toMatchObject({ row: 1, col: 0 });
+		expect(p["Evaluator 1"]).toMatchObject({ row: 1, col: 1 });
+		expect(p["Speaker 2"]).toMatchObject({ row: 2, col: 0 });
+		expect(p.Timer).toMatchObject({ row: 3, col: 0 });
+	});
+
+	it("the cell above the gap keeps lastInColumn false while the block continues", () => {
+		const p = layout(["A", "B", "C"], []);
+		expect(p.C?.lastInColumn).toBe(false);
+		expect(p["Evaluator 2"]?.lastInColumn).toBe(true);
+	});
+});
+
+describe("rosterGridPositions — pairBlockStart", () => {
+	it("breaks to a new row from the right column, and not from the left", () => {
+		expect(
+			rosterGridPositions([{}, { pairBlockStart: true }, {}]).map((p) => [
+				p.row,
+				p.col,
+			]),
+		).toEqual([
+			[0, 0],
+			[1, 0],
+			[1, 1],
+		]);
+		expect(
+			rosterGridPositions([{}, {}, { pairBlockStart: true }]).map((p) => [
+				p.row,
+				p.col,
+			]),
+		).toEqual([
+			[0, 0],
+			[0, 1],
+			[1, 0],
 		]);
 	});
 });

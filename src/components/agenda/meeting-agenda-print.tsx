@@ -340,6 +340,27 @@ function isHighlighted(row: RoleIdentified): boolean {
 		: row.who.toLowerCase().startsWith("speaker");
 }
 
+/** A dotted leader between a role label and the name beside it. The label sat
+ *  at one edge and the name at the other with nothing joining them, so a name
+ *  at the right of one column read as belonging to the label that starts the
+ *  next column or, on the editorial rail, the roles column beside it. An empty
+ *  flex child with a bottom border sits on the row's BASELINE (`alignItems:
+ *  "baseline"` on the row), so the dots run along the text's own line. */
+function Leader() {
+	return (
+		<span
+			aria-hidden="true"
+			data-leader=""
+			style={{
+				flex: 1,
+				minWidth: 8,
+				margin: "0 6px",
+				borderBottom: "1px dotted rgba(23,58,64,.35)",
+			}}
+		/>
+	);
+}
+
 /** The "Meeting Roles" roster, either boxed (grid/timing) or plain (editorial/spacious). */
 function RolesRoster({
 	roles,
@@ -360,12 +381,14 @@ function RolesRoster({
 	// with no wide entry, odd counts included — this must not restyle the
 	// ordinary agenda every club prints.
 	const positions = rosterGridPositions(roles);
+	const hasLeader = (r: AgendaRoleEntry) =>
+		!(r.holders && r.holders.length > 1);
 	return (
 		<div
 			style={{
 				display: "grid",
 				gridTemplateColumns: "1fr 1fr",
-				columnGap: large ? 34 : 12,
+				columnGap: large ? 34 : boxed ? 12 : 26,
 				...(boxed && {
 					border: "1px solid rgba(23,58,64,.12)",
 					borderRadius: 10,
@@ -398,14 +421,21 @@ function RolesRoster({
 						style={{
 							display: "flex",
 							justifyContent: "space-between",
-							alignItems: large ? "baseline" : "center",
+							alignItems: large || hasLeader(r) ? "baseline" : "center",
 							padding: boxed ? "6px 14px" : large ? "9px 0" : "3px 0",
 							borderBottom:
 								boxed && pos.lastInColumn
 									? undefined
 									: "1px solid rgba(23,58,64,.09)",
 							background: boxed && pos.col === 1 ? "#fafdfb" : undefined,
-							gridColumn: pos.wide ? "1 / -1" : undefined,
+							// An explicit column on the pair block's first entry is what
+							// makes the browser's auto-placement break to a new row, in
+							// step with `rosterGridPositions`.
+							gridColumn: pos.wide
+								? "1 / -1"
+								: r.pairBlockStart
+									? "1"
+									: undefined,
 						}}
 					>
 						<span
@@ -420,6 +450,7 @@ function RolesRoster({
 						>
 							{r.label}
 						</span>
+						{hasLeader(r) ? <Leader /> : null}
 						{r.holders && r.holders.length > 1 ? (
 							// Two to a row, not a sentence. Joined as prose, seven
 							// contestants wrapped mid-list across the full sheet width and
@@ -1296,7 +1327,7 @@ function EditorialLayout({
 			<div
 				style={{
 					display: "flex",
-					gap: 22,
+					gap: 30,
 					padding: "14px 38px 0",
 					flex: compact ? "none" : 1,
 				}}
@@ -1312,7 +1343,7 @@ function EditorialLayout({
 										key={o.office + o.name}
 										style={{
 											display: "flex",
-											justifyContent: "space-between",
+											alignItems: "baseline",
 											padding: "4.5px 0",
 											borderBottom:
 												i < officers.length - 1
@@ -1332,6 +1363,7 @@ function EditorialLayout({
 										>
 											{o.office}
 										</span>
+										<Leader />
 										<span style={{ fontSize: 10.5, fontWeight: 600 }}>
 											{o.name}
 										</span>
