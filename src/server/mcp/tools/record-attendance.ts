@@ -49,16 +49,9 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
-import {
-	meetingAttendance,
-	meetings,
-	members,
-	officerTerms,
-	people,
-} from "#/db/schema";
+import { meetingAttendance, members, officerTerms, people } from "#/db/schema";
 import {
 	ATTENDANCE_MODES,
-	availableAttendanceModes,
 	ONLINE_UNAVAILABLE_MESSAGE,
 } from "#/lib/attendance-mode";
 import { planHash } from "#/lib/mcp-plan";
@@ -80,6 +73,7 @@ import { loadClubMemberMatchRows } from "#/server/member-match-rows";
 import { lockMembershipsAgainstMerge } from "#/server/membership-merge-lock";
 import {
 	addGuestPresent,
+	meetingOnlineAvailable,
 	removeGuestPresent,
 	setMemberPresence,
 } from "#/server/minutes-logic";
@@ -513,32 +507,23 @@ async function compute(
 	// "Online" needs a video link (#1680): the app's menu never offers it without
 	// one, and the connector refuses it by the same rule, naming the reason.
 	// Only a NEW online is refused; omitted modes and in_person are untouched.
-	const [{ joinUrl } = { joinUrl: null }] = await conn
-		.select({ joinUrl: meetings.joinUrl })
-		.from(meetings)
-		.where(eq(meetings.id, facts.meetingId))
-		.limit(1);
-	if (!availableAttendanceModes({ joinUrl }).includes("online")) {
-		for (const [index, m] of memberArgs.entries()) {
-			if (m.mode === "online") {
+	if (!(await meetingOnlineAvailable(conn, facts.meetingId))) {
+		const refuse = (
+			list: "members" | "guests",
+			args: readonly { mode?: Mode }[],
+		) => {
+			for (const [index, a] of args.entries()) {
+				if (a.mode !== "online") continue;
 				blocking.push({
 					code: "ONLINE_UNAVAILABLE",
-					list: "members",
+					list,
 					entryIndex: index,
 					message: ONLINE_UNAVAILABLE_MESSAGE,
 				});
 			}
-		}
-		for (const [index, g] of guestArgs.entries()) {
-			if (g.mode === "online") {
-				blocking.push({
-					code: "ONLINE_UNAVAILABLE",
-					list: "guests",
-					entryIndex: index,
-					message: ONLINE_UNAVAILABLE_MESSAGE,
-				});
-			}
-		}
+		};
+		refuse("members", memberArgs);
+		refuse("guests", guestArgs);
 	}
 
 	const removeLines: RemoveLine[] = removeArgs.map((id, index) => {

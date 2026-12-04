@@ -813,4 +813,35 @@ describe("a guest's mode menu (#1680)", () => {
 		).toBeTruthy();
 		expect(screen.queryByRole("menuitem", { name: "Online" })).toBeNull();
 	});
+
+	it("disables the mode menu when the group is locked", async () => {
+		render(
+			<AttendanceGuestsGroup
+				{...base}
+				locked
+				guests={[...guests]}
+				onSetGuestMode={vi.fn()}
+				onlineAvailable
+			/>,
+		);
+		const trigger = await screen.findByRole("button", {
+			name: "Nadia Farouk attended: in person",
+		});
+		expect((trigger as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it("a guest with no recorded mode shows 'Mode' and announces it is not recorded", async () => {
+		render(
+			<AttendanceGuestsGroup
+				{...base}
+				guests={[{ ...guests[0], mode: null }]}
+				onSetGuestMode={vi.fn()}
+				onlineAvailable
+			/>,
+		);
+		const trigger = await screen.findByRole("button", {
+			name: "Nadia Farouk attended: mode not recorded",
+		});
+		expect(trigger.textContent).toContain("Mode");
+	});
 });

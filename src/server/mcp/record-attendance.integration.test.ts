@@ -97,7 +97,12 @@ async function tokenFor(userId: string): Promise<string> {
 	return raw;
 }
 
-type Blocking = { code: string; message: string; entryIndex?: number };
+type Blocking = {
+	code: string;
+	message: string;
+	entryIndex?: number;
+	list?: string;
+};
 type Line = { verdict: string; [k: string]: unknown };
 type Preview = {
 	applied: false;
@@ -243,9 +248,9 @@ describe.skipIf(!hasTestDb)("record_attendance (#1573)", () => {
 			guests: [{ guestId: guest, mode: "online" }],
 		};
 		const p = await preview(token, args);
-		expect(p.blocking.map((b) => [b.code, b.entryIndex])).toEqual([
-			["ONLINE_UNAVAILABLE", 0],
-			["ONLINE_UNAVAILABLE", 0],
+		expect(p.blocking.map((b) => [b.code, b.list, b.entryIndex])).toEqual([
+			["ONLINE_UNAVAILABLE", "members", 0],
+			["ONLINE_UNAVAILABLE", "guests", 0],
 		]);
 		expect(p.blocking[0]?.message).toMatch(/no video link/);
 		// A blocked plan applies nothing, and in person alone is accepted.

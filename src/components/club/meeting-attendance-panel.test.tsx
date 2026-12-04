@@ -2241,6 +2241,25 @@ describe("roll mode status menu carries the mode (#1680)", () => {
 		expect(bea.textContent).toContain("Bea Osei status: Present, in person");
 	});
 
+	it("a link-less meeting's in-person row says plain Present, but its accessible name still names the mode", () => {
+		render(
+			<MeetingAttendancePanel
+				{...props}
+				attendance={[
+					{ memberId: "m-abe", status: "present", mode: "in_person" },
+					{ memberId: "m-bea", status: "present" },
+				]}
+			/>,
+		);
+		const abe = screen.getByRole("button", { name: /Abe Nkemelu status/i });
+		expect(visibleLabel(abe)).toBe("Present");
+		expect(abe.textContent).toContain("Abe Nkemelu status: Present, in person");
+		// NULL mode: "Present" only.
+		const bea = screen.getByRole("button", { name: /Bea Osei status/i });
+		expect(bea.textContent).toContain("Bea Osei status: Present");
+		expect(bea.textContent).not.toContain("Present,");
+	});
+
 	it("a present row with no recorded mode says Present, and a recorded online survives the link going", () => {
 		render(
 			<MeetingAttendancePanel

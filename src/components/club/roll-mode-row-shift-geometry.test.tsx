@@ -250,6 +250,29 @@ describe.skipIf(!hasChrome)(
 			}
 		}
 
+		it("CONTROL: the old shape, a second line under a Present row's chip, DOES move every row below it", () => {
+			// Proves the measurement can see a shift: the pre-#1680 row grew a
+			// `justify-end` line holding the mode toggle (one inline control, `min-h-6`)
+			// under the chip of a present row only. Rebuilt here by adding that line to
+			// the real present row's HTML, then measuring it as the cases above do.
+			const withSecondLine = (panel: string) =>
+				panel.replace(
+					"</li>",
+					'<div class="flex justify-end"><button type="button" class="inline-flex min-h-6 items-center px-2 text-xs">In person</button></div></li>',
+				);
+			for (const [, viewport, pagePx] of VIEWPORTS) {
+				const before = measure(html("start", true), viewport, pagePx);
+				const old = measure(
+					withSecondLine(html("presentInPerson", true)),
+					viewport,
+					pagePx,
+				);
+				expect(old.rowHeights[0]).toBeGreaterThan(before.rowHeights[0] ?? 0);
+				expect(old.rowTops[1]).toBeGreaterThan(before.rowTops[1] ?? 0);
+				expect(old.guestTop).toBeGreaterThan(before.guestTop);
+			}
+		});
+
 		it("a guest's mode change moves nothing: the Guests group is the same size either way", () => {
 			for (const [, viewport, pagePx] of VIEWPORTS) {
 				const a = measure(html("start", true, "in_person"), viewport, pagePx);

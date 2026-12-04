@@ -8,6 +8,7 @@
 // a present row is counted as present-with-no-mode, never as in person.
 
 import type { AttendanceStatus } from "#/server/minutes-logic";
+import { normalizePresentationUrl } from "./presentation-url";
 
 /**
  * The ONE list of modes: the type below, the server fns' zod enum and the
@@ -27,8 +28,9 @@ export const ATTENDANCE_MODE_LABELS: Record<AttendanceMode, string> = {
  * The modes a NEW attendance write may record for this meeting (#1680). "Online"
  * is offered only when the meeting has a video link (`join_url`); a meeting with
  * none is in person, and the roll menu, the server writers and the connector all
- * read this one rule. Hybrid (a location AND a link) offers both. Whitespace
- * counts as unset, as in `defaultAttendanceMode`.
+ * read this one rule. Hybrid (a location AND a link) offers both. "Has a link"
+ * is `normalizePresentationUrl`'s rule, the one that cleans `join_url` on write:
+ * whitespace, "tbd" and a non-http scheme count as no link.
  *
  * This gates what may be WRITTEN, never what is shown: a row already recorded
  * online on a meeting that has since lost its link keeps its value and its
@@ -37,7 +39,7 @@ export const ATTENDANCE_MODE_LABELS: Record<AttendanceMode, string> = {
 export function availableAttendanceModes(meeting: {
 	joinUrl: string | null | undefined;
 }): readonly AttendanceMode[] {
-	return (meeting.joinUrl ?? "").trim().length > 0
+	return normalizePresentationUrl(meeting.joinUrl) !== null
 		? ATTENDANCE_MODES
 		: ["in_person"];
 }

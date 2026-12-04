@@ -498,14 +498,21 @@ describe.skipIf(!hasChrome)(
 						expectInsideTheRail(m, `${where}, ${how}`);
 						// The badge really was constrained — without this the rest passes
 						// vacuously on a caption that happened to fit.
-						// `>=` rather than `>`: the mode menu's trigger (#1680) is one
-						// compact button where the old two-segment toggle was wider, so at
-						// 1440px a caption at its 120-character cap now fits exactly. The
-						// narrower widths still strictly overflow.
-						expect(
-							m.captionScrollWidth,
-							"the caption should be at least as wide as the room it got",
-						).toBeGreaterThanOrEqual(m.captionWidth);
+						// Strict wherever the fixture truly overflows. At 1440px the mode
+						// menu's trigger (#1680) is one compact button where the old
+						// two-segment toggle was wider, and a caption at its 120-character
+						// cap fits EXACTLY (measured 830px of 830px), so only `>=` holds
+						// there; the other widths still overflow strictly.
+						const room = "the caption should be wider than the room it got";
+						if (viewport === XL_VIEWPORT) {
+							expect(m.captionScrollWidth, room).toBeGreaterThanOrEqual(
+								m.captionWidth,
+							);
+						} else {
+							expect(m.captionScrollWidth, room).toBeGreaterThan(
+								m.captionWidth,
+							);
+						}
 						// And it gave way GRACEFULLY: it kept some room (the review's
 						// shape is "the caption absorbs the shortfall", not "the caption
 						// vanishes"), while the name kept all of its own.

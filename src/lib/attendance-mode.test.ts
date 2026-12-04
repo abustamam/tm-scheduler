@@ -188,6 +188,24 @@ describe("availableAttendanceModes (#1680)", () => {
 		expect(availableAttendanceModes({ joinUrl: "  " })).toEqual(["in_person"]);
 	});
 
+	it("reads the same 'has a link' rule that cleans join_url on write: tbd and non-http values are no link", () => {
+		for (const joinUrl of [
+			"tbd",
+			"n/a",
+			"ftp://files.example.com/room",
+			"zoom",
+		]) {
+			expect(availableAttendanceModes({ joinUrl }), joinUrl).toEqual([
+				"in_person",
+			]);
+		}
+		// A bare dotted host is coerced to https, so it is a link.
+		expect(availableAttendanceModes({ joinUrl: "zoom.us/j/1" })).toEqual([
+			"in_person",
+			"online",
+		]);
+	});
+
 	it("does not depend on a location: a hybrid meeting offers both", () => {
 		// The argument carries no location at all, so hybrid and online-only read
 		// the same rule (maintainer's decision 1).

@@ -844,10 +844,13 @@ function RollChip({
 	// someone hearing them; what follows is what actually differs.
 	// A recorded mode rides the announcement too (#1680): the visible label says
 	// "Online", so a screen reader hears "Present, online", never just "Present".
+	// Derived from the ROW (status + mode), never from the visible label: the
+	// visible chip says plain "Present" for an in-person row on a link-less
+	// meeting, and the announcement still names the recorded mode.
 	const recordedAnnouncement = `${row.name} status: ${
 		row.status
-			? row.status === "present" && recordedLabel !== ROLL_LABELS.present
-				? `${ROLL_LABELS.present}, ${recordedLabel.toLowerCase()}`
+			? row.status === "present" && row.mode
+				? `${ROLL_LABELS.present}, ${ATTENDANCE_MODE_LABELS[row.mode].toLowerCase()}`
 				: ROLL_LABELS[row.status]
 			: "not recorded"
 	}`;

@@ -242,13 +242,30 @@ export interface MinutesData {
 	};
 }
 
-/** Resolve the club that owns a meeting (throws when the meeting is gone). */
+/**
+ * Whether this meeting offers "online" (#1680): the one read of `join_url` the
+ * server writers and the connector share, through `availableAttendanceModes`.
+ * Throws when the meeting is gone.
+ */
+export async function meetingOnlineAvailable(
+	database: DbOrTx,
+	meetingId: string,
+): Promise<boolean> {
+	const [row] = await database
+		.select({ joinUrl: meetings.joinUrl })
+		.from(meetings)
+		.where(eq(meetings.id, meetingId))
+		.limit(1);
+	if (!row) throw new Error("Meeting not found.");
+	return availableAttendanceModes(row).includes("online");
+}
+
 /**
  * Refuse a write of `mode: "online"` for a meeting with no video link (#1680):
- * the roll menu never offers it, and this is the one place the server and the
- * connector enforce the same rule (`availableAttendanceModes`). Only a NEW
- * "online" is refused; a stored one on a meeting that lost its link is never
- * touched. Reads nothing for any other mode.
+ * the roll menu never offers it, and this is the one place the server enforces
+ * the same rule (`availableAttendanceModes`). Only a NEW "online" is refused; a
+ * stored one on a meeting that lost its link is never touched. Reads nothing
+ * for any other mode.
  */
 export async function assertModeAvailable(
 	meetingId: string,
@@ -256,17 +273,12 @@ export async function assertModeAvailable(
 	database: DbOrTx = db,
 ): Promise<void> {
 	if (mode !== "online") return;
-	const [row] = await database
-		.select({ joinUrl: meetings.joinUrl })
-		.from(meetings)
-		.where(eq(meetings.id, meetingId))
-		.limit(1);
-	if (!row) throw new Error("Meeting not found.");
-	if (!availableAttendanceModes(row).includes("online")) {
+	if (!(await meetingOnlineAvailable(database, meetingId))) {
 		throw new Error(ONLINE_UNAVAILABLE_MESSAGE);
 	}
 }
 
+/** Resolve the club that owns a meeting (throws when the meeting is gone). */
 export async function getMeetingClubId(
 	meetingId: string,
 	/** A caller's transaction, so the read does not take a second pool
@@ -1017,9 +1029,25 @@ export async function addGuestPresent(
 	tx?: DbOrTx,
 ): Promise<{ guestId: string }> {
 	const clubId = await getMeetingClubId(input.meetingId, tx ?? db);
-	await assertModeAvailable(input.meetingId, input.mode, tx ?? db);
 	const run = async (conn: DbOrTx) => {
 		const guestId = await resolveGuestId(conn, clubId, input, input.id);
+		// The mode is written when the row is new or `replaceMode` replaces it, so
+		// only then must it be available: re-listing an already-present guest with
+		// an unavailable mode writes nothing and is not refused (#1680).
+		const [existing] = await conn
+			.select({ id: meetingAttendance.id })
+			.from(meetingAttendance)
+			.where(
+				and(
+					eq(meetingAttendance.meetingId, input.meetingId),
+					eq(meetingAttendance.guestId, guestId),
+				),
+			)
+			.limit(1);
+		const writesMode =
+			!existing || (input.replaceMode === true && input.mode !== undefined);
+		if (writesMode)
+			await assertModeAvailable(input.meetingId, input.mode, conn);
 		// #1623: key-share the guest BEFORE the insert writes its (meeting, guest)
 		// unique-index entry (`keyShareGuests` has the argument). Attendance rows
 		// are not pre-locked by the merge, so there is no row to take first.
