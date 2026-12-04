@@ -74,13 +74,17 @@ afterEach(async () => {
 	}
 });
 
-async function club(): Promise<SeededClub> {
+async function club(
+	/** The meeting's video link. Online attendance needs one (#1680), so a
+	 *  club has one unless a test passes `null`. */
+	joinUrl: string | null = "https://meet.example.test/room",
+): Promise<SeededClub> {
 	const s = await seedClub();
 	seeded.push(s);
 	// The roll is taken at or after the meeting: put it a day ago.
 	await testDb
 		.update(meetings)
-		.set({ scheduledAt: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+		.set({ scheduledAt: new Date(Date.now() - 24 * 60 * 60 * 1000), joinUrl })
 		.where(eq(meetings.id, s.meetingId));
 	return s;
 }
@@ -93,7 +97,12 @@ async function tokenFor(userId: string): Promise<string> {
 	return raw;
 }
 
-type Blocking = { code: string; message: string; entryIndex?: number };
+type Blocking = {
+	code: string;
+	message: string;
+	entryIndex?: number;
+	list?: string;
+};
 type Line = { verdict: string; [k: string]: unknown };
 type Preview = {
 	applied: false;
@@ -224,6 +233,33 @@ describe.skipIf(!hasTestDb)("record_attendance (#1573)", () => {
 		]);
 		expect(p.plan.removeGuests[0]?.verdict).toBe("remove");
 		expect(await roll(s)).toHaveLength(1);
+	});
+
+	it("refuses online for a meeting with no video link, naming the reason (#1680)", async () => {
+		const s = await club(null);
+		const token = await tokenFor(s.adminUserId);
+		const guest = await newGuest(s, "Olive Online");
+		const args = {
+			meetingId: s.meetingId,
+			members: [
+				{ memberId: s.memberId, status: "present", mode: "online" },
+				{ memberId: s.adminMemberId, status: "present", mode: "in_person" },
+			],
+			guests: [{ guestId: guest, mode: "online" }],
+		};
+		const p = await preview(token, args);
+		expect(p.blocking.map((b) => [b.code, b.list, b.entryIndex])).toEqual([
+			["ONLINE_UNAVAILABLE", "members", 0],
+			["ONLINE_UNAVAILABLE", "guests", 0],
+		]);
+		expect(p.blocking[0]?.message).toMatch(/no video link/);
+		// A blocked plan applies nothing, and in person alone is accepted.
+		expect(await roll(s)).toHaveLength(0);
+		const ok = await apply(token, {
+			meetingId: s.meetingId,
+			members: [{ memberId: s.memberId, status: "present", mode: "in_person" }],
+		});
+		expect(ok.applied).toBe(true);
 	});
 
 	it("apply writes the member's status and mode, and re-sending changes nothing", async () => {

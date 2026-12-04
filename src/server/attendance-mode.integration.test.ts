@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	guests,
 	meetingAttendance,
+	meetings,
 	roleDefinitions,
 	roleSlots,
 } from "#/db/schema";
@@ -24,9 +25,8 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
-const { addGuestPresent, loadMinutes, setMemberPresence } = await import(
-	"#/server/minutes-logic"
-);
+const { addGuestPresent, assertModeAvailable, loadMinutes, setMemberPresence } =
+	await import("#/server/minutes-logic");
 const { buildAttendanceSection } = await import("#/server/minutes-pdf-logic");
 
 describe.skipIf(!hasTestDb)("attendance mode (#1049)", () => {
@@ -35,7 +35,17 @@ describe.skipIf(!hasTestDb)("attendance mode (#1049)", () => {
 
 	beforeEach(async () => {
 		seed = await seedClub();
+		// "Online" is only writable for a meeting with a video link (#1680); the
+		// tests below that record online run on one. The no-link cases clear it.
+		await setJoinUrl("https://meet.example.test/room");
 	});
+
+	async function setJoinUrl(joinUrl: string | null) {
+		await testDb
+			.update(meetings)
+			.set({ joinUrl })
+			.where(eq(meetings.id, seed.meetingId));
+	}
 
 	afterEach(async () => {
 		await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
@@ -82,6 +92,120 @@ describe.skipIf(!hasTestDb)("attendance mode (#1049)", () => {
 			.returning({ id: guests.id });
 		return g!.id;
 	}
+
+	it("refuses online for a meeting with no video link, member and guest alike (#1680)", async () => {
+		for (const joinUrl of [null, "   "]) {
+			await setJoinUrl(joinUrl);
+			await expect(
+				setMemberPresence({
+					meetingId: seed.meetingId,
+					memberId: seed.memberId,
+					status: "present",
+					mode: "online",
+				}),
+			).rejects.toThrow(/no video link/);
+			await expect(
+				addGuestPresent({
+					meetingId: seed.meetingId,
+					newGuest: { name: `Nora ${suffix}` },
+					mode: "online",
+				}),
+			).rejects.toThrow(/no video link/);
+			expect(await storedMemberMode(seed.memberId)).toBeUndefined();
+		}
+		// In person, and a write that names no mode, stay allowed without a link.
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+			mode: "in_person",
+		});
+		expect((await storedMemberMode(seed.memberId))?.mode).toBe("in_person");
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+		});
+	});
+
+	it("a join_url that is not a link ('tbd', a non-http scheme) refuses online too, by the one rule (#1680)", async () => {
+		for (const joinUrl of ["tbd", "ftp://files.example.test/room"]) {
+			await setJoinUrl(joinUrl);
+			await expect(
+				setMemberPresence({
+					meetingId: seed.meetingId,
+					memberId: seed.memberId,
+					status: "present",
+					mode: "online",
+				}),
+				joinUrl,
+			).rejects.toThrow(/no video link/);
+		}
+	});
+
+	it("a write for a meeting that does not exist says so, not 'no video link' (#1680)", async () => {
+		await expect(
+			assertModeAvailable(
+				"00000000-0000-4000-8000-000000000000",
+				"online",
+				testDb,
+			),
+		).rejects.toThrow("Meeting not found.");
+		// A mode that is not "online" reads nothing, so it never reaches the lookup.
+		await expect(
+			assertModeAvailable("00000000-0000-4000-8000-000000000000", "in_person"),
+		).resolves.toBeUndefined();
+	});
+
+	it("re-listing an already-present guest as online on a link-less meeting writes nothing and is not refused; replaceMode is (#1680)", async () => {
+		const guestId = await newGuest("Relist");
+		await addGuestPresent({
+			meetingId: seed.meetingId,
+			guestId,
+			mode: "online",
+		});
+		await setJoinUrl(null);
+		// The row exists and replaceMode is off: nothing is written, nothing refused.
+		await addGuestPresent({
+			meetingId: seed.meetingId,
+			guestId,
+			mode: "online",
+		});
+		expect((await storedGuestMode(guestId))?.mode).toBe("online");
+		// A brand-new guest row with online IS refused, and so is replacing the mode.
+		await expect(
+			addGuestPresent({
+				meetingId: seed.meetingId,
+				newGuest: { name: `Fresh ${suffix}` },
+				mode: "online",
+			}),
+		).rejects.toThrow(/no video link/);
+		await expect(
+			addGuestPresent({
+				meetingId: seed.meetingId,
+				guestId,
+				mode: "online",
+				replaceMode: true,
+			}),
+		).rejects.toThrow(/no video link/);
+	});
+
+	it("a recorded online survives the link being removed: only a NEW online is refused (#1680, decision 2)", async () => {
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+			mode: "online",
+		});
+		await setJoinUrl(null);
+		// Re-marking present with no mode (the re-pick) leaves it exactly as it was.
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+		});
+		expect((await storedMemberMode(seed.memberId))?.mode).toBe("online");
+	});
 
 	it("writes the mode given with a present write", async () => {
 		await setMemberPresence({

@@ -50,7 +50,10 @@ import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
 import { meetingAttendance, members, officerTerms, people } from "#/db/schema";
-import { ATTENDANCE_MODES } from "#/lib/attendance-mode";
+import {
+	ATTENDANCE_MODES,
+	ONLINE_UNAVAILABLE_MESSAGE,
+} from "#/lib/attendance-mode";
 import { planHash } from "#/lib/mcp-plan";
 import {
 	ATTENDANCE_BEFORE_MEETING_MESSAGE,
@@ -70,6 +73,7 @@ import { loadClubMemberMatchRows } from "#/server/member-match-rows";
 import { lockMembershipsAgainstMerge } from "#/server/membership-merge-lock";
 import {
 	addGuestPresent,
+	meetingOnlineAvailable,
 	removeGuestPresent,
 	setMemberPresence,
 } from "#/server/minutes-logic";
@@ -498,6 +502,28 @@ async function compute(
 			confirmed: ambiguous && confirmNew.has(index),
 			mode,
 		});
+	}
+
+	// "Online" needs a video link (#1680): the app's menu never offers it without
+	// one, and the connector refuses it by the same rule, naming the reason.
+	// Only a NEW online is refused; omitted modes and in_person are untouched.
+	if (!(await meetingOnlineAvailable(conn, facts.meetingId))) {
+		const refuse = (
+			list: "members" | "guests",
+			args: readonly { mode?: Mode }[],
+		) => {
+			for (const [index, a] of args.entries()) {
+				if (a.mode !== "online") continue;
+				blocking.push({
+					code: "ONLINE_UNAVAILABLE",
+					list,
+					entryIndex: index,
+					message: ONLINE_UNAVAILABLE_MESSAGE,
+				});
+			}
+		};
+		refuse("members", memberArgs);
+		refuse("guests", guestArgs);
 	}
 
 	const removeLines: RemoveLine[] = removeArgs.map((id, index) => {

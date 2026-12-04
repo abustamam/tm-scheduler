@@ -1,7 +1,6 @@
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { AttendanceModeToggle } from "#/components/club/attendance-mode-toggle";
 import {
 	GuestEditDialog,
 	type GuestEditFields,
@@ -9,13 +8,23 @@ import {
 import { PersonPicker } from "#/components/club/person-picker";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "#/components/ui/dropdown-menu";
 import { Input } from "#/components/ui/input";
 import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "#/components/ui/popover";
-import type { AttendanceMode } from "#/lib/attendance-mode";
+import {
+	ATTENDANCE_MODE_LABELS,
+	ATTENDANCE_MODES,
+	type AttendanceMode,
+} from "#/lib/attendance-mode";
 import type { MinutesGuestRow } from "#/server/minutes-logic";
 
 /**
@@ -78,6 +87,7 @@ export function AttendanceGuestsGroup({
 	onAddGuest,
 	onRemoveGuest,
 	onSetGuestMode,
+	onlineAvailable = false,
 }: {
 	guests: MinutesGuestRow[];
 	clubGuests: {
@@ -104,6 +114,10 @@ export function AttendanceGuestsGroup({
 	 *  A `fromRole` guest has no attendance row, and pressing theirs creates
 	 *  one (maintainer's decision 3 on #1049). */
 	onSetGuestMode?: (guestId: string, mode: AttendanceMode) => void;
+	/** #1680. The meeting has a video link. Without one there is no mode to
+	 *  choose and no mode control renders (a guest is in person); a guest
+	 *  already recorded online keeps showing it. */
+	onlineAvailable?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	// The guest whose edit dialog is up, by id — never the row itself. `fields` is
@@ -226,13 +240,13 @@ export function AttendanceGuestsGroup({
 								{g.caption}
 							</span>
 						) : null}
-						{onSetGuestMode ? (
-							<AttendanceModeToggle
+						{onSetGuestMode && (onlineAvailable || g.mode === "online") ? (
+							<GuestModeMenu
 								name={g.name}
 								mode={g.mode ?? null}
+								onlineAvailable={onlineAvailable}
 								disabled={locked}
 								onChange={(mode) => onSetGuestMode(g.guestId, mode)}
-								className="bg-background"
 							/>
 						) : null}
 						{g.fromRole ? null : (
@@ -386,5 +400,64 @@ export function AttendanceGuestsGroup({
 				/>
 			) : null}
 		</section>
+	);
+}
+
+/**
+ * A guest's in person / online choice as a menu (#1680), the same shape as a
+ * member's status menu: one inline control in the badge, so choosing never adds
+ * a line or moves a row. The accessible name is composed from content (one
+ * `sr-only` span, the visible word `aria-hidden`), as on the member chip.
+ *
+ * `onlineAvailable` is the route's `availableAttendanceModes` answer; a guest recorded online on a meeting
+ * that has lost its link still shows "Online" and may be moved to in person.
+ */
+function GuestModeMenu({
+	name,
+	mode,
+	onlineAvailable,
+	disabled,
+	onChange,
+}: {
+	name: string;
+	mode: AttendanceMode | null;
+	onlineAvailable: boolean;
+	disabled: boolean;
+	onChange: (mode: AttendanceMode) => void;
+}) {
+	const label = mode ? ATTENDANCE_MODE_LABELS[mode] : "Mode";
+	const modes = ATTENDANCE_MODES.filter(
+		(m) => m !== "online" || onlineAvailable,
+	);
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<button
+					type="button"
+					disabled={disabled}
+					className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded-md border border-input bg-background px-2 text-xs disabled:pointer-events-none disabled:opacity-50"
+				>
+					<span className="sr-only">
+						{name} attended: {mode ? label.toLowerCase() : "mode not recorded"}
+					</span>
+					<span aria-hidden>{label}</span>
+					<ChevronDown className="size-3" aria-hidden />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="end">
+				{modes.map((m) => (
+					<DropdownMenuItem
+						key={m}
+						disabled={disabled}
+						onSelect={() => {
+							// Re-picking the recorded mode writes nothing.
+							if (m !== mode) onChange(m);
+						}}
+					>
+						{ATTENDANCE_MODE_LABELS[m]}
+					</DropdownMenuItem>
+				))}
+			</DropdownMenuContent>
+		</DropdownMenu>
 	);
 }

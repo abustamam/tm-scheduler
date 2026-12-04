@@ -747,3 +747,101 @@ describe("AttendanceGuestsGroup", () => {
 		expect(onAddGuest).not.toHaveBeenCalled();
 	});
 });
+
+describe("a guest's mode menu (#1680)", () => {
+	afterEach(() => cleanup());
+
+	const guests = [
+		{ guestId: "g1", name: "Nadia Farouk", fromRole: false, mode: "in_person" },
+	] as const;
+
+	it("offers in person and online when the meeting has a link, and writes the pick", async () => {
+		const onSetGuestMode = vi.fn();
+		render(
+			<AttendanceGuestsGroup
+				{...base}
+				guests={[...guests]}
+				onSetGuestMode={onSetGuestMode}
+				onlineAvailable
+			/>,
+		);
+		await userEvent.click(
+			await screen.findByRole("button", {
+				name: "Nadia Farouk attended: in person",
+			}),
+		);
+		// Re-picking the recorded mode writes nothing.
+		fireEvent.click(await screen.findByRole("menuitem", { name: "In person" }));
+		expect(onSetGuestMode).not.toHaveBeenCalled();
+		await userEvent.click(
+			await screen.findByRole("button", {
+				name: "Nadia Farouk attended: in person",
+			}),
+		);
+		fireEvent.click(await screen.findByRole("menuitem", { name: "Online" }));
+		expect(onSetGuestMode).toHaveBeenCalledWith("g1", "online");
+	});
+
+	it("renders no mode control and no 'online' when the meeting has no link", async () => {
+		const { container } = render(
+			<AttendanceGuestsGroup
+				{...base}
+				guests={[...guests]}
+				onSetGuestMode={vi.fn()}
+			/>,
+		);
+		await screen.findByText("Nadia Farouk");
+		expect(container.textContent?.toLowerCase()).not.toContain("online");
+		expect(screen.queryByText(/attended:/)).toBeNull();
+	});
+
+	it("a guest recorded online keeps showing it after the link is gone, and may only move to in person", async () => {
+		render(
+			<AttendanceGuestsGroup
+				{...base}
+				guests={[{ ...guests[0], mode: "online" }]}
+				onSetGuestMode={vi.fn()}
+			/>,
+		);
+		await userEvent.click(
+			await screen.findByRole("button", {
+				name: "Nadia Farouk attended: online",
+			}),
+		);
+		expect(
+			await screen.findByRole("menuitem", { name: "In person" }),
+		).toBeTruthy();
+		expect(screen.queryByRole("menuitem", { name: "Online" })).toBeNull();
+	});
+
+	it("disables the mode menu when the group is locked", async () => {
+		render(
+			<AttendanceGuestsGroup
+				{...base}
+				locked
+				guests={[...guests]}
+				onSetGuestMode={vi.fn()}
+				onlineAvailable
+			/>,
+		);
+		const trigger = await screen.findByRole("button", {
+			name: "Nadia Farouk attended: in person",
+		});
+		expect((trigger as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it("a guest with no recorded mode shows 'Mode' and announces it is not recorded", async () => {
+		render(
+			<AttendanceGuestsGroup
+				{...base}
+				guests={[{ ...guests[0], mode: null }]}
+				onSetGuestMode={vi.fn()}
+				onlineAvailable
+			/>,
+		);
+		const trigger = await screen.findByRole("button", {
+			name: "Nadia Farouk attended: mode not recorded",
+		});
+		expect(trigger.textContent).toContain("Mode");
+	});
+});

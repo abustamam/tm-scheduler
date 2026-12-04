@@ -83,7 +83,10 @@ import { buildRoleCounts, slotLabel } from "#/lib/agenda";
 import { applyFlex, resolveAgendaRows } from "#/lib/agenda-runsheet";
 import { buildSlideDeck } from "#/lib/agenda-slides";
 import { buildTemplateSlideDeck } from "#/lib/agenda-template-slides";
-import { defaultAttendanceMode } from "#/lib/attendance-mode";
+import {
+	availableAttendanceModes,
+	defaultAttendanceMode,
+} from "#/lib/attendance-mode";
 import {
 	buildPanelRoleMap,
 	publicComingCount,
@@ -582,6 +585,10 @@ function MeetingView() {
 		joinUrl,
 		location: meeting.location,
 	});
+	// #1680. "Online" is offered only when there is a link to join.
+	const attendanceOnlineAvailable = availableAttendanceModes({
+		joinUrl,
+	}).includes("online");
 	// Its own fact, not a step toward `over`: it drives the "already taken place"
 	// notice, which a manager (still editing) must not see.
 	const datePassed = meetingDatePassed(meeting.scheduledAt, timezone, now);
@@ -891,7 +898,6 @@ function MeetingView() {
 		absentBusy,
 		cancelAbsent,
 		writeAttendance,
-		writeAttendanceMode,
 		confirmAbsent,
 		addRollGuest,
 		setRollGuestMode,
@@ -1627,7 +1633,7 @@ function MeetingView() {
 							onWriteRung={writeRung}
 							onContacted={markAsked}
 							onSetAttendance={writeAttendance}
-							onSetMode={writeAttendanceMode}
+							onlineAvailable={attendanceOnlineAvailable}
 							onAddGuest={addRollGuest}
 							onRemoveGuest={removeRollGuest}
 							onSetGuestMode={setRollGuestMode}
