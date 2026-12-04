@@ -314,10 +314,11 @@ const SLOT_FILL_BLANK: Record<
 				file: "slots-logic.ts",
 				fn: "confirmSlotCore",
 				mustContain: [
-					// The officer arm is session by construction; the holder arm is
+					// The officer arm is session by construction (or the connector officer,
+					// #1673, whose actor the core re-verifies); the holder arm is
 					// the caller's proof or, with none, the session bound to the
 					// HOLDER — never "session" for any other signed-in member.
-					'const proof: WriteProof = grant.via === "officer" ? "session" : (args.proof ?? ((await sessionIsHolder(slot.clubId, args.sessionUserId, grant.holderMemberId,)) ? "session" : "asserted"));',
+					'const proof: WriteProof = grant.via === "officer" ? args.proof === "connector" ? "connector" : "session" : (args.proof ?? ((await sessionIsHolder(slot.clubId, args.sessionUserId, grant.holderMemberId,)) ? "session" : "asserted"));',
 					'if (grant.via === "self" && proof === "asserted") { await lockMemberAttendance(tx, slot.meetingId, grant.holderMemberId); } if (grant.via === "self" && proof === "asserted" && (await isMemberNotComing(tx, { memberId: grant.holderMemberId, meetingId: slot.meetingId, }))) { throw new Error(SIGN_IN_REQUIRED_MESSAGE); }',
 					'demoteFrom: proof === "asserted" ? ASK_ONLY_PLAN_FLOOR : (args.planFloor ?? HOLDER_CONFIRM_PLAN_FLOOR),',
 				],
@@ -327,7 +328,7 @@ const SLOT_FILL_BLANK: Record<
 						".update(roleSlots)",
 					],
 				],
-				// The connector proof is refused outright and a session proof is not
+				// A session proof is not
 				// gated on the roll, so this core has no use for the roll-aware check.
 				mustNotContain: ["isMemberUnavailable"],
 			},

@@ -21,6 +21,8 @@ import { assignRolesTool } from "./assign-roles";
 import { cancelMeetingTool } from "./cancel-meeting";
 import { claimOpenRoleTool } from "./claim-open-role";
 import { completeMeetingTool } from "./complete-meeting";
+import { confirmMyRoleTool } from "./confirm-my-role";
+import { confirmRolesTool } from "./confirm-roles";
 import { convertGuestTool } from "./convert-guest";
 import { createMeetingsTool } from "./create-meetings";
 import { deleteAgendaTemplateTool } from "./delete-agenda-template";
@@ -77,6 +79,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	claimOpenRoleTool,
 	requestCoverTool,
 	releaseMyRoleTool,
+	confirmMyRoleTool,
+	confirmRolesTool,
 	findPeopleTool,
 	recordGuestBookTool,
 	assignRolesTool,

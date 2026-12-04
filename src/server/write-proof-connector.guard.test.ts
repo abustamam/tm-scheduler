@@ -3,12 +3,12 @@
  * admitted by the self-only seams and by NOTHING that rules on someone else.
  *
  * Card: protects=the session-only rulings stay session-only: ballot-session
- * voter, voting, minutes and the slot-confirm gate (`sessionIsHolder`) never
+ * voter, voting, minutes and the slot-confirm session gate (`sessionIsHolder`) never
  * mention `connector`; fails_when=a later change lets `connector` into any of
  * them (the mutation check inserts the word into one) or one of the files or
  * the function is renamed away so the check scans nothing;
  * no_claim=a lexical grep: it does not prove those paths REFUSE a connector
- * proof at runtime (the confirm case does, in `set-my-attendance.integration`),
+ * proof at runtime (the foreign-member confirm case does, in `set-my-attendance.integration`; the officer case in `confirm-roles.integration`),
  * and a rename of the proof string would slip past it, which the exhaustive
  * `WriteProof` union in typecheck covers.
  *
@@ -57,6 +57,22 @@ describe("the connector proof stays out of session-only rulings (#1283)", () => 
 		const body = functionSource(src, "sessionIsHolder");
 		expect(body).toContain("resolveWriteActorWithProof");
 		expect(body).not.toMatch(/connector/i);
+	});
+
+	it("resolveConfirmGrant, the confirm gate (#1673), admits connector only through the branded officer actor", () => {
+		const src = readSource(resolve(SERVER, "slots-logic.ts"));
+		const body = functionSource(src, "resolveConfirmGrant");
+		// The branch is taken only on the connector proof, and refuses with no
+		// branded actor at all.
+		expect(body).toContain('args.proof === "connector"');
+		expect(body).toContain("args.connectorOfficer");
+		// The actor is looked up as an ACTIVE member of the SLOT's own club, and
+		// must be an effective admin there: the standing the tool resolved is
+		// never trusted for another club.
+		expect(body).toContain("eq(members.id, officer.actorMemberId)");
+		expect(body).toContain("eq(members.clubId, slot.clubId)");
+		expect(body).toContain('eq(members.status, "active")');
+		expect(body).toContain("isEffectiveAdmin(");
 	});
 
 	it("claimSlotCore, the self-claim, is where slots-logic may use it", () => {
