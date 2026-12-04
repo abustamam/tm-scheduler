@@ -183,12 +183,14 @@ export function buildWordPosterPage(
 	// normal` collapses them. react-pdf honours "\n", so 250 line breaks in a
 	// 500-character definition were 250 lines that no scale fits on one page;
 	// collapsed, the longest definition is bounded by its width alone, which is
-	// what `POSTER_FIT_SCALES`' floor was measured against.
+	// what `POSTER_FIT_SCALES`' floor was measured against. Collapsed AFTER the
+	// cap, so the regex's cost scales with the cap rather than the stored value
+	// (the columns are unbounded `text`, and this renders up to 8 times per GET).
 	const def = fill.definition?.trim()
-		? cap(collapseWhitespace(fill.definition), WOD_LIMITS.definition)
+		? collapseWhitespace(cap(fill.definition.trim(), WOD_LIMITS.definition))
 		: null;
 	const ex = fill.example?.trim()
-		? cap(collapseWhitespace(fill.example), WOD_LIMITS.example)
+		? collapseWhitespace(cap(fill.example.trim(), WOD_LIMITS.example))
 		: null;
 
 	return h(
