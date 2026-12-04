@@ -154,3 +154,35 @@ describe("duty-aware nudge route wiring (#667)", () => {
 		);
 	});
 });
+
+describe("per-task nudge links reach both confirm call sites (#1688)", () => {
+	// The route only hands down `personalNudgeBase`; the two components build the
+	// `personalUrl` for a confirm draft, so `dutyUrls` is built beside it. A
+	// deleted `dutyUrls` still typechecks (optional) and ships the old draft.
+	const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+	const panel = readSource(
+		resolve(root, "components/club/meeting-attendance-panel.tsx"),
+	);
+	const agenda = readSource(
+		resolve(root, "components/agenda/meeting-agenda.tsx"),
+	);
+	const buttons = readSource(
+		resolve(root, "components/club/nudge-buttons.tsx"),
+	);
+
+	it("the rail builds dutyUrls for its confirm draft from the member's own id", () => {
+		expect(panel.replace(/\s+/g, " ")).toContain(
+			"dutyUrls: personalNudgeBase ? dutyNudgeUrls(personalNudgeBase, m.id, duties ?? []) : undefined",
+		);
+	});
+
+	it("the agenda card builds dutyUrls for a MEMBER holder only", () => {
+		expect(agenda.replace(/\s+/g, "")).toContain(
+			"dutyUrls={holderMemberId&&personalNudgeBase?dutyNudgeUrls(personalNudgeBase,holderMemberId,outstandingDutiesForSlot(slot,meeting),):undefined}",
+		);
+	});
+
+	it("NudgeButtons passes dutyUrls into the draft next to personalUrl", () => {
+		expect(buttons).toContain("dutyUrls: props.dutyUrls,");
+	});
+});

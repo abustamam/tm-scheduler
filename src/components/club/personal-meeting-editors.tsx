@@ -45,7 +45,7 @@ import { isMeetingLocked, resolveMeetingViewer } from "#/lib/meeting-lifecycle";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
 import { deriveMeetingRoleFlags } from "#/lib/meeting-roles";
 import { canEditWordOfTheDay } from "#/lib/meeting-viewer";
-import { personalMeetingHref } from "#/lib/role-duties";
+import { meetingHref, personalMeetingHref } from "#/lib/role-duties";
 import { WOD_LIMITS } from "#/lib/wod-limits";
 import {
 	updateMeeting,
@@ -112,8 +112,9 @@ interface EditorProps {
 	 *  nobody is identified, which the ROUTE handles before rendering these. */
 	memberId: string | null;
 	isSignedIn: boolean;
-	/** Called after a write lands. The route navigates back to the personal page
-	 *  so the checklist visibly ticks — the tick is the receipt (#666). */
+	/** Called after a write lands. The route refreshes the personal page's
+	 *  query; the editor itself then shows `DutySavedPanel` (#1688), which is
+	 *  the receipt. */
 	onSaved: () => void | Promise<void>;
 }
 
@@ -200,17 +201,23 @@ export function editorBlockedReason(input: {
  * copy of "set busy, await, toast, hand back" is where the two would drift on
  * the part that matters, which is that `onSaved` runs ONLY after a write lands.
  */
-function useDutySave(onSaved: () => void | Promise<void>) {
+function useDutySave(
+	onSaved: () => void | Promise<void>,
+	/** Replaces the success toast (#1688): the editor shows `DutySavedPanel`
+	 *  instead, which stays on screen where a toast does not. Runs AFTER
+	 *  `onSaved`, so the panel never shows ahead of the refreshed checklist. */
+	onSuccess?: () => void,
+) {
 	const [saving, setSaving] = useState(false);
 	async function run(write: () => Promise<unknown>, done: string) {
 		setSaving(true);
 		try {
 			await write();
-			toast.success(done);
-			// AFTER the await, and only on the success path: a failed write that
-			// still navigated would send the member back to a checklist that has
-			// not ticked, with the toast already gone.
+			if (!onSuccess) toast.success(done);
+			// AFTER the await, and only on the success path: a failed write must
+			// not report success or refresh as if it landed.
 			await onSaved();
+			onSuccess?.();
 		} catch (err) {
 			toast.error(errMessage(err));
 		} finally {
@@ -248,6 +255,55 @@ function useEditorContext(props: EditorProps) {
 			meetingId: props.meetingId,
 		}),
 	};
+}
+
+/**
+ * What the member sees after a save lands (#1688): a lasting "Saved", the value
+ * it saved, and the three next steps. Small-screen first: the buttons stack
+ * full-width at 44px and the value line wraps rather than overflowing.
+ */
+export function DutySavedPanel({
+	message,
+	clubId,
+	meetingId,
+	onChange,
+}: {
+	/** The sentence naming what was saved. */
+	message: string;
+	clubId: string;
+	meetingId: string;
+	/** Back to the form, with the saved value still filled in. */
+	onChange: () => void;
+}) {
+	const target = { clubId, meetingId };
+	return (
+		<output className="mx-auto block w-full max-w-reading space-y-4 p-4 pb-10">
+			<header className="space-y-1 pt-2">
+				<h1 className="font-display text-2xl font-semibold tracking-tight">
+					Saved
+				</h1>
+				<p className="break-words text-sm [overflow-wrap:anywhere]">
+					{message}
+				</p>
+			</header>
+			<div className="flex flex-col gap-2">
+				<Button asChild className="min-h-11 w-full">
+					<Link to={meetingHref(target)}>See the agenda</Link>
+				</Button>
+				<Button asChild variant="outline" className="min-h-11 w-full">
+					<Link to={personalMeetingHref(target)}>Back to your page</Link>
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					className="min-h-11 w-full"
+					onClick={onChange}
+				>
+					Change it
+				</Button>
+			</div>
+		</output>
+	);
 }
 
 /** The blocked card — heading and back link intact, form replaced by the why. */
@@ -288,7 +344,10 @@ const THEME_BLURB =
  */
 export function PersonalThemeEditor(props: EditorProps) {
 	const { viewer, when, backHref } = useEditorContext(props);
-	const { saving, run } = useDutySave(props.onSaved);
+	const [saved, setSaved] = useState<string | null>(null);
+	const { saving, run } = useDutySave(props.onSaved, () =>
+		setSaved(theme.trim()),
+	);
 	const [theme, setTheme] = useState(props.meeting.theme ?? "");
 
 	const blocked = editorBlockedReason({
@@ -304,6 +363,21 @@ export function PersonalThemeEditor(props: EditorProps) {
 				when={when}
 				backHref={backHref}
 				reason={blocked}
+			/>
+		);
+	}
+
+	if (saved !== null) {
+		return (
+			<DutySavedPanel
+				message={
+					saved
+						? `Your theme \u201c${saved}\u201d is on the agenda.`
+						: "Your theme has been cleared."
+				}
+				clubId={props.clubId}
+				meetingId={props.meetingId}
+				onChange={() => setSaved(null)}
 			/>
 		);
 	}
@@ -449,12 +523,18 @@ function wordOfTheDayPatch(
  */
 export function PersonalWordEditor(props: EditorProps) {
 	const { viewer, when, backHref } = useEditorContext(props);
-	const { saving, run } = useDutySave(props.onSaved);
+	const [saved, setSaved] = useState<string | null>(null);
+	const { saving, run } = useDutySave(props.onSaved, () => {
+		// What was just written becomes the new baseline, so "Change it" diffs
+		// against the saved values rather than the page-load ones.
+		setSeed({ word, definition, example });
+		setSaved(word.trim());
+	});
 	// FROZEN at mount, deliberately: the diff below must be against what the
 	// inputs were seeded with, not against whatever `props.meeting` says by the
 	// time Save is pressed. Reading the live prop would make a field the officer
 	// never touched look edited the moment the loader refreshed under them.
-	const [seed] = useState<WordOfTheDayDraft>(() => ({
+	const [seed, setSeed] = useState<WordOfTheDayDraft>(() => ({
 		word: props.meeting.wordOfTheDay ?? "",
 		definition: props.meeting.wodDefinition ?? "",
 		example: props.meeting.wodExample ?? "",
@@ -476,6 +556,21 @@ export function PersonalWordEditor(props: EditorProps) {
 				when={when}
 				backHref={backHref}
 				reason={blocked}
+			/>
+		);
+	}
+
+	if (saved !== null) {
+		return (
+			<DutySavedPanel
+				message={
+					saved
+						? `Your Word of the Day \u201c${saved}\u201d is on the agenda.`
+						: "Your Word of the Day has been cleared."
+				}
+				clubId={props.clubId}
+				meetingId={props.meetingId}
+				onChange={() => setSaved(null)}
 			/>
 		);
 	}
@@ -569,9 +664,13 @@ const TABLE_TOPICS_BLURB =
  */
 export function PersonalTableTopicsEditor(props: EditorProps) {
 	const { viewer, when, backHref } = useEditorContext(props);
-	const { saving, run } = useDutySave(props.onSaved);
-	// Frozen at mount, as `PersonalWordEditor`'s seed.
-	const [seed] = useState(() => props.meeting.tableTopicsNotes ?? "");
+	const [saved, setSaved] = useState<boolean | null>(null);
+	const { saving, run } = useDutySave(props.onSaved, () => {
+		setSeed(notes);
+		setSaved(true);
+	});
+	// Frozen at mount, as `PersonalWordEditor`'s seed (re-based after a save).
+	const [seed, setSeed] = useState(() => props.meeting.tableTopicsNotes ?? "");
 	const [notes, setNotes] = useState(seed);
 
 	const blocked = editorBlockedReason({
@@ -587,6 +686,21 @@ export function PersonalTableTopicsEditor(props: EditorProps) {
 				when={when}
 				backHref={backHref}
 				reason={blocked}
+			/>
+		);
+	}
+
+	if (saved) {
+		return (
+			<DutySavedPanel
+				message={
+					notes.trim()
+						? "Your Table Topics are saved."
+						: "Your Table Topics have been cleared."
+				}
+				clubId={props.clubId}
+				meetingId={props.meetingId}
+				onChange={() => setSaved(null)}
 			/>
 		);
 	}

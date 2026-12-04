@@ -36,7 +36,11 @@ import {
 	pendingExpectedGuests,
 } from "#/lib/attendance-panel";
 import type { EvaluatorFormBrief } from "#/lib/evaluator-form";
-import { type PersonalNudgeBase, personalNudgeUrl } from "#/lib/nudge";
+import {
+	dutyNudgeUrls,
+	type PersonalNudgeBase,
+	personalNudgeUrl,
+} from "#/lib/nudge";
 import type { RoleDuty } from "#/lib/role-duties";
 import { buildRollPanel, type RollRow } from "#/lib/roll-panel";
 import { cn } from "#/lib/utils.ts";
@@ -495,6 +499,9 @@ function AttendanceRow({
 					personalUrl: personalNudgeBase
 						? personalNudgeUrl(personalNudgeBase, m.id)
 						: null,
+					dutyUrls: personalNudgeBase
+						? dutyNudgeUrls(personalNudgeBase, m.id, duties ?? [])
+						: undefined,
 				}
 			: { mode: "attendance" as const };
 

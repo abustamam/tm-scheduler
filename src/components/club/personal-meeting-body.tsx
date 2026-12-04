@@ -551,8 +551,14 @@ export function PersonalMeetingBody({
 													    targets. Never hardcode one here. */}
 													<Link to={duty.href(target)} className={DUTY_ROW}>
 														<DutyMark done={done} />
-														<span className={dutyLabelClass(done)}>
-															{duty.label}
+														{/* A done duty shows its saved value (#1688), which can
+														    be long and unbroken, so it wraps inside the row. */}
+														<span
+															className={`${dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
+														>
+															{done && duty.doneLabel
+																? duty.doneLabel(buildDutyContext(view, role))
+																: duty.label}
 														</span>
 													</Link>
 												</li>

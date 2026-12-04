@@ -421,11 +421,10 @@ describe("the Toastmaster's script route (#1480)", () => {
 	});
 });
 
-describe("saving hands back to the personal page", () => {
-	// "On save, return there so the checklist visibly ticks — the tick is the
-	// receipt" (#666). Two halves, and only the pair works: the personal page
-	// reads its checklist from a `useQuery`, so a navigation without the
-	// invalidation lands on a cached, still-unticked row.
+describe("saving refreshes the personal page and stays put (#666, #1688)", () => {
+	// The personal page reads its checklist from a `useQuery`, so the
+	// invalidation is still what makes its row show the saved value. Since #1688
+	// the route no longer navigates away: the editor shows `DutySavedPanel`.
 	for (const [name, src] of [
 		["theme", theme],
 		["word", word],
@@ -437,14 +436,30 @@ describe("saving hands back to the personal page", () => {
 			);
 		});
 
-		it(`${name}: navigates to the personal page, dropping ?as=`, () => {
+		it(`${name}: does not navigate away on save`, () => {
+			expect(src).not.toMatch(/navigate\(/);
+		});
+	}
+});
+
+describe("the task pages accept ?as= (#1688)", () => {
+	// protects=a nudge link's `as` reaching the seed hook on each task page;
+	// fails_when=validateSearch (which would drop `as` from the URL type) or the
+	// hook call is deleted from any of the three; no_claim=what the hook does
+	// (use-duty-page-as-seed.test.tsx) or that the route renders.
+	for (const [name, src] of [
+		["theme", theme],
+		["word", word],
+		["topics", topics],
+	] as const) {
+		it(`${name}: declares validateSearch for \`as\` and calls useDutyPageAsSeed with it`, () => {
 			expect(src).toMatch(
-				/navigate\(\{[\s\S]{0,200}to: "\/club\/\$clubId\/meeting\/\$meetingId\/me"/,
+				/validateSearch: \(search: Record<string, unknown>\) => \(\{\s*as: typeof search\.as === "string" && search\.as \? search\.as : undefined,/,
 			);
-			// A re-share of the landed URL must not re-point another device.
 			expect(src).toMatch(
-				/navigate\(\{[\s\S]{0,320}search: \{ as: undefined \}/,
+				/useDutyPageAsSeed\(\{\s*clubId,\s*clubUuid,\s*meetingId,\s*as\s*\}\)/,
 			);
+			expect(src).toContain("if (pending)");
 		});
 	}
 });

@@ -31,6 +31,11 @@ vi.mock("#/server/meetings", () => ({
 	updateTableTopicsNotes: vi.fn(async () => ({ clubId: "c1" })),
 }));
 
+vi.mock("sonner", () => ({
+	toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
+}));
+
+const { toast } = await import("sonner");
 const { updateMeeting, updateTableTopicsNotes, updateWordOfTheDay } =
 	await import("#/server/meetings");
 const { renderUnderMemoryRouter } = await import("#/test/router-harness");
@@ -547,5 +552,101 @@ describe("PersonalTableTopicsEditor — the save (#880)", () => {
 		await renderTopics();
 		const data = await save();
 		expect(Object.keys(data).sort()).toEqual(["meetingId", "selfMemberId"]);
+	});
+});
+
+// #1688: the "Saved" panel replaces the success toast and the return to /me.
+describe("DutySavedPanel via the three editors (#1688)", () => {
+	const LONG =
+		"Unbelievablyloooooooooooooooooooooooooooooooooooooooooooooooooong";
+	const buttons = () => ({
+		agenda: screen.getByRole("link", { name: "See the agenda" }),
+		back: screen.getByRole("link", { name: "Back to your page" }),
+		change: screen.getByRole("button", { name: "Change it" }),
+	});
+
+	// protects=a member seeing lasting proof of a save, with the value and the
+	// three next steps; fails_when=the panel is missing, names the wrong value,
+	// links elsewhere, drops min-h-11, or a success toast still fires; no_claim=
+	// layout (jsdom has none: the 375px check is a browser screenshot) and the
+	// write itself (updateMeeting is a mock).
+	it("theme: shows Saved, the value, three targets and no success toast", async () => {
+		const p = await renderTheme();
+		const input = screen.getByLabelText("Theme");
+		await userEvent.clear(input);
+		await userEvent.type(input, LONG);
+		await userEvent.click(screen.getByRole("button", { name: /save theme/i }));
+
+		await screen.findByRole("heading", { name: "Saved" });
+		expect(
+			screen.getByText(`Your theme \u201c${LONG}\u201d is on the agenda.`),
+		).toBeTruthy();
+		const { agenda, back, change } = buttons();
+		expect(agenda.getAttribute("href")).toBe(
+			"/club/harbor-city/meeting/2026-09-15",
+		);
+		expect(back.getAttribute("href")).toBe(
+			"/club/harbor-city/meeting/2026-09-15/me",
+		);
+		for (const el of [agenda, back, change]) {
+			expect(el.className).toContain("min-h-11");
+		}
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(p.onSaved).toHaveBeenCalledTimes(1);
+	});
+
+	// protects=the escape hatch back to the form with the saved text; fails_when=
+	// the form comes back with the page-load value or the panel never leaves;
+	// no_claim=none beyond protects.
+	it("theme: Change it returns to the form holding the saved value", async () => {
+		await renderTheme();
+		const input = screen.getByLabelText("Theme");
+		await userEvent.clear(input);
+		await userEvent.type(input, "Fresh start");
+		await userEvent.click(screen.getByRole("button", { name: /save theme/i }));
+		await screen.findByRole("heading", { name: "Saved" });
+		await userEvent.click(buttons().change);
+		expect((screen.getByLabelText("Theme") as HTMLInputElement).value).toBe(
+			"Fresh start",
+		);
+	});
+
+	it("word: shows the Word of the Day line", async () => {
+		await renderWord();
+		const input = screen.getByLabelText("Word");
+		await userEvent.clear(input);
+		await userEvent.type(input, "ebullient");
+		await userEvent.click(
+			screen.getByRole("button", { name: /save word of the day/i }),
+		);
+		await screen.findByRole("heading", { name: "Saved" });
+		expect(
+			screen.getByText(
+				"Your Word of the Day \u201cebullient\u201d is on the agenda.",
+			),
+		).toBeTruthy();
+		expect(toast.success).not.toHaveBeenCalled();
+		expect(buttons().agenda).toBeTruthy();
+	});
+
+	it("topics: shows the Table Topics line", async () => {
+		await renderTopics();
+		await userEvent.click(
+			screen.getByRole("button", { name: /save table topics/i }),
+		);
+		await screen.findByRole("heading", { name: "Saved" });
+		expect(screen.getByText("Your Table Topics are saved.")).toBeTruthy();
+		expect(toast.success).not.toHaveBeenCalled();
+	});
+
+	// protects=errors staying as they were: toast, form kept, no panel; fails_when=
+	// the panel shows after a failed write; no_claim=none beyond protects.
+	it("a failed save toasts the error, keeps the form and shows no panel", async () => {
+		vi.mocked(updateMeeting).mockRejectedValueOnce(new Error("nope"));
+		await renderTheme();
+		await userEvent.click(screen.getByRole("button", { name: /save theme/i }));
+		await waitFor(() => expect(toast.error).toHaveBeenCalledWith("nope"));
+		expect(screen.queryByRole("heading", { name: "Saved" })).toBeNull();
+		expect(screen.getByLabelText("Theme")).toBeTruthy();
 	});
 });

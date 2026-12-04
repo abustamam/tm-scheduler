@@ -26,7 +26,7 @@ import {
 	smsHref,
 	telHref,
 } from "#/lib/preferred-contact";
-import type { RoleDuty } from "#/lib/role-duties";
+import type { DutyId, RoleDuty } from "#/lib/role-duties";
 
 interface NudgeButtonsBase {
 	name: string;
@@ -142,6 +142,9 @@ type NudgeButtonsMeetingArm =
 			 *  Absent (a guest holder has no member identity) falls the draft
 			 *  back to `shareUrl`. */
 			personalUrl?: string | null;
+			/** Each owed task's own page link, from `dutyNudgeUrls` (#1688).
+			 *  Used by `confirm` alongside `personalUrl`. */
+			dutyUrls?: Readonly<Partial<Record<DutyId, string>>>;
 			/** The role's card on the public roles guide, from `rolesGuideUrl`
 			 *  (#933) — a GUEST holder's `confirm` link in place of the bare
 			 *  agenda. Ignored by `recruit`; `personalUrl` wins when set. */
@@ -242,6 +245,7 @@ export function NudgeButtons(props: NudgeButtonsProps) {
 								duties: props.duties,
 								evaluating: props.evaluating,
 								personalUrl: props.personalUrl,
+								dutyUrls: props.dutyUrls,
 								guideUrl: props.guideUrl,
 							}
 						: props.mode === "invite"

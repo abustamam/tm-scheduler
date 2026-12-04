@@ -13,14 +13,21 @@ import {
 	type OrientationItemKey,
 	orientationItems,
 } from "#/lib/orientation";
-import { dutiesForRole, personalMeetingHref } from "#/lib/role-duties";
+import {
+	dutiesForRole,
+	personalMeetingHref,
+	type RoleDuty,
+} from "#/lib/role-duties";
 import { rolesGuideUrl } from "#/lib/role-guide";
 import {
 	buildNudge,
+	dutyNudgeUrls,
+	NUDGE_LINKED_DUTY_IDS,
 	nextOrientationItem,
 	orientationNudgeAvailable,
 	outstandingDuties,
 	outstandingDutiesByMember,
+	personalDutyNudgeUrl,
 	personalNudgeUrl,
 	toastmasterScriptUrl,
 } from "./nudge";
@@ -1523,5 +1530,177 @@ describe("buildNudge firstTimeToastmaster mode (#1481)", () => {
 		);
 		expect(withPhone.message.startsWith("Hi Sam,")).toBe(true);
 		expect(buildNudge({ ...input, phone: null }).whatsappUrl).toBeUndefined();
+	});
+});
+
+// #1688: each owed task gets its own link in a confirm draft.
+describe("personalDutyNudgeUrl (#1688)", () => {
+	const target = { clubId: "mcf", meetingKey: "2026-12-05" };
+	const dutyOf = (role: { roleName: string; roleKey: string }) =>
+		dutiesForRole(role)[0] as RoleDuty;
+
+	// protects=the link an owed task's nudge opens; fails_when=the path is a literal
+	// that drifts from the registry, or `as` is unencoded; no_claim=that the route
+	// resolves (personal-duty-routes.guard.test.ts), only the string.
+	it("gives a linkable duty an absolute URL from the registry path, with the encoded id", () => {
+		for (const role of [
+			tmod,
+			grammarian,
+			{ roleName: "Table Topics Master", roleKey: "table_topics_master" },
+		]) {
+			const duty = dutyOf(role);
+			expect(
+				personalDutyNudgeUrl(
+					{ origin: "https://gavelup.app", ...target },
+					"m1&x=1",
+					duty,
+				),
+			).toBe(
+				`https://gavelup.app${duty.href({ clubId: "mcf", meetingId: "2026-12-05" })}?as=m1%26x%3D1`,
+			);
+		}
+	});
+
+	// protects=speech details and timing staying off the nudge link list;
+	// fails_when=NUDGE_LINKED_DUTY_IDS grows or the filter is dropped;
+	// no_claim=none beyond protects.
+	it("gives speech_details and timing null", () => {
+		expect(
+			personalDutyNudgeUrl({ origin: "", ...target }, "m1", dutyOf(speaker)),
+		).toBeNull();
+		expect(
+			personalDutyNudgeUrl({ origin: "", ...target }, "m1", dutyOf(timer)),
+		).toBeNull();
+		expect([...NUDGE_LINKED_DUTY_IDS]).toEqual([
+			"meeting_theme",
+			"word_of_the_day",
+			"table_topics",
+		]);
+	});
+
+	// protects=dutyNudgeUrls keying by duty id and skipping unlinkable ones;
+	// fails_when=a null is stored or the key is wrong; no_claim=none beyond protects.
+	it("dutyNudgeUrls maps only the linkable owed duties", () => {
+		const urls = dutyNudgeUrls({ origin: "", ...target }, "m1", [
+			...dutiesForRole(tmod),
+			...dutiesForRole(speaker),
+		]);
+		expect(Object.keys(urls)).toEqual(["meeting_theme"]);
+		expect(urls.meeting_theme).toBe(
+			"/club/mcf/meeting/2026-12-05/me/theme?as=m1",
+		);
+	});
+});
+
+describe("buildNudge confirm with per-task links (#1688)", () => {
+	const personalUrl = "https://gavelup.app/club/x/meeting/2026-12-05/me?as=ID";
+	const themeUrl =
+		"https://gavelup.app/club/x/meeting/2026-12-05/me/theme?as=ID";
+	const wordUrl = "https://gavelup.app/club/x/meeting/2026-12-05/me/word?as=ID";
+	const confirm = {
+		...base,
+		roleName: "Toastmaster of the Day",
+		mode: "confirm" as const,
+		personalUrl,
+	};
+	const lead = `Hi Jane, just confirming you're our Toastmaster of the Day for the Thu, Jul 23 meeting.`;
+
+	// protects=the TMOD draft carrying exactly two URLs in the specified wording;
+	// fails_when=the template or the URL placement changes; no_claim=none beyond protects.
+	it("theme only: the /me link then the theme link", () => {
+		const m = buildNudge({
+			...confirm,
+			duties: dutiesForRole(tmod),
+			dutyUrls: { meeting_theme: themeUrl },
+		}).message;
+		expect(m).toBe(
+			`${lead} Confirm here: ${personalUrl}. You'll also need to set the meeting theme here: ${themeUrl}.`,
+		);
+		expect(m.match(/https:\/\/\S+/g)).toHaveLength(2);
+	});
+
+	// protects=one URL per owed task in andList order; fails_when=a task loses its link
+	// or order flips; no_claim=none beyond protects.
+	it("theme + word: one URL per task in andList order", () => {
+		const m = buildNudge({
+			...confirm,
+			duties: [...dutiesForRole(tmod), ...dutiesForRole(grammarian)],
+			dutyUrls: { meeting_theme: themeUrl, word_of_the_day: wordUrl },
+		}).message;
+		expect(m).toBe(
+			`${lead} Confirm here: ${personalUrl}. You'll also need to set the meeting theme here: ${themeUrl} and set the Word of the Day here: ${wordUrl}.`,
+		);
+	});
+
+	// protects=speech details staying plain text beside a linked theme;
+	// fails_when=an unlinkable duty gets a link or is dropped; no_claim=none beyond protects.
+	it("theme + speech details: only the theme gets a link", () => {
+		const m = buildNudge({
+			...confirm,
+			duties: [...dutiesForRole(tmod), ...dutiesForRole(speaker)],
+			dutyUrls: { meeting_theme: themeUrl },
+		}).message;
+		expect(m).toBe(
+			`${lead} Confirm here: ${personalUrl}. You'll also need to set the meeting theme here: ${themeUrl} and add your speech details.`,
+		);
+	});
+
+	// protects=every draft the issue says stays byte-identical to main;
+	// fails_when=any of them picks up the new template; no_claim=that `main`'s text
+	// is right, only that dutyUrls does not change it (the expected strings are main's).
+	it("leaves the other drafts byte-identical", () => {
+		const dutyUrls = { meeting_theme: themeUrl };
+		// no duties
+		expect(buildNudge({ ...confirm, dutyUrls }).message).toBe(
+			`${lead} Details: ${personalUrl}`,
+		);
+		// guest holder: no personalUrl
+		const guest = buildNudge({
+			...confirm,
+			personalUrl: null,
+			duties: dutiesForRole(tmod),
+			dutyUrls,
+		}).message;
+		expect(guest).toBe(
+			`Hi Jane, just confirming you're our Toastmaster of the Day for the Thu, Jul 23 meeting — you'll also need to set the meeting theme. Confirm and do that here: ${base.shareUrl}`,
+		);
+		// only-unlinkable owed duties
+		expect(
+			buildNudge({ ...confirm, duties: dutiesForRole(speaker), dutyUrls })
+				.message,
+		).toBe(
+			`Hi Jane, just confirming you're our Toastmaster of the Day for the Thu, Jul 23 meeting — you'll also need to add your speech details. Confirm and do that here: ${personalUrl}`,
+		);
+		// recruit
+		expect(
+			buildNudge({
+				...confirm,
+				mode: "recruit",
+				duties: dutiesForRole(tmod),
+				dutyUrls,
+			}).message,
+		).toBe(
+			`Hi Jane, would you be open to taking Toastmaster of the Day at our Thu, Jul 23 meeting? You'd also need to set the meeting theme. Info here: ${personalUrl}`,
+		);
+	});
+
+	// protects=the Evaluator draft ignoring dutyUrls; fails_when=evaluating loses
+	// precedence over the duty template; no_claim=none beyond protects.
+	it("an Evaluator draft ignores dutyUrls", () => {
+		const evaluating = evaluatorFormBrief({ speakerName: "Sam" });
+		const a = buildNudge({
+			...confirm,
+			roleName: "Evaluator",
+			evaluating,
+			duties: dutiesForRole(tmod),
+		});
+		const b = buildNudge({
+			...confirm,
+			roleName: "Evaluator",
+			evaluating,
+			duties: dutiesForRole(tmod),
+			dutyUrls: { meeting_theme: themeUrl },
+		});
+		expect(b.message).toBe(a.message);
 	});
 });
