@@ -28,11 +28,10 @@
  * breakpoint the page uses at a phone (`sm` 640, `lg` 1024), so each media
  * query answers as it would on a 375px phone.
  *
- * Scope, as the issue states it: a row with a RECORDED, non-present status.
- * A Present row also carries the in-person/online toggle (#1049) on its own
- * line, so it is taller by design; its height is not measured, only where the
- * toggle sits horizontally (left with the status on a phone, right on the
- * wide tab).
+ * Scope, as the issue states it: a row with a RECORDED status. The in person /
+ * online choice is part of the status menu (#1680), so a Present row is as tall
+ * as any other; `roll-mode-row-shift-geometry.test.tsx` measures the real
+ * component marking it.
  *
  * The CONTROLS are what let the rest fail: the old two-line shape rebuilt from
  * the same classes must measure taller than 48px, the viewport-keyed track
@@ -57,7 +56,6 @@ const NUDGE = resolve(HERE, "nudge-buttons.tsx");
 const BADGE = resolve(HERE, "../ui/badge.tsx");
 const BUTTON = resolve(HERE, "../ui/button.tsx");
 const CARD = resolve(HERE, "../ui/card.tsx");
-const TOGGLE = resolve(HERE, "attendance-mode-toggle.tsx");
 const MEETING_TABS = resolve(HERE, "meeting-tabs.tsx");
 const ROUTE = resolve(HERE, "../../routes/club.$clubId.meeting.$meetingId.tsx");
 
@@ -207,9 +205,6 @@ type Measure = {
 	statusLeft: number;
 	rowLeft: number;
 	rowRight: number;
-	/** The mode toggle's edges, `NaN` on a row without one. */
-	toggleLeft: number;
-	toggleRight: number;
 };
 
 const CLASS_KEYS = [
@@ -242,8 +237,6 @@ const CLASS_KEYS = [
 	"qualifier",
 	"qualifierAsked",
 	"menuTrigger",
-	"toggleLine",
-	"toggle",
 ] as const;
 type Classes = Record<(typeof CLASS_KEYS)[number], string>;
 
@@ -255,8 +248,6 @@ type RowOptions = {
 	tag?: "span" | "a";
 	/** The role chip's text; `null` is a row with no role code. */
 	code?: string | null;
-	/** A Present row's #1049 in-person/online toggle, on its own line. */
-	toggle?: boolean;
 };
 
 type MeasureOptions = Omit<RowOptions, "shape"> & {
@@ -303,13 +294,10 @@ describe.skipIf(!hasChrome)(
 			const status = `<button type="button" class="${button(c, c.outline, c.sm, plan ? c.planStatus : c.status)}" data-status><span class="sr-only">${name} status</span><span aria-hidden data-label>${plan ? `${PLAN_STATUS}<span class="${word === "assumed" ? c.qualifier : c.qualifierAsked}">${word === "assumed" ? PLAN_QUALIFIER : ASKED_QUALIFIER}</span>` : ROLL_LABEL}</span><svg class="size-3.5" viewBox="0 0 24 24" width="14" height="14"></svg></button>`;
 			const menu = `<button type="button" class="${button(c, c.ghost, c.iconSm, c.menuTrigger)}" aria-label="Contact ${name}" data-menu><svg class="size-4" viewBox="0 0 24 24" width="16" height="16"></svg></button>`;
 			const actions = `<div class="${c.actionLine}">${status}${menu}</div>`;
-			const toggleLine = o.toggle
-				? `<div class="${c.toggleLine}"><fieldset class="${c.toggle}" data-toggle><button type="button">In person</button><button type="button">Online</button></fieldset></div>`
-				: "";
 			// The CONTROL: the pre-#1309 shape, the action line under the identity.
 			const inner =
 				shape !== "twoLine"
-					? `<div class="${c.mainLine}">${identity}${actions}</div>${toggleLine}`
+					? `<div class="${c.mainLine}">${identity}${actions}</div>`
 					: `<div class="flex flex-col gap-1.5">${identity}${actions}</div>`;
 			// A divider-bearing row ABOVE it, as in the real list, so the measured
 			// row is the second and carries no `last:` exemption surprises. The list
@@ -369,9 +357,7 @@ describe.skipIf(!hasChrome)(
 				boxOverflow: q("[data-page]") ? q("[data-page]").scrollWidth - q("[data-page]").clientWidth : document.documentElement.scrollWidth - document.documentElement.clientWidth,
 				statusLeft: Math.round(r(st).left),
 				rowLeft: Math.round(r(row).left + parseFloat(getComputedStyle(row).paddingLeft)),
-				rowRight: Math.round(r(row).right - parseFloat(getComputedStyle(row).paddingRight)),
-				toggleLeft: q("[data-toggle]") ? Math.round(r(q("[data-toggle]")).left) : "NaN",
-				toggleRight: q("[data-toggle]") ? Math.round(r(q("[data-toggle]")).right) : "NaN"
+				rowRight: Math.round(r(row).right - parseFloat(getComputedStyle(row).paddingRight))
 			};
 			document.title = Object.keys(out).map(function (k) { return k + "=" + out[k]; }).join(";");
 		})();
@@ -501,8 +487,6 @@ describe.skipIf(!hasChrome)(
 				statusLeft: n("statusLeft"),
 				rowLeft: n("rowLeft"),
 				rowRight: n("rowRight"),
-				toggleLeft: n("toggleLeft"),
-				toggleRight: n("toggleRight"),
 			};
 		}
 
@@ -587,18 +571,6 @@ describe.skipIf(!hasChrome)(
 				"function PanelIdentityLine",
 			);
 			cls.actionLine = classAfterTag(PANEL, "function PanelActionLine");
-			// The #1049 toggle's own line (the Present row's third child) and the
-			// toggle's fieldset.
-			cls.toggleLine = capture(
-				PANEL,
-				/row\.status === "present" && onSetMode \? \(\s*<div className="([^"]*)"/,
-				"the mode toggle's line className",
-			);
-			cls.toggle = capture(
-				TOGGLE,
-				/cn\(\s*"(inline-flex shrink-0[^"]*)"/,
-				"the mode toggle's fieldset className",
-			);
 			cls.buttonBase = capture(BUTTON, /cva\(\s*"([^"]*)"/, "button base");
 			cls.outline = capture(
 				BUTTON,
@@ -809,27 +781,6 @@ describe.skipIf(!hasChrome)(
 						).toBeLessThanOrEqual(96);
 					});
 				}
-			}
-
-			// A Present row's #1049 toggle sits on its own line under the chip: on a
-			// phone it shares the status trigger's left edge, not the right.
-			for (const shape of ["plan", "roll"] as const) {
-				it(`${shape}: a Present row's mode toggle lines up with the status trigger's left edge`, () => {
-					const m = phone(shape, { toggle: true });
-					expect(m.stacked).toBe(true);
-					expect(
-						Math.abs(m.statusLeft - m.rowLeft),
-						"the status left is the row's content-left",
-					).toBeLessThanOrEqual(1);
-					expect(
-						Math.abs(m.toggleLeft - m.statusLeft),
-						`toggle left ${m.toggleLeft}px, status left ${m.statusLeft}px`,
-					).toBeLessThanOrEqual(1);
-					expect(
-						m.boxOverflow,
-						"the 375px box scrolls sideways",
-					).toBeLessThanOrEqual(0);
-				});
 			}
 
 			it("the name box is nearly the whole row: a short name keeps >= 230px beside TD and >= 200px beside TOASTM", () => {
@@ -1110,26 +1061,6 @@ describe.skipIf(!hasChrome)(
 						});
 					}
 				}
-			});
-		}
-
-		// A Present row's #1049 toggle stays right-aligned wherever the row is
-		// not restacked: its right edge is the row's content-right.
-		for (const [where, viewport] of [
-			["the full-width tab at 1024px", LG_VIEWPORT],
-			["the full-width tab at 1440px", XL_VIEWPORT],
-			["the 800px tablet panel", TABLET_VIEWPORT],
-		] as const) {
-			it(`${where}: a Present row's mode toggle is right-aligned`, () => {
-				const m = measure("roll", { viewport, toggle: true });
-				expect(m.stacked, "not restacked").toBe(false);
-				expect(
-					Math.abs(m.toggleRight - m.rowRight),
-					`toggle right ${m.toggleRight}px, row content-right ${m.rowRight}px`,
-				).toBeLessThanOrEqual(1);
-				expect(m.toggleLeft, "not at the left edge").toBeGreaterThan(
-					m.rowLeft + 8,
-				);
 			});
 		}
 

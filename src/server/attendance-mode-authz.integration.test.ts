@@ -60,7 +60,11 @@ describe.skipIf(!hasTestDb)("attendance mode authz (#1049)", () => {
 		// first and the authz half is never reached.
 		await testDb
 			.update(meetings)
-			.set({ scheduledAt: new Date(Date.now() - 24 * 60 * 60 * 1000) })
+			.set({
+				scheduledAt: new Date(Date.now() - 24 * 60 * 60 * 1000),
+				// Online needs a video link (#1680); this suite is about who may write.
+				joinUrl: "https://meet.example.test/room",
+			})
 			.where(eq(meetings.id, seed.meetingId));
 	});
 

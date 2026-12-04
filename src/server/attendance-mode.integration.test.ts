@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	guests,
 	meetingAttendance,
+	meetings,
 	roleDefinitions,
 	roleSlots,
 } from "#/db/schema";
@@ -35,7 +36,17 @@ describe.skipIf(!hasTestDb)("attendance mode (#1049)", () => {
 
 	beforeEach(async () => {
 		seed = await seedClub();
+		// "Online" is only writable for a meeting with a video link (#1680); the
+		// tests below that record online run on one. The no-link cases clear it.
+		await setJoinUrl("https://meet.example.test/room");
 	});
+
+	async function setJoinUrl(joinUrl: string | null) {
+		await testDb
+			.update(meetings)
+			.set({ joinUrl })
+			.where(eq(meetings.id, seed.meetingId));
+	}
 
 	afterEach(async () => {
 		await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
@@ -82,6 +93,58 @@ describe.skipIf(!hasTestDb)("attendance mode (#1049)", () => {
 			.returning({ id: guests.id });
 		return g!.id;
 	}
+
+	it("refuses online for a meeting with no video link, member and guest alike (#1680)", async () => {
+		for (const joinUrl of [null, "   "]) {
+			await setJoinUrl(joinUrl);
+			await expect(
+				setMemberPresence({
+					meetingId: seed.meetingId,
+					memberId: seed.memberId,
+					status: "present",
+					mode: "online",
+				}),
+			).rejects.toThrow(/no video link/);
+			await expect(
+				addGuestPresent({
+					meetingId: seed.meetingId,
+					newGuest: { name: `Nora ${suffix}` },
+					mode: "online",
+				}),
+			).rejects.toThrow(/no video link/);
+			expect(await storedMemberMode(seed.memberId)).toBeUndefined();
+		}
+		// In person, and a write that names no mode, stay allowed without a link.
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+			mode: "in_person",
+		});
+		expect((await storedMemberMode(seed.memberId))?.mode).toBe("in_person");
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+		});
+	});
+
+	it("a recorded online survives the link being removed: only a NEW online is refused (#1680, decision 2)", async () => {
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+			mode: "online",
+		});
+		await setJoinUrl(null);
+		// Re-marking present with no mode (the re-pick) leaves it exactly as it was.
+		await setMemberPresence({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			status: "present",
+		});
+		expect((await storedMemberMode(seed.memberId))?.mode).toBe("online");
+	});
 
 	it("writes the mode given with a present write", async () => {
 		await setMemberPresence({

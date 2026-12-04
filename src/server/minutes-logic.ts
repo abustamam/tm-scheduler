@@ -23,7 +23,12 @@ import {
 	speeches,
 	tableTopicsSpeakers,
 } from "#/db/schema";
-import { type AttendanceMode, modeForStatus } from "#/lib/attendance-mode";
+import {
+	type AttendanceMode,
+	availableAttendanceModes,
+	modeForStatus,
+	ONLINE_UNAVAILABLE_MESSAGE,
+} from "#/lib/attendance-mode";
 import { type GuestKind, guestKindCaption } from "#/lib/guest-profile";
 import {
 	ATTENDANCE_BEFORE_MEETING_MESSAGE,
@@ -238,6 +243,30 @@ export interface MinutesData {
 }
 
 /** Resolve the club that owns a meeting (throws when the meeting is gone). */
+/**
+ * Refuse a write of `mode: "online"` for a meeting with no video link (#1680):
+ * the roll menu never offers it, and this is the one place the server and the
+ * connector enforce the same rule (`availableAttendanceModes`). Only a NEW
+ * "online" is refused; a stored one on a meeting that lost its link is never
+ * touched. Reads nothing for any other mode.
+ */
+export async function assertModeAvailable(
+	meetingId: string,
+	mode: AttendanceMode | null | undefined,
+	database: DbOrTx = db,
+): Promise<void> {
+	if (mode !== "online") return;
+	const [row] = await database
+		.select({ joinUrl: meetings.joinUrl })
+		.from(meetings)
+		.where(eq(meetings.id, meetingId))
+		.limit(1);
+	if (!row) throw new Error("Meeting not found.");
+	if (!availableAttendanceModes(row).includes("online")) {
+		throw new Error(ONLINE_UNAVAILABLE_MESSAGE);
+	}
+}
+
 export async function getMeetingClubId(
 	meetingId: string,
 	/** A caller's transaction, so the read does not take a second pool
@@ -877,6 +906,7 @@ export async function setMemberPresence(
 	const clubId = await getMeetingClubId(input.meetingId, database);
 	await requireMemberInMeetingClub(input.memberId, clubId, database);
 	const mode = modeForStatus(input.status, input.mode);
+	await assertModeAvailable(input.meetingId, mode, database);
 	await (tx ?? db)
 		.insert(meetingAttendance)
 		.values({
@@ -987,6 +1017,7 @@ export async function addGuestPresent(
 	tx?: DbOrTx,
 ): Promise<{ guestId: string }> {
 	const clubId = await getMeetingClubId(input.meetingId, tx ?? db);
+	await assertModeAvailable(input.meetingId, input.mode, tx ?? db);
 	const run = async (conn: DbOrTx) => {
 		const guestId = await resolveGuestId(conn, clubId, input, input.id);
 		// #1623: key-share the guest BEFORE the insert writes its (meeting, guest)

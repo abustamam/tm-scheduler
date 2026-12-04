@@ -155,9 +155,11 @@ describe("useMeetingRoll", () => {
 		setAttendance.mockResolvedValue({ released: [], welcomeBack: null });
 	});
 
-	it("the mode toggle writes a present row WITH the mode, through the queue", async () => {
+	it("a menu pick of Present · online writes a present row WITH the mode, through the queue", async () => {
 		const { result } = setup();
-		await act(() => result.current.writeAttendanceMode("a", "online" as never));
+		await act(() =>
+			result.current.writeAttendance("a", "present", "online" as never),
+		);
 		expect(setAttendance).toHaveBeenCalledWith({
 			data: expect.objectContaining({
 				meetingId: "m1",
@@ -174,6 +176,32 @@ describe("useMeetingRoll", () => {
 		});
 	});
 
+	// #1680. Re-picking the option a present row already shows sends no mode, so
+	// the #1049 rule (a re-mark never rewrites a stored mode) survives the menu.
+	it("re-picking the recorded Present option sends no mode; a different one sends it", async () => {
+		const { result } = setup({
+			minutes: {
+				data: {
+					members: [{ memberId: "a", status: "present", mode: "online" }],
+					guests: [],
+				},
+			},
+		});
+		await act(() =>
+			result.current.writeAttendance("a", "present", "online" as never),
+		);
+		const sent = setAttendance.mock.calls.at(-1)?.[0] as {
+			data: Record<string, unknown>;
+		};
+		expect(sent.data.mode).toBeUndefined();
+		await act(() =>
+			result.current.writeAttendance("a", "present", "in_person" as never),
+		);
+		expect(setAttendance).toHaveBeenLastCalledWith({
+			data: expect.objectContaining({ status: "present", mode: "in_person" }),
+		});
+	});
+
 	// The refresh after a roll write belongs to the offline queue's own
 	// `onMutated`, not to this hook, so the failure path is what the hook owns:
 	// the rejection reaches the caller (the panel toasts it) and nothing is
@@ -182,7 +210,9 @@ describe("useMeetingRoll", () => {
 		mutate.mockRejectedValueOnce(new Error("offline write failed"));
 		const { result } = setup();
 		await expect(
-			act(() => result.current.writeAttendanceMode("a", "online" as never)),
+			act(() =>
+				result.current.writeAttendance("a", "present", "online" as never),
+			),
 		).rejects.toThrow("offline write failed");
 		expect(toastSuccess).not.toHaveBeenCalled();
 	});

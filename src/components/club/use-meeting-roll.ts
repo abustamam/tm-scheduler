@@ -323,7 +323,14 @@ export function useMeetingRoll(args: {
 	// mid-meeting. Reusing `offlineMinutes` rather than instantiating a second
 	// hook is what keeps one `draining` flag over one persisted queue; two would
 	// race it and replay a stale status over a newer one with no error.
-	async function writeAttendance(memberId: string, status: AttendanceStatus) {
+	async function writeAttendance(
+		memberId: string,
+		status: AttendanceStatus,
+		/** The mode the officer picked from the status menu (#1680): "Present ·
+		 *  online" / "Present · in person". Absent for a one-tap suggestion, a
+		 *  meeting with no link, and every non-present status. */
+		picked?: AttendanceMode,
+	) {
 		// #1256: Absent on a member the page sees holding roles asks first. A member
 		// holding none is written at once, as before. Like the decline's confirm,
 		// the page cannot see a slot claimed since it loaded, so the list is what
@@ -344,19 +351,21 @@ export function useMeetingRoll(args: {
 		// #1049: which mode, if any, rides this write — `presenceWriteMode` says
 		// why. Read against the PROJECTED rows, so an offline tap sees the status
 		// the officer is looking at, not the stale loader's.
-		const mode = presenceWriteMode({
-			status,
-			currentStatus: rollAttendance.find((a) => a.memberId === memberId)
-				?.status,
-			defaultMode: attendanceDefaultMode,
-		});
+		const current = rollAttendance.find((a) => a.memberId === memberId);
+		// A picked mode is the officer's choice and is sent, except re-picking the
+		// one already recorded on a present row, which sends none: the #1049 rule
+		// that a re-mark never rewrites a stored mode.
+		const mode =
+			status === "present" && picked !== undefined
+				? current?.status === "present" && current.mode === picked
+					? undefined
+					: picked
+				: presenceWriteMode({
+						status,
+						currentStatus: current?.status,
+						defaultMode: attendanceDefaultMode,
+					});
 		await writePresence(memberId, status, mode);
-	}
-
-	// The toggle on a present row (#1049). Same op, same server fn: a present
-	// write WITH a mode, which the server upserts.
-	async function writeAttendanceMode(memberId: string, mode: AttendanceMode) {
-		await writePresence(memberId, "present", mode);
 	}
 
 	async function writePresence(
@@ -533,7 +542,6 @@ export function useMeetingRoll(args: {
 		absentBusy,
 		cancelAbsent: () => setPendingAbsent(null),
 		writeAttendance,
-		writeAttendanceMode,
 		confirmAbsent,
 		addRollGuest,
 		setRollGuestMode,

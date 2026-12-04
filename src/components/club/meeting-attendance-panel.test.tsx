@@ -2134,3 +2134,152 @@ describe("member link preloading (#727 review)", () => {
 		).not.toHaveBeenCalled();
 	});
 });
+
+describe("roll mode status menu carries the mode (#1680)", () => {
+	afterEach(() => cleanup());
+
+	const props = {
+		mode: "roll" as const,
+		roster: [
+			{ id: "m-abe", name: "Abe Nkemelu", phone: null, email: null },
+			{ id: "m-bea", name: "Bea Osei", phone: null, email: null },
+		],
+		plan: [],
+		attendance: [],
+		rungOverride: {},
+		roleByMemberId: {},
+		meetingDate: "August 20, 2026",
+		shareUrl: "https://example.test/m",
+		locked: false,
+		onWriteRung: vi.fn(),
+		onContacted: vi.fn(),
+	};
+
+	async function itemsOf(name: RegExp): Promise<string[]> {
+		await userEvent.click(screen.getByRole("button", { name }));
+		const items = (await screen.findAllByRole("menuitem")).map(
+			(i) => i.textContent ?? "",
+		);
+		await userEvent.setup().keyboard("{Escape}");
+		return items;
+	}
+
+	it("with a link the menu offers Present · in person and Present · online, and each writes its mode", async () => {
+		const onSetAttendance = vi.fn();
+		render(
+			<MeetingAttendancePanel
+				{...props}
+				onSetAttendance={onSetAttendance}
+				onlineAvailable
+			/>,
+		);
+		expect(await itemsOf(/Abe Nkemelu status/i)).toEqual([
+			"Present · in person",
+			"Present · online",
+			"Absent",
+		]);
+		await userEvent.click(
+			screen.getByRole("button", { name: /Abe Nkemelu status/i }),
+		);
+		fireEvent.click(
+			await screen.findByRole("menuitem", { name: "Present · online" }),
+		);
+		expect(onSetAttendance).toHaveBeenLastCalledWith(
+			"m-abe",
+			"present",
+			"online",
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: /Bea Osei status/i }),
+		);
+		fireEvent.click(
+			await screen.findByRole("menuitem", { name: "Present · in person" }),
+		);
+		expect(onSetAttendance).toHaveBeenLastCalledWith(
+			"m-bea",
+			"present",
+			"in_person",
+		);
+		await userEvent.click(
+			screen.getByRole("button", { name: /Bea Osei status/i }),
+		);
+		fireEvent.click(await screen.findByRole("menuitem", { name: "Absent" }));
+		// No third argument at all for a status that carries no mode.
+		expect(onSetAttendance).toHaveBeenLastCalledWith("m-bea", "absent");
+	});
+
+	it("without a link the menu is Present and Absent, 'online' appears nowhere, and Present carries no mode", async () => {
+		const onSetAttendance = vi.fn();
+		const { container } = render(
+			<MeetingAttendancePanel {...props} onSetAttendance={onSetAttendance} />,
+		);
+		expect(await itemsOf(/Abe Nkemelu status/i)).toEqual(["Present", "Absent"]);
+		await userEvent.click(
+			screen.getByRole("button", { name: /Abe Nkemelu status/i }),
+		);
+		fireEvent.click(await screen.findByRole("menuitem", { name: "Present" }));
+		expect(onSetAttendance).toHaveBeenLastCalledWith("m-abe", "present");
+		expect(container.textContent?.toLowerCase()).not.toContain("online");
+	});
+
+	it("the chip shows the recorded mode and its accessible name says status AND mode", () => {
+		render(
+			<MeetingAttendancePanel
+				{...props}
+				onlineAvailable
+				attendance={[
+					{ memberId: "m-abe", status: "present", mode: "online" },
+					{ memberId: "m-bea", status: "present", mode: "in_person" },
+				]}
+			/>,
+		);
+		const abe = screen.getByRole("button", { name: /Abe Nkemelu status/i });
+		expect(visibleLabel(abe)).toBe("Online");
+		expect(abe.textContent).toContain("Abe Nkemelu status: Present, online");
+		const bea = screen.getByRole("button", { name: /Bea Osei status/i });
+		expect(visibleLabel(bea)).toBe("In person");
+		expect(bea.textContent).toContain("Bea Osei status: Present, in person");
+	});
+
+	it("a present row with no recorded mode says Present, and a recorded online survives the link going", () => {
+		render(
+			<MeetingAttendancePanel
+				{...props}
+				attendance={[
+					{ memberId: "m-abe", status: "present" },
+					{ memberId: "m-bea", status: "present", mode: "online" },
+				]}
+			/>,
+		);
+		expect(
+			visibleLabel(screen.getByRole("button", { name: /Abe Nkemelu status/i })),
+		).toBe("Present");
+		// Decision 2: shown as recorded, never rewritten.
+		expect(
+			visibleLabel(screen.getByRole("button", { name: /Bea Osei status/i })),
+		).toBe("Online");
+	});
+
+	it("marking present adds no second line: a present row has the same element count as an absent one", () => {
+		const count = (status: "present" | "absent") => {
+			const { container } = render(
+				<MeetingAttendancePanel
+					{...props}
+					onlineAvailable
+					attendance={[
+						{
+							memberId: "m-abe",
+							status,
+							mode: status === "present" ? "online" : undefined,
+						},
+					]}
+				/>,
+			);
+			const li = container.querySelector("ul[role=list] > li");
+			const n = li?.children.length;
+			cleanup();
+			return n;
+		};
+		expect(count("present")).toBe(count("absent"));
+	});
+});

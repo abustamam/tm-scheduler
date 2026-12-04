@@ -9,7 +9,6 @@ import {
 	AttendanceGuestsGroup,
 	type GuestEditCapability,
 } from "#/components/club/attendance-guests-group";
-import { AttendanceModeToggle } from "#/components/club/attendance-mode-toggle";
 import { NudgeButtons } from "#/components/club/nudge-buttons";
 import {
 	SyncStatus,
@@ -24,7 +23,10 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
-import type { AttendanceMode } from "#/lib/attendance-mode";
+import {
+	ATTENDANCE_MODE_LABELS,
+	type AttendanceMode,
+} from "#/lib/attendance-mode";
 import {
 	buildPlanPanel,
 	type PanelMember,
@@ -142,10 +144,44 @@ const ROLL_LABELS: Record<AttendanceStatus, string> = {
 	excused: "Excused",
 };
 
-const ROLL_MENU: { label: string; status: AttendanceStatus }[] = [
-	{ label: "Present", status: "present" },
-	{ label: "Absent", status: "absent" },
-];
+/** Roll mode's menu (#1680). The in person / online choice is part of the
+ *  status menu, never a second line under the chip: a row that grew when marked
+ *  present moved every row below it. With no video link there is one Present
+ *  and no "online" anywhere; with one, the two Presents carry their mode. */
+function rollMenuItems(
+	onlineAvailable: boolean,
+): { label: string; status: AttendanceStatus; mode?: AttendanceMode }[] {
+	return [
+		...(onlineAvailable
+			? [
+					{
+						label: "Present · in person",
+						status: "present" as const,
+						mode: "in_person" as const,
+					},
+					{
+						label: "Present · online",
+						status: "present" as const,
+						mode: "online" as const,
+					},
+				]
+			: [{ label: "Present", status: "present" as const }]),
+		{ label: "Absent", status: "absent" as const },
+	];
+}
+
+/** What the chip says for a recorded row: the mode when one is recorded and
+ *  there is a choice to show (or it is online, which is shown as recorded even
+ *  if the meeting has since lost its link), else plain "Present". */
+function rollRecordedLabel(row: RollRow, onlineAvailable: boolean): string {
+	if (row.status === null) return "—";
+	if (row.status === "present") {
+		if (row.mode === "online") return ATTENDANCE_MODE_LABELS.online;
+		if (row.mode === "in_person" && onlineAvailable)
+			return ATTENDANCE_MODE_LABELS.in_person;
+	}
+	return ROLL_LABELS[row.status];
+}
 
 /**
  * The rail's row, SHARED by both modes — three components rather than one, so
@@ -665,6 +701,14 @@ function AttendanceRow({
 	);
 }
 
+/** A roll write: a status, plus the mode the officer picked from the menu (#1680).
+ *  `undefined` = none picked, so the route decides (`presenceWriteMode`). */
+type RollSetAttendance = (
+	memberId: string,
+	status: AttendanceStatus,
+	mode?: AttendanceMode,
+) => void;
+
 /** The three attendance statuses as a menu, with whatever trigger the caller
  *  hands it. ONE copy, because both roll chip shapes now open it: the recorded
  *  chip is its own trigger, and a suggestion row's trigger is the small chevron
@@ -678,13 +722,15 @@ function AttendanceRow({
 function RollStatusMenu({
 	memberId,
 	busy,
+	onlineAvailable,
 	onSetAttendance,
 	children,
 }: {
 	memberId: string;
 	/** GLOBAL in-flight, not this row's — see the panel's `busy` prop doc. */
 	busy: boolean;
-	onSetAttendance: (memberId: string, status: AttendanceStatus) => void;
+	onlineAvailable: boolean;
+	onSetAttendance: RollSetAttendance;
 	/** The trigger. Rendered `asChild`, so it must be a single element. */
 	children: ReactNode;
 }) {
@@ -692,7 +738,7 @@ function RollStatusMenu({
 		<DropdownMenu>
 			<DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
 			<DropdownMenuContent align="end">
-				{ROLL_MENU.map((item) => (
+				{rollMenuItems(onlineAvailable).map((item) => (
 					<DropdownMenuItem
 						key={item.label}
 						/* Gating the TRIGGER above does not close a menu that is ALREADY
@@ -711,7 +757,11 @@ function RollStatusMenu({
 						 *  ignores the lifecycle lock, and `pending` is this row's own
 						 *  in-flight write, which already implies `busy`. */
 						disabled={busy}
-						onSelect={() => onSetAttendance(memberId, item.status)}
+						onSelect={() =>
+							item.mode
+								? onSetAttendance(memberId, item.status, item.mode)
+								: onSetAttendance(memberId, item.status)
+						}
 					>
 						{item.label}
 					</DropdownMenuItem>
@@ -750,6 +800,7 @@ function RollChip({
 	locked,
 	pending,
 	busy,
+	onlineAvailable,
 	onSetAttendance,
 }: {
 	row: RollRow;
@@ -757,7 +808,8 @@ function RollChip({
 	pending: boolean;
 	/** GLOBAL in-flight, not this row's — see the `busy` prop's doc below. */
 	busy: boolean;
-	onSetAttendance: (memberId: string, status: AttendanceStatus) => void;
+	onlineAvailable: boolean;
+	onSetAttendance: RollSetAttendance;
 }) {
 	// One expression for every control on the row. It was written out twice and
 	// would now be three times, which is three places for a gate to go missing —
@@ -786,12 +838,18 @@ function RollChip({
 	// jsdom-vs-browser reason spelled out on `AttendanceRow`'s trigger: the
 	// separator between sibling children is display-dependent, so a split name
 	// gains its space in a real browser and not under the harness.
-	const recordedLabel = row.status ? ROLL_LABELS[row.status] : "—";
+	const recordedLabel = rollRecordedLabel(row, onlineAvailable);
 	// "not recorded" rather than the em dash, which is not read aloud. Both
 	// branches open with `"${row.name} status: "` so the two are comparable to
 	// someone hearing them; what follows is what actually differs.
+	// A recorded mode rides the announcement too (#1680): the visible label says
+	// "Online", so a screen reader hears "Present, online", never just "Present".
 	const recordedAnnouncement = `${row.name} status: ${
-		row.status ? ROLL_LABELS[row.status] : "not recorded"
+		row.status
+			? row.status === "present" && recordedLabel !== ROLL_LABELS.present
+				? `${ROLL_LABELS.present}, ${recordedLabel.toLowerCase()}`
+				: ROLL_LABELS[row.status]
+			: "not recorded"
 	}`;
 
 	if (row.status === null && row.suggestion) {
@@ -837,6 +895,7 @@ function RollChip({
 				<RollStatusMenu
 					memberId={row.id}
 					busy={busy}
+					onlineAvailable={onlineAvailable}
 					onSetAttendance={onSetAttendance}
 				>
 					<Button
@@ -867,6 +926,7 @@ function RollChip({
 		<RollStatusMenu
 			memberId={row.id}
 			busy={busy}
+			onlineAvailable={onlineAvailable}
 			onSetAttendance={onSetAttendance}
 		>
 			{/* The SAME fixed track and `justify-between` as plan mode's trigger, for
@@ -907,8 +967,8 @@ function RollAttendanceRow({
 	linkIdentity,
 	pending,
 	busy,
+	onlineAvailable,
 	onSetAttendance,
-	onSetMode,
 }: {
 	row: RollRow;
 	locked: boolean;
@@ -928,10 +988,9 @@ function RollAttendanceRow({
 	linkIdentity: boolean;
 	pending: boolean;
 	busy: boolean;
-	onSetAttendance: (memberId: string, status: AttendanceStatus) => void;
-	/** #1049 — in person / online, offered on a PRESENT row only. Undefined ⇒
-	 *  the caller wired no toggle, so none renders. */
-	onSetMode?: (memberId: string, mode: AttendanceMode) => void;
+	/** #1680 — the meeting has a video link, so the menu offers online. */
+	onlineAvailable: boolean;
+	onSetAttendance: RollSetAttendance;
 }) {
 	return (
 		// The rail's row (v1.19.0.0, #594), SHARED as code rather than as a copied
@@ -954,6 +1013,7 @@ function RollAttendanceRow({
 						locked={locked}
 						pending={pending}
 						busy={busy}
+						onlineAvailable={onlineAvailable}
 						onSetAttendance={onSetAttendance}
 					/>
 					{hideContact || row.departed ? null : (
@@ -982,25 +1042,6 @@ function RollAttendanceRow({
 					)}
 				</PanelActionLine>
 			</PanelMainLine>
-			{/* #1049. Its OWN line under the chip, not a third item on the action
-			 *  line: the status track plus the contact-menu icon already fill most
-			 *  of the line at a phone's width, and squeezing the toggle in would
-			 *  move the chip off the rail's one right edge. It is right-aligned
-			 *  on the rail and the tablet panel, and left-aligned on a phone, under
-			 *  the same condition as `PanelActionLine`, so the status and the toggle
-			 *  share a left edge there. Present rows only
-			 *  — someone absent or excused was in neither place, and the server
-			 *  clears the mode for them. Same disabled condition as the chip. */}
-			{row.status === "present" && onSetMode ? (
-				<div className="flex justify-end max-lg:@max-md:justify-start">
-					<AttendanceModeToggle
-						name={row.name}
-						mode={row.mode}
-						disabled={locked || pending || busy}
-						onChange={(mode) => onSetMode(row.id, mode)}
-					/>
-				</div>
-			) : null}
 		</PanelRow>
 	);
 }
@@ -1038,7 +1079,7 @@ export function MeetingAttendancePanel({
 	canClearRung = false,
 	onContacted,
 	onSetAttendance,
-	onSetMode,
+	onlineAvailable = false,
 	guests,
 	clubGuests,
 	expectedGuests,
@@ -1169,10 +1210,12 @@ export function MeetingAttendancePanel({
 	onSetAttendance?: (
 		memberId: string,
 		status: AttendanceStatus,
+		mode?: AttendanceMode,
 	) => void | Promise<void>;
-	/** Roll mode only (#1049). The in person / online toggle on a PRESENT row.
-	 *  Omitted ⇒ no toggle renders. */
-	onSetMode?: (memberId: string, mode: AttendanceMode) => void | Promise<void>;
+	/** Roll mode only (#1680). The meeting has a video link, so the status menu
+	 *  offers "Present · online" (and the guest rows their mode menu). Defaults
+	 *  false, the narrow side: no link, no online, no mode control at all. */
+	onlineAvailable?: boolean;
 	/** Roll mode only — the Guests group. Omitted (rather than defaulted to
 	 *  `[]`) so a caller that has not wired guests yet renders nothing, not an
 	 *  empty group. */
@@ -1416,19 +1459,17 @@ export function MeetingAttendancePanel({
 		}
 	}
 
-	async function setAttendance(memberId: string, status: AttendanceStatus) {
+	async function setAttendance(
+		memberId: string,
+		status: AttendanceStatus,
+		mode?: AttendanceMode,
+	) {
 		setPendingId(memberId);
 		try {
-			await onSetAttendance?.(memberId, status);
-		} finally {
-			setPendingId(null);
-		}
-	}
-
-	async function setMode(memberId: string, mode: AttendanceMode) {
-		setPendingId(memberId);
-		try {
-			await onSetMode?.(memberId, mode);
+			// No third argument unless a mode was picked: "none picked" is an
+			// absent argument, not an explicit `undefined`.
+			if (mode === undefined) await onSetAttendance?.(memberId, status);
+			else await onSetAttendance?.(memberId, status, mode);
 		} finally {
 			setPendingId(null);
 		}
@@ -1520,7 +1561,7 @@ export function MeetingAttendancePanel({
 									pending={pendingId === row.id}
 									busy={busy}
 									onSetAttendance={setAttendance}
-									onSetMode={onSetMode ? setMode : undefined}
+									onlineAvailable={onlineAvailable}
 								/>
 							))
 						: planRows.map((m) => (
@@ -1582,6 +1623,7 @@ export function MeetingAttendancePanel({
 						onAddGuest={onAddGuest ?? (() => {})}
 						onRemoveGuest={onRemoveGuest ?? (() => {})}
 						onSetGuestMode={onSetGuestMode}
+						onlineAvailable={onlineAvailable}
 					/>
 				) : null}
 			</CardContent>

@@ -41,9 +41,12 @@ describe("attendance mode route wiring (#1049)", () => {
 		expect(panelTagAt).toBeGreaterThan(-1);
 	});
 
-	it("hands the panel both toggles", () => {
-		expect(panelProps).toContain("onSetMode={writeAttendanceMode}");
+	it("hands the panel the guest mode write and whether the meeting has a link", () => {
 		expect(panelProps).toContain("onSetGuestMode={setRollGuestMode}");
+		expect(panelProps).toContain("onlineAvailable={attendanceOnlineAvailable}");
+		expect(src).toMatch(
+			/const attendanceOnlineAvailable = availableAttendanceModes\(\{\s*joinUrl,?\s*\}\)\.includes\("online"\)/,
+		);
 	});
 
 	it("derives the default from the NORMALIZED join link and the location", () => {

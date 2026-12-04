@@ -24,7 +24,30 @@ export const ATTENDANCE_MODE_LABELS: Record<AttendanceMode, string> = {
 };
 
 /**
- * The mode roll mode's toggle starts on for this meeting.
+ * The modes a NEW attendance write may record for this meeting (#1680). "Online"
+ * is offered only when the meeting has a video link (`join_url`); a meeting with
+ * none is in person, and the roll menu, the server writers and the connector all
+ * read this one rule. Hybrid (a location AND a link) offers both. Whitespace
+ * counts as unset, as in `defaultAttendanceMode`.
+ *
+ * This gates what may be WRITTEN, never what is shown: a row already recorded
+ * online on a meeting that has since lost its link keeps its value and its
+ * label, and nothing rewrites it.
+ */
+export function availableAttendanceModes(meeting: {
+	joinUrl: string | null | undefined;
+}): readonly AttendanceMode[] {
+	return (meeting.joinUrl ?? "").trim().length > 0
+		? ATTENDANCE_MODES
+		: ["in_person"];
+}
+
+/** The error a write of an unavailable mode is refused with. */
+export const ONLINE_UNAVAILABLE_MESSAGE =
+	"This meeting has no video link, so attendance cannot be recorded as online.";
+
+/**
+ * The mode roll mode's menu starts on for this meeting.
  *
  * An ONLINE-ONLY meeting is one with a join link AND no location (maintainer's
  * rule on #1049). Anything else — in person, hybrid, or a meeting with neither

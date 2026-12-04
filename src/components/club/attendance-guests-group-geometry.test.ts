@@ -41,7 +41,6 @@ import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GROUP = resolve(HERE, "attendance-guests-group.tsx");
-const TOGGLE = resolve(HERE, "attendance-mode-toggle.tsx");
 const PANEL = resolve(HERE, "meeting-attendance-panel.tsx");
 const BADGE = resolve(HERE, "../ui/badge.tsx");
 const CARD = resolve(HERE, "../ui/card.tsx");
@@ -132,7 +131,7 @@ const CAPTION = `Visiting Toastmaster, ${HOME_CLUB}`;
 const SHORT_CAPTION = "Visiting Toastmaster";
 const NAME = "Nadia Farouk";
 /** A name that does not fit the rail beside the toggle on its own. */
-const LONG_NAME = "Alexandria Konstantinopoulos-Vanderbilt";
+const LONG_NAME = "Alexandria Konstantinopoulos-Vanderbilt-Featherstonehaugh";
 
 /** Desktop: `lg:` applies and `xl:` does not. The Attendance tab is as wide as
  *  the page's content box (#1582 removed the rail). */
@@ -185,8 +184,6 @@ describe.skipIf(!hasChrome)(
 			nameButtonText: "",
 			remove: "",
 			toggle: "",
-			segment: "",
-			segmentOff: "",
 		};
 
 		type Classes = {
@@ -239,10 +236,10 @@ describe.skipIf(!hasChrome)(
 			const caption = opts.caption
 				? `<span class="${c.caption}" title="${opts.caption}" data-caption><span aria-hidden>· </span>${opts.caption}</span>`
 				: "";
-			// The group passes `className="bg-background"` to the toggle; neither
-			// segment is pressed (a `fromRole` guest's mode is null until set).
+			// The guest's mode menu trigger (#1680): one inline button, so choosing a
+			// mode adds no line. Its classes are the group's own, read from source.
 			const toggle = opts.toggle
-				? `<fieldset class="${cls.toggle} bg-background" data-toggle><legend class="sr-only">How ${opts.name} attended</legend><button type="button" class="${cls.segment} ${cls.segmentOff}"><span class="sr-only">${opts.name} attended in person</span><span aria-hidden>In person</span></button><button type="button" class="${cls.segment} ${cls.segmentOff}"><span class="sr-only">${opts.name} attended online</span><span aria-hidden>Online</span></button></fieldset>`
+				? `<button type="button" class="${cls.toggle}" data-toggle><span class="sr-only">${opts.name} attended: in person</span><span aria-hidden>In person</span><svg class="size-3" viewBox="0 0 24 24" width="12" height="12"></svg></button>`
 				: "";
 			const remove = opts.remove
 				? `<button type="button" class="${cls.remove}" aria-label="Remove ${opts.name}" data-remove><svg class="size-3" viewBox="0 0 24 24" width="12" height="12"></svg></button>`
@@ -447,17 +444,9 @@ describe.skipIf(!hasChrome)(
 				/aria-hidden\s+className="([^"]*)"\s*>\s*\{g\.name\}/g,
 			);
 			cls.remove = classContaining(GROUP, "size-6 items-center justify-center");
-			cls.toggle = classLiteralContaining(
-				TOGGLE,
-				"inline-flex shrink-0 overflow-hidden",
-			);
-			cls.segment = classLiteralContaining(
-				TOGGLE,
-				"inline-flex min-h-6 items-center px-2",
-			);
-			cls.segmentOff = classLiteralContaining(
-				TOGGLE,
-				"text-muted-foreground hover:bg-muted",
+			cls.toggle = classContaining(
+				GROUP,
+				"inline-flex min-h-6 shrink-0 items-center gap-1",
 			);
 			// Every fixture's candidates, so the controls below are styled by the
 			// same stylesheet as the shipped markup. The stripped variants add no
@@ -509,10 +498,14 @@ describe.skipIf(!hasChrome)(
 						expectInsideTheRail(m, `${where}, ${how}`);
 						// The badge really was constrained — without this the rest passes
 						// vacuously on a caption that happened to fit.
+						// `>=` rather than `>`: the mode menu's trigger (#1680) is one
+						// compact button where the old two-segment toggle was wider, so at
+						// 1440px a caption at its 120-character cap now fits exactly. The
+						// narrower widths still strictly overflow.
 						expect(
 							m.captionScrollWidth,
-							"the caption should be wider than the room it got",
-						).toBeGreaterThan(m.captionWidth);
+							"the caption should be at least as wide as the room it got",
+						).toBeGreaterThanOrEqual(m.captionWidth);
 						// And it gave way GRACEFULLY: it kept some room (the review's
 						// shape is "the caption absorbs the shortfall", not "the caption
 						// vanishes"), while the name kept all of its own.

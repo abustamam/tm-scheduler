@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	availableAttendanceModes,
 	defaultAttendanceMode,
 	formatModeSplit,
 	minutesModeSplit,
@@ -171,6 +172,27 @@ describe("formatModeSplit", () => {
 	it("names the unrecorded rather than folding them into either side", () => {
 		expect(formatModeSplit({ inPerson: 8, online: 2, unrecorded: 2 })).toBe(
 			"8 + 2 online, 2 not recorded",
+		);
+	});
+});
+
+describe("availableAttendanceModes (#1680)", () => {
+	it("offers online only when the meeting has a video link", () => {
+		expect(
+			availableAttendanceModes({ joinUrl: "https://zoom.us/j/1" }),
+		).toEqual(["in_person", "online"]);
+		expect(availableAttendanceModes({ joinUrl: null })).toEqual(["in_person"]);
+		expect(availableAttendanceModes({ joinUrl: undefined })).toEqual([
+			"in_person",
+		]);
+		expect(availableAttendanceModes({ joinUrl: "  " })).toEqual(["in_person"]);
+	});
+
+	it("does not depend on a location: a hybrid meeting offers both", () => {
+		// The argument carries no location at all, so hybrid and online-only read
+		// the same rule (maintainer's decision 1).
+		expect(availableAttendanceModes({ joinUrl: "https://x.test/j" })).toContain(
+			"online",
 		);
 	});
 });
