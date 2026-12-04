@@ -964,6 +964,26 @@ describe("rosterGridPositions — pairBlockStart", () => {
 	});
 });
 
+describe("rosterGridPositions — the gap before a pair block", () => {
+	it("reports the empty right cell only when the block would land in column 1", () => {
+		const odd = rosterGridPositions([{}, {}, {}, { pairBlockStart: true }, {}]);
+		expect(odd.map((p) => p.gapBefore)).toEqual([
+			undefined,
+			undefined,
+			undefined,
+			{ lastInColumn: false },
+			undefined,
+		]);
+		const even = rosterGridPositions([{}, {}, { pairBlockStart: true }, {}]);
+		expect(even.every((p) => p.gapBefore === undefined)).toBe(true);
+	});
+
+	it("a gap with nothing in the right column below it is the last cell there", () => {
+		const p = rosterGridPositions([{}, { pairBlockStart: true }]);
+		expect(p[1]?.gapBefore).toEqual({ lastInColumn: true });
+	});
+});
+
 describe("rosterGridPositions — a multi-holder entry takes a whole row (#624)", () => {
 	it("lays ordinary entries two to a row", () => {
 		expect(rosterGridPositions([{}, {}, {}])).toEqual([

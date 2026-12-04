@@ -303,6 +303,7 @@ describe("a dotted leader joins each label to its name, so a name never reads as
 	const roles = [
 		{ label: "Toastmaster", name: "Lee P." },
 		{ label: "Timer", name: null },
+		{ label: "Grammarian", name: "Dee" },
 		{
 			label: "Speaker 1",
 			name: "Anshul Khindri",
@@ -346,15 +347,19 @@ describe("a dotted leader joins each label to its name, so a name never reads as
 		const entries = [
 			...container.querySelectorAll<HTMLElement>("[data-roster-entry]"),
 		];
-		expect(entries).toHaveLength(3);
+		expect(entries).toHaveLength(4);
 		for (const e of entries) {
 			const kids = [...e.children];
 			expect(kids).toHaveLength(3);
 			expect(kids[1]?.hasAttribute("data-leader")).toBe(true);
 		}
-		// The pair block starts in column 1 explicitly, so auto-placement breaks the row.
-		expect(entries[2]?.style.gridColumn).toBe("1");
-		expect(entries[0]?.style.gridColumn).toBe("");
+		// No cell is placed explicitly: a spacer cell fills the right half of the
+		// row before the pair block, so auto-placement starts the block on a fresh row.
+		for (const e of entries) expect(e.style.gridColumn).toBe("");
+		const gap = container.querySelector("[data-roster-gap]");
+		expect(gap?.getAttribute("aria-hidden")).toBe("true");
+		expect(gap?.textContent).toBe("");
+		expect(gap?.nextElementSibling).toBe(entries[3]);
 	});
 
 	it("a multi-holder entry keeps its grid and gets no leader", () => {

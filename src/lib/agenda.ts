@@ -394,6 +394,13 @@ export type RosterGridPosition = {
 	 *  wrong hangs a rule inside the frame on every club's ordinary agenda, not
 	 *  just a contest's — the roster has an odd entry count more often than not. */
 	lastInColumn: boolean;
+	/** Present when the grid's right cell BESIDE the previous entry is left
+	 *  empty because this entry starts the speaker/evaluator pair block on a
+	 *  fresh row. The print renders a real spacer cell there (same rule and tint
+	 *  as any right-column cell, so the row's bottom rule and the boxed variant's
+	 *  tinted column do not stop halfway); its own `lastInColumn` is the same
+	 *  question as for an entry. One source of truth: the placement below. */
+	gapBefore?: { lastInColumn: boolean };
 };
 
 /**
@@ -405,20 +412,22 @@ export type RosterGridPosition = {
  * nothing beneath them (`lastInColumn` — those draw no bottom rule, the frame
  * closes them): "odd index" and "the last two entries" stopped meaning those
  * things the moment a cell could span. An entry marked `pairBlockStart` also
- * starts a fresh row from the right column, leaving the left cell's neighbour
- * empty. A collapsed entry with one holder, or
+ * starts a fresh row from the right column, leaving that row's right cell
+ * empty (reported as `gapBefore`). A collapsed entry with one holder, or
  * none, is an ordinary cell — "Faisal Ali and — open —" fits half a row.
  */
 export function rosterGridPositions(
 	entries: readonly { holderCount?: number; pairBlockStart?: true }[],
 ): RosterGridPosition[] {
-	const placed: Omit<RosterGridPosition, "lastInColumn">[] = [];
+	const placed: Omit<RosterGridPosition, "lastInColumn" | "gapBefore">[] = [];
+	const gaps = new Set<number>();
 	let row = 0;
 	let col: 0 | 1 = 0;
 	for (const e of entries) {
 		// The paired speaker/evaluator block must start in the left column, or
 		// every pair straddles a row. Same row break a wide entry makes.
 		if (e.pairBlockStart && col === 1) {
+			gaps.add(placed.length);
 			row++;
 			col = 0;
 		}
@@ -445,6 +454,16 @@ export function rosterGridPositions(
 		lastInColumn: !placed
 			.slice(i + 1)
 			.some((later) => later.wide || later.col === p.col),
+		...(gaps.has(i)
+			? {
+					gapBefore: {
+						// The gap is a right-column cell sitting just above entry i.
+						lastInColumn: !placed
+							.slice(i)
+							.some((later) => later.wide || later.col === 1),
+					},
+				}
+			: {}),
 	}));
 }
 

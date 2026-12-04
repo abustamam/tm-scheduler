@@ -381,8 +381,19 @@ function RolesRoster({
 	// with no wide entry, odd counts included — this must not restyle the
 	// ordinary agenda every club prints.
 	const positions = rosterGridPositions(roles);
-	const hasLeader = (r: AgendaRoleEntry) =>
-		!(r.holders && r.holders.length > 1);
+	const multiHolders = (r: AgendaRoleEntry) =>
+		r.holders && r.holders.length > 1 ? r.holders : null;
+	// The cell chrome shared by an entry and the gap spacer, so the spacer is
+	// indistinguishable from an ordinary right-column cell.
+	const cellStyle = (pos: {
+		col: 0 | 1;
+		lastInColumn: boolean;
+	}): React.CSSProperties => ({
+		padding: boxed ? "6px 14px" : large ? "9px 0" : "3px 0",
+		borderBottom:
+			boxed && pos.lastInColumn ? undefined : "1px solid rgba(23,58,64,.09)",
+		background: boxed && pos.col === 1 ? "#fafdfb" : undefined,
+	});
 	return (
 		<div
 			style={{
@@ -396,14 +407,26 @@ function RolesRoster({
 				}),
 			}}
 		>
-			{roles.map((r, i) => {
+			{roles.flatMap((r, i) => {
 				const pos = positions[i] ?? {
 					row: 0,
 					col: 0 as const,
 					wide: false,
 					lastInColumn: true,
 				};
-				return (
+				const holders = multiHolders(r);
+				const hasLeader = !holders;
+				const gap = pos.gapBefore;
+				return [
+					gap ? (
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: see the entry's key
+							key={`gap-${i}`}
+							aria-hidden="true"
+							data-roster-gap=""
+							style={cellStyle({ col: 1, lastInColumn: gap.lastInColumn })}
+						/>
+					) : null,
 					<div
 						// Index, not label: collapsing means two same-named role
 						// DEFINITIONS both render the bare role name (`buildRosterEntries`
@@ -421,21 +444,9 @@ function RolesRoster({
 						style={{
 							display: "flex",
 							justifyContent: "space-between",
-							alignItems: large || hasLeader(r) ? "baseline" : "center",
-							padding: boxed ? "6px 14px" : large ? "9px 0" : "3px 0",
-							borderBottom:
-								boxed && pos.lastInColumn
-									? undefined
-									: "1px solid rgba(23,58,64,.09)",
-							background: boxed && pos.col === 1 ? "#fafdfb" : undefined,
-							// An explicit column on the pair block's first entry is what
-							// makes the browser's auto-placement break to a new row, in
-							// step with `rosterGridPositions`.
-							gridColumn: pos.wide
-								? "1 / -1"
-								: r.pairBlockStart
-									? "1"
-									: undefined,
+							alignItems: large || hasLeader ? "baseline" : "center",
+							...cellStyle(pos),
+							gridColumn: pos.wide ? "1 / -1" : undefined,
 						}}
 					>
 						<span
@@ -450,8 +461,8 @@ function RolesRoster({
 						>
 							{r.label}
 						</span>
-						{hasLeader(r) ? <Leader /> : null}
-						{r.holders && r.holders.length > 1 ? (
+						{hasLeader ? <Leader /> : null}
+						{holders ? (
 							// Two to a row, not a sentence. Joined as prose, seven
 							// contestants wrapped mid-list across the full sheet width and
 							// read as a paragraph — an officer scanning for who is
@@ -461,7 +472,7 @@ function RolesRoster({
 							// long name wraps inside its column instead of pushing the
 							// label off the sheet.
 							<div
-								data-roster-holders={r.holders.length}
+								data-roster-holders={holders.length}
 								style={{
 									display: "grid",
 									gridTemplateColumns:
@@ -473,7 +484,7 @@ function RolesRoster({
 									paddingLeft: 16,
 								}}
 							>
-								{r.holders.map((h) => (
+								{holders.map((h) => (
 									<span data-roster-holder key={h}>
 										{h}
 									</span>
@@ -503,8 +514,8 @@ function RolesRoster({
 								{boxed ? "○ Open" : "Open"}
 							</span>
 						)}
-					</div>
-				);
+					</div>,
+				];
 			})}
 		</div>
 	);
@@ -1325,6 +1336,7 @@ function EditorialLayout({
 			</div>
 
 			<div
+				data-editorial-top=""
 				style={{
 					display: "flex",
 					gap: 30,
