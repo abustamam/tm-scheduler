@@ -390,8 +390,11 @@ function RolesRoster({
 		lastInColumn: boolean;
 	}): React.CSSProperties => ({
 		padding: boxed ? "6px 14px" : large ? "9px 0" : "3px 0",
+		// Only the boxed grid draws row rules; the plain and large rosters rely on
+		// the dotted Leader to join label and name, and a rule beneath it read as
+		// two lines a few pixels apart.
 		borderBottom:
-			boxed && pos.lastInColumn ? undefined : "1px solid rgba(23,58,64,.09)",
+			boxed && !pos.lastInColumn ? "1px solid rgba(23,58,64,.09)" : undefined,
 		background: boxed && pos.col === 1 ? "#fafdfb" : undefined,
 	});
 	return (
@@ -1350,17 +1353,13 @@ function EditorialLayout({
 						<>
 							<Kick style={{ marginBottom: 6 }}>Club Officers</Kick>
 							<div style={{ display: "flex", flexDirection: "column" }}>
-								{officers.map((o, i) => (
+								{officers.map((o) => (
 									<div
 										key={o.office + o.name}
 										style={{
 											display: "flex",
 											alignItems: "baseline",
 											padding: "4.5px 0",
-											borderBottom:
-												i < officers.length - 1
-													? "1px solid rgba(23,58,64,.08)"
-													: undefined,
 										}}
 									>
 										<span

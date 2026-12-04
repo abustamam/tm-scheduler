@@ -129,6 +129,9 @@ describe.skipIf(!hasChrome)(
 				// unbroken across both columns.
 				expect(Math.abs(g.bottom - ttm.bottom)).toBeLessThanOrEqual(1);
 				expect(g.borderBottom).toBe(ttm.borderBottom);
+				// Grid draws its row rules (they build the box); editorial draws none,
+				// the dotted leader joins label and name instead.
+				expect(g.borderBottom).toBe(layout === "grid" ? "solid" : "none");
 			});
 		}
 
