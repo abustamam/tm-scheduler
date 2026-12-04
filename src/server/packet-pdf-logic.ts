@@ -55,9 +55,8 @@ import {
  *
  * Before the packet, `fitWordPosterScale` renders the poster alone: at most
  * `POSTER_FIT_SCALES.length` (7) tries, once per packet however many copies are
- * asked for. A try that does not fit spills onto extra pages, but only as many
- * as the capped word, definition and example can fill, so each try is bounded
- * by `WOD_LIMITS` the way the packet is bounded by the clamp.
+ * asked for. A try that does not fit spills onto extra pages: as many as the
+ * poster's text fills, the same text the packet's own poster pages render.
  */
 
 export interface RenderedPacket {
