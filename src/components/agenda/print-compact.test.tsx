@@ -302,7 +302,7 @@ describe("a hand-off folds into the beat it introduces", () => {
 
 describe("Editorial's compact run of show is full width", () => {
 	const topColumns = (c: HTMLElement) =>
-		c.querySelector<HTMLElement>('div[style*="gap: 22px"]');
+		c.querySelector<HTMLElement>('div[style*="gap: 30px"]');
 
 	// protects=at compact the run of show leaves the 506px right column for a block
 	//   under the two-column top (officers | meeting roles), and at regular it stays

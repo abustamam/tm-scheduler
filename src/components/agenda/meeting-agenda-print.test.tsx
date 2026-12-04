@@ -299,6 +299,80 @@ describe("Meeting Roles roster — an unordered role is ONE entry naming every h
 	});
 });
 
+describe("a dotted leader joins each label to its name, so a name never reads as the next label's", () => {
+	const roles = [
+		{ label: "Toastmaster", name: "Lee P." },
+		{ label: "Timer", name: null },
+		{
+			label: "Speaker 1",
+			name: "Anshul Khindri",
+			pairBlockStart: true as const,
+		},
+	];
+	const officers = [{ office: "VP Membership", name: "Faisal Ali" }];
+
+	function renderWith(layout: AgendaLayout) {
+		return render(
+			<MeetingAgendaPrint
+				layout={layout}
+				header={header}
+				roles={roles}
+				officers={officers}
+				explainers={[]}
+				rows={rows}
+			/>,
+		);
+	}
+
+	it("editorial: the officer row is label, leader, name in that order", () => {
+		const { container } = renderWith("editorial");
+		const row = [...container.querySelectorAll<HTMLElement>("div")].find(
+			(d) =>
+				d.children.length === 3 && d.textContent === "VP MembershipFaisal Ali",
+		);
+		expect(row).toBeDefined();
+		const [label, leader, name] = [...(row?.children ?? [])];
+		expect(label?.textContent).toBe("VP Membership");
+		expect(leader?.hasAttribute("data-leader")).toBe(true);
+		expect(name?.textContent).toBe("Faisal Ali");
+	});
+
+	it.each([
+		"editorial",
+		"grid",
+		"spacious",
+	] as const)("%s: every roster entry with one name, or Open, carries a leader between label and name", (layout) => {
+		const { container } = renderWith(layout);
+		const entries = [
+			...container.querySelectorAll<HTMLElement>("[data-roster-entry]"),
+		];
+		expect(entries).toHaveLength(3);
+		for (const e of entries) {
+			const kids = [...e.children];
+			expect(kids).toHaveLength(3);
+			expect(kids[1]?.hasAttribute("data-leader")).toBe(true);
+		}
+		// The pair block starts in column 1 explicitly, so auto-placement breaks the row.
+		expect(entries[2]?.style.gridColumn).toBe("1");
+		expect(entries[0]?.style.gridColumn).toBe("");
+	});
+
+	it("a multi-holder entry keeps its grid and gets no leader", () => {
+		const { container } = render(
+			<MeetingAgendaPrint
+				layout="grid"
+				header={header}
+				roles={buildRosterEntries(contestRosterSlots())}
+				officers={[]}
+				explainers={[]}
+				rows={rows}
+			/>,
+		);
+		const wide = container.querySelector("[data-roster-wide]");
+		expect(wide?.querySelector("[data-leader]")).toBeNull();
+	});
+});
+
 describe("MeetingAgendaPrint prints yellow, never amber (#507)", () => {
 	// The rename shipped once already with the committed PDFs still printing
 	// "Amber", because every test asserted DATA and none asserted the printed
