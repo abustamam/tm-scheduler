@@ -88,7 +88,8 @@ const OTHER_WINDOWS: Record<string, ProjectSpeechWindow> = {
 	"Moderate a Panel Discussion": { min: 20, max: 40 },
 };
 
-const key = (name: string): string =>
+/** Strip the `(Legacy)` suffix and case: how a project name is looked up. */
+export const projectWindowKey = (name: string): string =>
 	name
 		.replace(/\s*\(Legacy\)\s*$/i, "")
 		.trim()
@@ -97,11 +98,11 @@ const key = (name: string): string =>
 export const PROJECT_SPEECH_WINDOWS: ReadonlyMap<string, ProjectSpeechWindow> =
 	new Map([
 		...FIVE_TO_SEVEN.map((n): [string, ProjectSpeechWindow] => [
-			key(n),
+			projectWindowKey(n),
 			DEFAULT_SPEECH_WINDOW,
 		]),
 		...Object.entries(OTHER_WINDOWS).map(
-			([n, w]): [string, ProjectSpeechWindow] => [key(n), w],
+			([n, w]): [string, ProjectSpeechWindow] => [projectWindowKey(n), w],
 		),
 	]);
 
@@ -110,5 +111,24 @@ export function speechWindowForProject(
 	name: string | null | undefined,
 ): ProjectSpeechWindow {
 	if (!name) return DEFAULT_SPEECH_WINDOW;
-	return PROJECT_SPEECH_WINDOWS.get(key(name)) ?? DEFAULT_SPEECH_WINDOW;
+	return (
+		PROJECT_SPEECH_WINDOWS.get(projectWindowKey(name)) ?? DEFAULT_SPEECH_WINDOW
+	);
+}
+
+/**
+ * The window for a picked project id, looked up in the picker's paths; 5-7 for
+ * no pick (clearing a project resets) or an id the paths do not hold. The one
+ * lookup both speech editors share.
+ */
+export function windowForProjectId(
+	paths: ReadonlyArray<{
+		projects: ReadonlyArray<{ id: string; name: string }>;
+	}>,
+	id: string | null,
+): ProjectSpeechWindow {
+	for (const path of paths)
+		for (const p of path.projects)
+			if (p.id === id) return speechWindowForProject(p.name);
+	return DEFAULT_SPEECH_WINDOW;
 }

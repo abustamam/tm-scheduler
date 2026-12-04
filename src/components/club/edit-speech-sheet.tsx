@@ -17,7 +17,10 @@ import {
 } from "#/components/ui/sheet";
 import { Textarea } from "#/components/ui/textarea";
 import { showWriteError } from "#/components/write-error-toast";
-import { speechWindowForProject } from "#/lib/project-speech-windows";
+import {
+	speechWindowForProject,
+	windowForProjectId,
+} from "#/lib/project-speech-windows";
 import { SPEAKER_LIMITS } from "#/lib/speaker-limits";
 import { speechWindowInputError } from "#/lib/speech-window";
 import { updateSpeakerDetails } from "#/server/slots";
@@ -133,10 +136,7 @@ export function EditSpeechSheet({
 	}
 	function pickProject(id: string | null) {
 		setProjectId(id);
-		let name: string | null = null;
-		for (const path of paths)
-			for (const p of path.projects) if (p.id === id) name = p.name;
-		const w = speechWindowForProject(name);
+		const w = windowForProjectId(paths, id);
 		setMinText(String(w.min));
 		setMaxText(String(w.max));
 	}

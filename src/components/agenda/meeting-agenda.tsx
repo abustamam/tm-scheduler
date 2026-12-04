@@ -60,7 +60,7 @@ import {
 import type { ContactMethod } from "#/lib/preferred-contact";
 import {
 	DEFAULT_SPEECH_WINDOW,
-	speechWindowForProject,
+	windowForProjectId,
 } from "#/lib/project-speech-windows";
 import { DUTY_TOAST_MS, roleFreedDutyText } from "#/lib/role-duty-copy";
 import { rolesGuideUrl } from "#/lib/role-guide";
@@ -1186,7 +1186,7 @@ export function MeetingAgenda({
 	);
 }
 
-function ClaimSheet({
+export function ClaimSheet({
 	slot,
 	claimantMemberId,
 	canClaim,
@@ -1230,10 +1230,7 @@ function ClaimSheet({
 	// Picking (or clearing) a project re-fills the window; still editable (#1674).
 	function pickProject(id: string | null) {
 		setProjectId(id);
-		let name: string | null = null;
-		for (const path of paths)
-			for (const p of path.projects) if (p.id === id) name = p.name;
-		const w = speechWindowForProject(name);
+		const w = windowForProjectId(paths, id);
 		setMinText(String(w.min));
 		setMaxText(String(w.max));
 	}

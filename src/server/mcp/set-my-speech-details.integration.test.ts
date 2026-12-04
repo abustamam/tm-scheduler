@@ -544,4 +544,153 @@ describe.skipIf(!hasTestDb)("set_my_speech_details (#1571)", () => {
 			}
 		}
 	});
+
+	// Card: protects=the project's own window (#1674) is what the preview LISTS
+	// and what the apply stores, through the tool and not just the writer;
+	// fails_when=the preview omits the filled minutes, a fill-only change is
+	// blocked NO_CHANGE, a project change writes the old window back over the new
+	// one, or a window the caller sent loses to the project's.
+	describe("project window (#1674)", () => {
+		async function withProjects<T>(
+			work: (ids: { lead: string; reflect: string }) => Promise<T>,
+		): Promise<T> {
+			let [path] = await testDb
+				.select({ id: pathwaysPaths.id })
+				.from(pathwaysPaths)
+				.where(eq(pathwaysPaths.courseCode, "8701"));
+			const madePath = !path;
+			if (!path) {
+				[path] = await testDb
+					.insert(pathwaysPaths)
+					.values({ courseCode: "8701", name: "Presentation Mastery" })
+					.returning({ id: pathwaysPaths.id });
+			}
+			const made = await testDb
+				.insert(pathwaysProjects)
+				.values([
+					{
+						pathId: path?.id ?? "",
+						level: 2,
+						name: "Lead in Any Situation",
+						isRequired: false,
+					},
+					{
+						pathId: path?.id ?? "",
+						level: 3,
+						name: "Reflect on Your Path",
+						isRequired: false,
+					},
+				])
+				.returning({ id: pathwaysProjects.id });
+			try {
+				return await work({
+					lead: made[0]?.id ?? "",
+					reflect: made[1]?.id ?? "",
+				});
+			} finally {
+				// Unlink first: the speeches reference the projects.
+				await testDb
+					.update(speeches)
+					.set({ projectId: null })
+					.where(eq(speeches.title, "Window talk"));
+				await testDb.delete(speeches).where(eq(speeches.title, "Window talk"));
+				for (const m of made) {
+					await testDb
+						.delete(pathwaysProjects)
+						.where(eq(pathwaysProjects.id, m.id));
+				}
+				if (madePath) {
+					await testDb
+						.delete(pathwaysPaths)
+						.where(eq(pathwaysPaths.id, path?.id ?? ""));
+				}
+			}
+		}
+
+		const win = (
+			sp: { minMinutes: number | null; maxMinutes: number | null } | null,
+		) => [sp?.minMinutes, sp?.maxMinutes];
+
+		it("claiming with a projectId and no minutes lists and stores the project's window", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				const args = {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				};
+				const p = await preview(token, args);
+				expect(p.plan.changes).toEqual(
+					expect.arrayContaining([
+						{ field: "minMinutes", before: null, after: 8 },
+						{ field: "maxMinutes", before: null, after: 10 },
+					]),
+				);
+				await call(token, { ...args, planHash: p.planHash });
+				expect(win(await speechOf(slotId ?? ""))).toEqual([8, 10]);
+			});
+		});
+
+		it("a change whose only effect is the fill is not NO_CHANGE", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				// A speech linked to a project but with no window stored.
+				await testDb
+					.update(speeches)
+					.set({ minMinutes: null, maxMinutes: null })
+					.where(eq(speeches.title, "Window talk"));
+				const p = await preview(token, {
+					meetingId: s.meetingId,
+					projectId: lead,
+				});
+				expect(p.blocking).toEqual([]);
+				expect(p.plan.changes.map((c) => c.field)).toEqual([
+					"minMinutes",
+					"maxMinutes",
+				]);
+				await call(token, {
+					meetingId: s.meetingId,
+					projectId: lead,
+					planHash: p.planHash,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([8, 10]);
+			});
+		});
+
+		it("a project change re-fills; a window the caller sends wins", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead, reflect }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([8, 10]);
+				await set(token, { meetingId: s.meetingId, projectId: reflect });
+				expect(win(await speechOf(slotId ?? ""))).toEqual([10, 12]);
+				// The caller's own window beats the project's.
+				await set(token, {
+					meetingId: s.meetingId,
+					projectId: lead,
+					minMinutes: 6,
+					maxMinutes: 9,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([6, 9]);
+				// An unchanged project keeps the stored window.
+				await set(token, { meetingId: s.meetingId, introduction: "Hello" });
+				expect(win(await speechOf(slotId ?? ""))).toEqual([6, 9]);
+			});
+		});
+	});
 });

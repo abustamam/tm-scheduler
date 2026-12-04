@@ -1,7 +1,6 @@
 // Speaker-slot management DB logic, split out from `slots.ts` (a createServerFn
 // module the guard test forbids from exporting db-touching functions).
 // Integration-testable by mocking `#/db`.
-
 import {
 	and,
 	eq,
@@ -1364,6 +1363,9 @@ export type SpeechContent = {
  * instead of creating a blank speech (mirrors the migration's empty-placeholder
  * rule and keeps "TBA" a derived, unstored state).
  *
+ * A Min/Max window on its own is NOT content (#1674): the claim sheet always
+ * sends its 5-7 default, and a bare claim must stay TBA.
+ *
  * Stays PURE. A picked `projectId` also has to overwrite the free-text triple
  * from the catalog, but that needs a query, so it happens in the callers via
  * `applyProjectDisplay` rather than turning this into an async function every
@@ -1388,8 +1390,6 @@ export function normalizeSpeech(input?: SpeechInput): {
 		projectName !== null ||
 		projectLevel !== null ||
 		projectId !== null ||
-		minMinutes !== null ||
-		maxMinutes !== null ||
 		presentationUrl !== null;
 	const hasRealTitle = isRealSpeechTitle(title);
 	return {

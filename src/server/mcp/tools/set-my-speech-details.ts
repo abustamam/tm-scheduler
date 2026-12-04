@@ -24,8 +24,8 @@ import { roleDefinitions, roleSlots, speeches } from "#/db/schema";
 import { planHash } from "#/lib/mcp-plan";
 import { TBA_SPEECH_TITLE } from "#/lib/speech-title";
 import { lockClubForWrite } from "#/server/club-write-lock";
-import { resolveProjectDisplay } from "#/server/project-picker-logic";
 import {
+	applyProjectDisplay,
 	lockMeetingSpeakerSlots,
 	normalizeSpeech,
 	SPEAKER_SLOT_NOT_YOURS_MESSAGE,
@@ -294,20 +294,31 @@ async function compute(
 		] as const) {
 			if (!sent(f)) data[f] = (before[f] as string | null) ?? "";
 		}
+		// A project CHANGE with no minutes sent re-fills the window from the new
+		// project (#1674): the stored window belongs to the old one. A window the
+		// caller sent always wins; an unchanged or cleared project keeps it.
+		const projectChanged =
+			args.projectId !== undefined &&
+			args.projectId !== null &&
+			args.projectId !== before.projectId;
 		if (!minutesSent) {
-			data.minMinutes = (before.minMinutes as number | null) ?? undefined;
-			data.maxMinutes = (before.maxMinutes as number | null) ?? undefined;
+			// `parsed.data` already carries the stored window (merged from `before`);
+			// a project change drops it so applyProjectDisplay re-fills.
+			data.minMinutes = projectChanged
+				? undefined
+				: ((before.minMinutes as number | null) ?? undefined);
+			data.maxMinutes = projectChanged
+				? undefined
+				: ((before.maxMinutes as number | null) ?? undefined);
 		}
 		details = data;
 		// What the writer will actually store: a linked project's catalogue
-		// display replaces the free-text triple (applyProjectDisplay).
-		let after = normalizeSpeech(data).content;
-		if (after.projectId) {
-			after = {
-				...after,
-				...(await resolveProjectDisplay(after.projectId, conn)),
-			};
-		}
+		// display replaces the free-text triple and fills an unset window
+		// (applyProjectDisplay, the writer's own step).
+		const after = await applyProjectDisplay(
+			conn,
+			normalizeSpeech(data).content,
+		);
 		const afterValues: Values = {
 			speechTitle: after.title,
 			introduction: after.introduction,

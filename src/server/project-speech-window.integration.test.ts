@@ -162,4 +162,87 @@ describe.skipIf(!hasTestDb)("project speech window fill (#1674)", () => {
 		);
 		expect(stored).toEqual({ min: 8, max: 10 });
 	});
+
+	// Decision 2A (#1674): clearing both minutes on a speech with a project means
+	// "use the project's time", so the save refills it. Pinned, not accidental.
+	it("clearing both minutes on a speech with a project refills the project's window", async () => {
+		const speechId = await attachSpeechToSlot(testDb, {
+			slotId,
+			personId: seed.personId,
+			input: { speechTitle: "Before" },
+		});
+		const stored = await withUncommittedProject(
+			"Ice Breaker",
+			async (tx, projectId) => {
+				await editSlotSpeech(tx, {
+					slotId,
+					personId: seed.personId,
+					currentSpeechId: speechId,
+					input: {
+						speechTitle: "After",
+						projectId,
+						minMinutes: 9,
+						maxMinutes: 11,
+					},
+				});
+				await editSlotSpeech(tx, {
+					slotId,
+					personId: seed.personId,
+					currentSpeechId: speechId,
+					input: { speechTitle: "After", projectId },
+				});
+				const [row] = await tx
+					.select({ min: speeches.minMinutes, max: speeches.maxMinutes })
+					.from(speeches)
+					.where(eq(speeches.id, speechId!));
+				return row;
+			},
+		);
+		expect(stored).toEqual({ min: 4, max: 6 });
+	});
+
+	// protects=the claim sheet always sends 5-7, and a bare claim stays TBA:
+	// no speech row, slot not linked
+	// fails_when=a window alone makes attachSpeechToSlot create a speech
+	it("a bare claim carrying only the 5-7 default creates no speech", async () => {
+		const id = await attachSpeechToSlot(testDb, {
+			slotId,
+			personId: seed.personId,
+			input: { minMinutes: 5, maxMinutes: 7 },
+		});
+		expect(id).toBeNull();
+		const [slot] = await testDb
+			.select({ speechId: roleSlots.speechId })
+			.from(roleSlots)
+			.where(eq(roleSlots.id, slotId));
+		expect(slot?.speechId).toBeNull();
+		const rows = await testDb
+			.select({ id: speeches.id })
+			.from(speeches)
+			.where(eq(speeches.personId, seed.personId));
+		expect(rows).toEqual([]);
+	});
+
+	// protects=blanking every field but the prefilled window in the edit sheet
+	// unlinks the speech, as before the prefill
+	// fails_when=the window keeps a blanked speech linked
+	it("an edit that blanks everything but the window unlinks the speech", async () => {
+		const speechId = await attachSpeechToSlot(testDb, {
+			slotId,
+			personId: seed.personId,
+			input: { speechTitle: "Real" },
+		});
+		expect(speechId).not.toBeNull();
+		await editSlotSpeech(testDb, {
+			slotId,
+			personId: seed.personId,
+			currentSpeechId: speechId,
+			input: { minMinutes: 5, maxMinutes: 7 },
+		});
+		const [slot] = await testDb
+			.select({ speechId: roleSlots.speechId })
+			.from(roleSlots)
+			.where(eq(roleSlots.id, slotId));
+		expect(slot?.speechId).toBeNull();
+	});
 });

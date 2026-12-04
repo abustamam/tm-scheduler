@@ -47,6 +47,23 @@ describe("normalizeSpeech", () => {
 		});
 	});
 
+	// protects=a Min/Max window alone is not a speech (#1674): the claim sheet
+	// always sends 5-7, and a bare claim must stay TBA
+	// fails_when=minMinutes or maxMinutes makes hasContent true by itself
+	it("a window on its own is not content, but is kept beside a real field", () => {
+		expect(normalizeSpeech({ minMinutes: 5, maxMinutes: 7 }).hasContent).toBe(
+			false,
+		);
+		expect(normalizeSpeech({ maxMinutes: 7 }).hasContent).toBe(false);
+		const withTitle = normalizeSpeech({
+			speechTitle: "A talk",
+			minMinutes: 5,
+			maxMinutes: 7,
+		});
+		expect(withTitle.hasContent).toBe(true);
+		expect(withTitle.content.minMinutes).toBe(5);
+	});
+
 	it("normalizes a presentation link and counts it as content (#175)", () => {
 		const result = normalizeSpeech({
 			presentationUrl: "docs.google.com/d/abc",
