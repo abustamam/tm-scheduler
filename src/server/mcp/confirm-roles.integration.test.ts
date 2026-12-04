@@ -18,20 +18,45 @@ import {
 	activityLog,
 	apiTokens,
 	clubs,
+	guests,
 	meetingAttendancePlan,
 	meetings,
 	roleSlots,
 } from "#/db/schema";
 import { NO_PERMISSION_MESSAGE } from "#/lib/permission-message";
+import { SIGN_IN_REQUIRED_MESSAGE } from "#/lib/write-proof";
 import {
 	cleanup,
 	hasTestDb,
 	type SeededClub,
 	seedClub,
 	testDb,
+	withGuestPerson,
 } from "#/test/db";
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
+
+// A seam into the one point between `confirmSlotCore`'s grant and its write: the
+// officer arm's last step is `isEffectiveAdmin`, so a hook that runs after it
+// lands a concurrent change exactly in the race window. Passthrough when unset.
+const raceHook = vi.hoisted(() => ({
+	afterGrant: null as null | (() => Promise<void>),
+	calls: 0,
+}));
+vi.mock("#/server/officers-logic", async (orig) => {
+	const real = await orig<typeof import("#/server/officers-logic")>();
+	return {
+		...real,
+		isEffectiveAdmin: async (
+			...a: Parameters<typeof real.isEffectiveAdmin>
+		) => {
+			const r = await real.isEffectiveAdmin(...a);
+			raceHook.calls++;
+			await raceHook.afterGrant?.();
+			return r;
+		},
+	};
+});
 
 const { confirmMyRoleTool } = await import(
 	"#/server/mcp/tools/confirm-my-role"
@@ -40,10 +65,29 @@ const { confirmRolesTool } = await import("#/server/mcp/tools/confirm-roles");
 const { hashApiToken } = await import("#/server/api-tokens-logic");
 const { McpError } = await import("#/server/mcp/errors");
 const { connectorOfficerActor } = await import("#/server/availability-logic");
-const { confirmSlotCore } = await import("#/server/slots-logic");
+const { confirmSlotCore, SLOT_NO_LONGER_CLAIMED_MESSAGE } = await import(
+	"#/server/slots-logic"
+);
 
 const seeded: SeededClub[] = [];
+// The self arm's equivalent window: its transaction's first act, after the grant.
+vi.mock("#/server/membership-merge-lock", async (orig) => {
+	const real = await orig<typeof import("#/server/membership-merge-lock")>();
+	return {
+		...real,
+		lockMembershipsAgainstMerge: async (
+			...a: Parameters<typeof real.lockMembershipsAgainstMerge>
+		) => {
+			raceHook.calls++;
+			await raceHook.afterGrant?.();
+			return real.lockMembershipsAgainstMerge(...a);
+		},
+	};
+});
+
 afterEach(async () => {
+	raceHook.afterGrant = null;
+	raceHook.calls = 0;
 	for (const s of seeded.splice(0).reverse()) {
 		await cleanup(s.clubId, [s.adminUserId, s.memberUserId]);
 	}
@@ -93,6 +137,21 @@ async function hold(
 		.update(roleSlots)
 		.set({ assignedMemberId: memberId, status })
 		.where(eq(roleSlots.id, s.slotId));
+}
+/** A second Timer slot at the same meeting, claimed by `memberId`. */
+async function addTimerSlot(s: SeededClub, memberId: string): Promise<string> {
+	const [row] = await testDb
+		.insert(roleSlots)
+		.values({
+			meetingId: s.meetingId,
+			roleDefinitionId: s.roleDefinitionId,
+			slotIndex: 1,
+			status: "claimed",
+			assignedMemberId: memberId,
+		})
+		.returning({ id: roleSlots.id });
+	if (!row) throw new Error("no slot");
+	return row.id;
 }
 async function slotRow(s: SeededClub) {
 	const [row] = await testDb
@@ -234,6 +293,25 @@ describe.skipIf(!hasTestDb)("confirm_my_role (#1673)", () => {
 			"PLAN_STALE",
 		);
 		expect((await slotRow(s))?.status).toBe("open");
+	});
+
+	it("a reassignment between the grant and the write is PLAN_STALE (the LOST_RACE arm)", async () => {
+		const s = await club();
+		await hold(s, s.memberId);
+		const token = await tokenFor(s.memberUserId);
+		const args = { meetingId: s.meetingId, role: "Timer" };
+		const p = (await mine(token, args)) as Preview;
+		raceHook.afterGrant = () => hold(s, s.adminMemberId);
+		await expectMcpError(
+			Promise.resolve(mine(token, { ...args, planHash: p.planHash })),
+			"PLAN_STALE",
+		);
+		expect(raceHook.calls).toBeGreaterThan(0);
+		expect(await slotRow(s)).toEqual({
+			holder: s.adminMemberId,
+			status: "claimed",
+		});
+		expect(await planRows(s)).toEqual([]);
 	});
 
 	it("completed and cancelled meetings are LOCKED; an archived club is ARCHIVED", async () => {
@@ -381,11 +459,33 @@ describe.skipIf(!hasTestDb)("confirm_roles (#1673)", () => {
 				selfMemberId: null,
 				proof: "connector",
 			}),
-		).rejects.toThrow();
+		).rejects.toThrow(SIGN_IN_REQUIRED_MESSAGE);
 		expect((await slotRow(s))?.status).toBe("claimed");
 	});
 
-	it("an item naming a member who holds nothing, or two slots of the role, is blocking", async () => {
+	it("core level: a reassignment landing between the grant and the write confirms nothing", async () => {
+		const s = await club();
+		await hold(s, s.memberId);
+		raceHook.afterGrant = () => hold(s, s.adminMemberId);
+		await expect(
+			confirmSlotCore({
+				slotId: s.slotId,
+				sessionUserId: null,
+				selfMemberId: null,
+				proof: "connector",
+				connectorOfficer: connectorOfficerActor("admin", s.adminMemberId),
+				expectedHolderMemberId: s.memberId,
+			}),
+		).rejects.toThrow(SLOT_NO_LONGER_CLAIMED_MESSAGE);
+		expect(raceHook.calls).toBe(1);
+		expect(await slotRow(s)).toEqual({
+			holder: s.adminMemberId,
+			status: "claimed",
+		});
+		expect(await claimLog(s)).toEqual([]);
+	});
+
+	it("an item naming a member who holds nothing is NOT_HELD", async () => {
 		const s = await club();
 		await hold(s, s.memberId);
 		const token = await tokenFor(s.adminUserId);
@@ -394,6 +494,129 @@ describe.skipIf(!hasTestDb)("confirm_roles (#1673)", () => {
 			items: [{ memberId: s.adminMemberId, role: "Timer" }],
 		})) as Preview;
 		expect(none.blocking.map((b) => b.code)).toEqual(["NOT_HELD"]);
+	});
+
+	it("an unknown slotId, a duplicated slot and a member holding two of the role are blocking", async () => {
+		const s = await club();
+		await hold(s, s.memberId);
+		const second = await addTimerSlot(s, s.memberId);
+		const token = await tokenFor(s.adminUserId);
+		const none = (await relay(token, {
+			meetingId: s.meetingId,
+			items: [{ slotId: randomUUID() }],
+		})) as Preview;
+		expect(none.blocking.map((b) => b.code)).toEqual(["NO_SUCH_SLOT"]);
+		const dup = (await relay(token, {
+			meetingId: s.meetingId,
+			items: [{ slotId: s.slotId }, { slotId: s.slotId }],
+		})) as Preview;
+		expect(dup.blocking.map((b) => b.code)).toEqual(["DUPLICATE_ITEM"]);
+		const amb = (await relay(token, {
+			meetingId: s.meetingId,
+			items: [{ memberId: s.memberId, role: "Timer" }],
+		})) as Preview;
+		expect(amb.blocking.map((b) => b.code)).toEqual(["AMBIGUOUS_SLOT"]);
+		expect(amb.blocking[0]?.message).toContain(s.slotId);
+		expect(amb.blocking[0]?.message).toContain(second);
+	});
+
+	it("a guest-held role is GUEST_HELD, with no guest detail", async () => {
+		const s = await club();
+		const guest = await withGuestPerson({
+			clubId: s.clubId,
+			name: "Zelda Guestwoman",
+		});
+		const [g] = await testDb
+			.insert(guests)
+			.values(guest)
+			.returning({ id: guests.id });
+		await testDb
+			.update(roleSlots)
+			.set({
+				assignedMemberId: null,
+				assignedGuestId: g?.id ?? null,
+				status: "claimed",
+			})
+			.where(eq(roleSlots.id, s.slotId));
+		const token = await tokenFor(s.adminUserId);
+		const p = (await relay(token, {
+			meetingId: s.meetingId,
+			items: [{ slotId: s.slotId }],
+		})) as Preview;
+		expect(p.blocking.map((b) => b.code)).toEqual(["GUEST_HELD"]);
+		expect(p.blocking[0]?.message).not.toContain("Zelda");
+		expect(p.blocking[0]?.message).not.toContain("only a claimed role");
+	});
+
+	it("a holder who is not coming is a non-blocking warning naming them and the role, and the relay still applies", async () => {
+		const s = await club();
+		await hold(s, s.memberId);
+		await testDb.insert(meetingAttendancePlan).values({
+			meetingId: s.meetingId,
+			memberId: s.memberId,
+			status: "not_coming",
+		});
+		const token = await tokenFor(s.adminUserId);
+		const args = { meetingId: s.meetingId, items: [{ slotId: s.slotId }] };
+		const p = (await relay(token, args)) as Preview & {
+			warnings: { code: string; message: string }[];
+		};
+		expect(p.blocking).toEqual([]);
+		expect(p.warnings.map((w) => w.code)).toEqual(["HOLDER_NOT_COMING"]);
+		expect(p.warnings[0]?.message).toContain("Member User");
+		expect(p.warnings[0]?.message).toContain("Timer");
+		await relay(token, { ...args, planHash: p.planHash });
+		expect((await slotRow(s))?.status).toBe("confirmed");
+		expect(await planRows(s)).toEqual([
+			{ memberId: s.memberId, status: "not_coming" },
+		]);
+	});
+
+	it("an officer-arm reassignment between the grant and the write is PLAN_STALE (the LOST_RACE arm)", async () => {
+		const s = await club();
+		await hold(s, s.memberId);
+		const token = await tokenFor(s.adminUserId);
+		const args = { meetingId: s.meetingId, items: [{ slotId: s.slotId }] };
+		const p = (await relay(token, args)) as Preview;
+		raceHook.afterGrant = () => hold(s, s.adminMemberId);
+		await expectMcpError(
+			Promise.resolve(relay(token, { ...args, planHash: p.planHash })),
+			"PLAN_STALE",
+		);
+		expect(raceHook.calls).toBeGreaterThan(0);
+		expect(await slotRow(s)).toEqual({
+			holder: s.adminMemberId,
+			status: "claimed",
+		});
+		expect(await claimLog(s)).toEqual([]);
+	});
+
+	it("a 2-item apply whose second item fails leaves the first unconfirmed (all or nothing)", async () => {
+		const s = await club();
+		await hold(s, s.memberId);
+		const second = await addTimerSlot(s, s.memberId);
+		const token = await tokenFor(s.adminUserId);
+		const args = {
+			meetingId: s.meetingId,
+			items: [{ slotId: s.slotId }, { slotId: second }],
+		};
+		const p = (await relay(token, args)) as Preview;
+		expect(p.blocking).toEqual([]);
+		// Lands on the first core's grant, so the second item's write misses.
+		raceHook.afterGrant = async () => {
+			await testDb
+				.update(roleSlots)
+				.set({ assignedMemberId: s.adminMemberId })
+				.where(eq(roleSlots.id, second));
+		};
+		await expectMcpError(
+			Promise.resolve(relay(token, { ...args, planHash: p.planHash })),
+			"PLAN_STALE",
+		);
+		expect(raceHook.calls).toBeGreaterThan(0);
+		expect(await slotRow(s)).toEqual({ holder: s.memberId, status: "claimed" });
+		expect(await claimLog(s)).toEqual([]);
+		expect(await planRows(s)).toEqual([]);
 	});
 
 	it("the slot changing between preview and apply is PLAN_STALE", async () => {

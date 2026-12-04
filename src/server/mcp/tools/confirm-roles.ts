@@ -18,22 +18,20 @@
  *
  * Preview, then apply with the `planHash`. The apply re-reads the officer's
  * standing AFTER the club lock (a demotion since the preview writes nothing).
- * `confirmSlotCore` runs on the global `db`, so no slot row lock is held here.
+ * Every item runs on the apply's own transaction (`conn: tx`), so a later
+ * item's failure rolls back the earlier ones: all or nothing. A guest-held role
+ * (`GUEST_HELD`) cannot be relayed. A holder who answered not-coming gets a
+ * non-blocking `HOLDER_NOT_COMING` warning in the preview.
  */
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
 import { members, officerTerms, people } from "#/db/schema";
 import { planHash } from "#/lib/mcp-plan";
+import { listNotComingWithNames } from "#/server/attendance-plan-logic";
 import { connectorOfficerActor } from "#/server/availability-logic";
 import { lockClubForWrite } from "#/server/club-write-lock";
-import {
-	confirmSlotCore,
-	NOT_THE_SLOT_HOLDER_MESSAGE,
-	ONLY_CLAIMED_CONFIRMABLE_MESSAGE,
-	SLOT_NO_LONGER_CLAIMED_MESSAGE,
-	SLOT_NOT_FOUND_MESSAGE,
-} from "#/server/slots-logic";
+import { confirmSlotCore, LOST_CONFIRM_RACE } from "#/server/slots-logic";
 import {
 	authorizeTokenForMeeting,
 	NOT_OFFICER_MESSAGE,
@@ -55,13 +53,6 @@ import {
 import type { McpToolDefinition } from "../tool";
 
 const TOOL = "confirm_roles";
-
-const LOST_RACE: ReadonlySet<string> = new Set([
-	SLOT_NOT_FOUND_MESSAGE,
-	ONLY_CLAIMED_CONFIRMABLE_MESSAGE,
-	SLOT_NO_LONGER_CLAIMED_MESSAGE,
-	NOT_THE_SLOT_HOLDER_MESSAGE,
-]);
 
 const itemSchema = z
 	.object({
@@ -110,6 +101,8 @@ interface Computed {
 	};
 	planHash: string;
 	blocking: MemberBlockingItem[];
+	/** Non-blocking: shown to the user, never stops the apply, never hashed. */
+	warnings: { code: string; message: string }[];
 }
 
 async function compute(
@@ -181,6 +174,15 @@ async function compute(
 			continue;
 		}
 		seen.add(slot.slotId);
+		if (slot.status === "claimed" && slot.holderMemberId === null) {
+			// A guest holds it (a claimed slot with no member holder). Says nothing
+			// about who, so no guest detail leaves the tool.
+			blocking.push({
+				code: "GUEST_HELD",
+				message: `${at}: ${slot.label} is held by a guest, not a member, so an officer cannot relay a yes for it here.`,
+			});
+			continue;
+		}
 		if (slot.status !== "claimed" || slot.holderMemberId === null) {
 			blocking.push({
 				code: "NOT_CLAIMED",
@@ -201,6 +203,22 @@ async function compute(
 		});
 	}
 	const plan = { meeting: meetingPlanHeader(facts), confirm };
+	// An officer relaying a yes over the member's own recorded not-coming is
+	// allowed (the relay writes no plan row), but the officer should know.
+	const warnings: Computed["warnings"] = [];
+	if (confirm.length > 0) {
+		const declined = new Set(
+			(await listNotComingWithNames(conn, args.meetingId)).map((r) => r.id),
+		);
+		for (const c of confirm) {
+			if (declined.has(c.holder.memberId)) {
+				warnings.push({
+					code: "HOLDER_NOT_COMING",
+					message: `${c.holder.name} has told the club they are not coming, and this still confirms ${c.label}. The relay does not change their answer.`,
+				});
+			}
+		}
+	}
 	return {
 		plan,
 		planHash: planHash({
@@ -221,6 +239,7 @@ async function compute(
 			},
 		}),
 		blocking,
+		warnings,
 	};
 }
 
@@ -273,8 +292,9 @@ export const confirmRolesTool: McpToolDefinition = {
 			"find_people; never guess between two people). It records that an officer " +
 			"relayed it and does NOT record the member as coming. A member confirming " +
 			"their own role uses confirm_my_role. Call once WITHOUT planHash to preview " +
-			"(it names each person and role; a role that is open or already confirmed is " +
-			"blocking), show it to the user, and only after they agree call again with the " +
+			"(it names each person and role; a role that is open, already confirmed or " +
+			"held by a guest is blocking, and a person who said they are not coming is " +
+			"flagged in warnings), show it to the user, and only after they agree call again with the " +
 			"same input plus the planHash. GavelUp tells no one.",
 		inputSchema,
 	},
@@ -293,7 +313,12 @@ export const confirmRolesTool: McpToolDefinition = {
 
 		if (!args.planHash) {
 			const c = await compute(db, args, who);
-			return { plan: c.plan, planHash: c.planHash, blocking: c.blocking };
+			return {
+				plan: c.plan,
+				planHash: c.planHash,
+				blocking: c.blocking,
+				warnings: c.warnings,
+			};
 		}
 		const hash = args.planHash;
 		const stale = (c: Computed) =>
@@ -301,6 +326,7 @@ export const confirmRolesTool: McpToolDefinition = {
 				plan: c.plan,
 				planHash: c.planHash,
 				blocking: c.blocking,
+				warnings: c.warnings,
 			});
 
 		return db.transaction(async (tx) => {
@@ -331,10 +357,15 @@ export const confirmRolesTool: McpToolDefinition = {
 						selfMemberId: null,
 						proof: "connector",
 						connectorOfficer: officer,
+						// The holder this apply previewed: a reassignment since confirms
+						// nothing (the core's UPDATE matches it).
+						expectedHolderMemberId: s.holder.memberId,
+						// Every item on THIS transaction: the batch is all-or-nothing.
+						conn: tx,
 					});
 					confirmed.push(s.label);
 				} catch (e) {
-					if (e instanceof Error && LOST_RACE.has(e.message)) {
+					if (e instanceof Error && LOST_CONFIRM_RACE.has(e.message)) {
 						throw stale(await compute(db, args, who));
 					}
 					throw e;

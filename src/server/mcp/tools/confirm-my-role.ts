@@ -13,10 +13,8 @@
  * someone else's role. It also records the member's own `coming`, and may
  * supersede their own `not_coming` (#763), as a session holder may.
  *
- * Preview, then apply with the `planHash`. `confirmSlotCore` runs on the
- * global `db` (its own transactions), so this apply holds only the club's
- * advisory lock and takes no slot row lock of its own: a row lock held on this
- * connection would block the core's UPDATE on another one.
+ * Preview, then apply with the `planHash`. Every slot is confirmed on the
+ * apply's own transaction (`conn: tx`), so the batch is all-or-nothing.
  */
 import { z } from "zod";
 import { db } from "#/db";
@@ -25,10 +23,7 @@ import { lockClubForWrite } from "#/server/club-write-lock";
 import {
 	confirmSlotCore,
 	HOLDER_CONFIRM_PLAN_FLOOR,
-	NOT_THE_SLOT_HOLDER_MESSAGE,
-	ONLY_CLAIMED_CONFIRMABLE_MESSAGE,
-	SLOT_NO_LONGER_CLAIMED_MESSAGE,
-	SLOT_NOT_FOUND_MESSAGE,
+	LOST_CONFIRM_RACE,
 } from "#/server/slots-logic";
 import { authorizeTokenForMeeting } from "../authz-logic";
 import { McpError } from "../errors";
@@ -46,14 +41,6 @@ import {
 import type { McpToolDefinition } from "../tool";
 
 const TOOL = "confirm_my_role";
-
-/** `confirmSlotCore`'s "the slot moved under you" refusals: a lost race, not a gate. */
-const LOST_RACE: ReadonlySet<string> = new Set([
-	SLOT_NOT_FOUND_MESSAGE,
-	ONLY_CLAIMED_CONFIRMABLE_MESSAGE,
-	SLOT_NO_LONGER_CLAIMED_MESSAGE,
-	NOT_THE_SLOT_HOLDER_MESSAGE,
-]);
 
 const inputSchema = {
 	meetingId: z.string().uuid().describe("From get_my_schedule."),
@@ -185,8 +172,8 @@ export const confirmMyRoleTool: McpToolDefinition = {
 				blocking: c.blocking,
 			});
 
-		// The club lock serialises MCP applies; the cores below run on their own
-		// connections and take none of it.
+		// The club lock serialises MCP applies; every core below runs on this
+		// transaction (`conn: tx`), so one failing item rolls the batch back.
 		return db.transaction(async (tx) => {
 			await lockClubForWrite(tx, who.clubId);
 			const facts = await loadMeetingFacts(tx, args.meetingId);
@@ -208,10 +195,12 @@ export const confirmMyRoleTool: McpToolDefinition = {
 						selfMemberId: who.memberId,
 						proof: "connector",
 						planFloor: HOLDER_CONFIRM_PLAN_FLOOR,
+						// This apply's transaction: the batch is all-or-nothing.
+						conn: tx,
 					});
 					confirmed.push(s.label);
 				} catch (e) {
-					if (e instanceof Error && LOST_RACE.has(e.message)) {
+					if (e instanceof Error && LOST_CONFIRM_RACE.has(e.message)) {
 						throw stale(await compute(db, args, who));
 					}
 					throw e;

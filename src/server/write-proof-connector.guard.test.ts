@@ -62,10 +62,17 @@ describe("the connector proof stays out of session-only rulings (#1283)", () => 
 	it("resolveConfirmGrant, the confirm gate (#1673), admits connector only through the branded officer actor", () => {
 		const src = readSource(resolve(SERVER, "slots-logic.ts"));
 		const body = functionSource(src, "resolveConfirmGrant");
-		expect(body).toMatch(/connector/);
-		expect(body).toContain("isConnectorOfficer(");
-		expect(body).toContain("isEffectiveAdmin(");
+		// The branch is taken only on the connector proof, and refuses with no
+		// branded actor at all.
+		expect(body).toContain('args.proof === "connector"');
+		expect(body).toContain("args.connectorOfficer");
+		// The actor is looked up as an ACTIVE member of the SLOT's own club, and
+		// must be an effective admin there: the standing the tool resolved is
+		// never trusted for another club.
+		expect(body).toContain("eq(members.id, officer.actorMemberId)");
 		expect(body).toContain("eq(members.clubId, slot.clubId)");
+		expect(body).toContain('eq(members.status, "active")');
+		expect(body).toContain("isEffectiveAdmin(");
 	});
 
 	it("claimSlotCore, the self-claim, is where slots-logic may use it", () => {

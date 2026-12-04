@@ -41,7 +41,6 @@ import { speechWindowForProject } from "#/lib/project-speech-windows";
 import { isRealSpeechTitle, TBA_SPEECH_TITLE } from "#/lib/speech-title";
 import {
 	type ConnectorOfficerActor,
-	isConnectorOfficer,
 	isConnectorSelf,
 	MEMBER_NOT_ELIGIBLE_MESSAGE,
 	SIGN_IN_REQUIRED_MESSAGE,
@@ -1793,8 +1792,21 @@ export async function confirmSlotCore(args: {
 	 *  officer arm without a session. Read only with `proof: "connector"` and no
 	 *  `selfMemberId`; the core re-verifies the standing in the slot's club. */
 	connectorOfficer?: ConnectorOfficerActor;
+	/** The officer arm's holder, as the caller previewed it (#1673). Given, the
+	 *  conditional UPDATE also matches `assigned_member_id`, so a reassignment
+	 *  landing between the grant and the write confirms nothing
+	 *  ({@link SLOT_NO_LONGER_CLAIMED_MESSAGE}) rather than the NEW holder's slot
+	 *  as "an officer relayed a yes". The self arm always matches its own holder;
+	 *  this is ignored there. Omitted by the app's officer confirm, unchanged. */
+	expectedHolderMemberId?: string;
+	/** Run every read and write on this connection (an outer transaction) rather
+	 *  than the global client, so a caller applying several slots under its own
+	 *  lock gets all-or-nothing. The core's transaction then nests as a
+	 *  savepoint. Omitted by every other caller: unchanged. */
+	conn?: DbOrTx;
 }): Promise<{ ok: true; grantedVia: ConfirmSlotVia; planWritten: boolean }> {
-	const [slot] = await db
+	const conn = args.conn ?? db;
+	const [slot] = await conn
 		.select({
 			id: roleSlots.id,
 			status: roleSlots.status,
@@ -1829,7 +1841,7 @@ export async function confirmSlotCore(args: {
 	// refuse alike.
 	assertMeetingAccepts(slot.meetingStatus, "plan");
 
-	const grant = await resolveConfirmGrant(args, slot);
+	const grant = await resolveConfirmGrant(conn, args, slot);
 
 	if (slot.status !== "claimed") {
 		throw new Error(ONLY_CLAIMED_CONFIRMABLE_MESSAGE);
@@ -1840,7 +1852,9 @@ export async function confirmSlotCore(args: {
 	// `confirmSlot` and `setPlannedAttendance`'s `confirmHeldRoles` (#908) both
 	// arrive here — so the proof is resolved once: the caller's, or, on the
 	// direct path that resolved none, whether the SESSION is the holder's own.
-	// The officer arm is session-gated by `requireClubRole` and needs neither.
+	// The officer arm needs neither: the app's is session-gated by
+	// `requireClubRole`, and the connector's is the branded officer actor
+	// re-verified against the slot's club in `resolveConfirmGrant`.
 	const proof: WriteProof =
 		grant.via === "officer"
 			? args.proof === "connector"
@@ -1855,7 +1869,10 @@ export async function confirmSlotCore(args: {
 					? "session"
 					: "asserted"));
 
-	return db.transaction(async (tx) => {
+	// Computed once; spread into the plan write and the activity row below.
+	const via = proof === "connector" ? ({ via: "connector" } as const) : {};
+
+	return conn.transaction(async (tx) => {
 		// The membership merge lock (#1035), SHARED on the holder, before this
 		// transaction's first lock of any kind. The self arm makes two rows name the
 		// holder, the plan row below and the activity row, and a merge absorbing
@@ -1918,7 +1935,9 @@ export async function confirmSlotCore(args: {
 					eq(roleSlots.status, "claimed"),
 					grant.via === "self"
 						? eq(roleSlots.assignedMemberId, grant.holderMemberId)
-						: undefined,
+						: args.expectedHolderMemberId !== undefined
+							? eq(roleSlots.assignedMemberId, args.expectedHolderMemberId)
+							: undefined,
 				),
 			)
 			.returning({ id: roleSlots.id });
@@ -1950,7 +1969,7 @@ export async function confirmSlotCore(args: {
 						? ASK_ONLY_PLAN_FLOOR
 						: (args.planFloor ?? HOLDER_CONFIRM_PLAN_FLOOR),
 				proof,
-				...(proof === "connector" ? { via: "connector" as const } : {}),
+				...via,
 			});
 			planWritten = changed;
 		}
@@ -1965,7 +1984,7 @@ export async function confirmSlotCore(args: {
 				confirmed: true,
 				grantedVia: grant.via,
 				proof,
-				...(proof === "connector" ? { via: "connector" } : {}),
+				...via,
 			},
 		});
 
@@ -1973,14 +1992,14 @@ export async function confirmSlotCore(args: {
 	});
 }
 
-/** The refusals `confirmHeldClaimedSlots` treats as "this slot moved since we
- *  listed it" rather than as a failure. Every one of them is a race with an
+/** The refusals `confirmHeldClaimedSlots` and the connector's confirm tools
+ *  treat as "this slot moved since we listed it" rather than as a failure. Every one of them is a race with an
  *  officer's release, reassignment or removal, and none is a gate: the archive
  *  and lock refusals are deliberately absent, so they still throw.
  *  `CLUB_BUSY_MESSAGE` is deliberately absent too (#1344): a merge that absorbs
  *  the holder mid-confirm makes the confirm throw "busy, try again" instead of
  *  leaving the role silently claimed after the member said yes. */
-const LOST_CONFIRM_RACE: ReadonlySet<string> = new Set([
+export const LOST_CONFIRM_RACE: ReadonlySet<string> = new Set([
 	SLOT_NOT_FOUND_MESSAGE,
 	ONLY_CLAIMED_CONFIRMABLE_MESSAGE,
 	SLOT_NO_LONGER_CLAIMED_MESSAGE,
@@ -2089,6 +2108,7 @@ type ConfirmGrant =
 	| { via: "officer"; actorMemberId: string | null };
 
 async function resolveConfirmGrant(
+	conn: DbOrTx,
 	args: {
 		sessionUserId: string | null;
 		selfMemberId: string | null;
@@ -2116,13 +2136,10 @@ async function resolveConfirmGrant(
 	// tool resolved. Writes no plan row, like the app's officer arm.
 	if (args.proof === "connector") {
 		const officer = args.connectorOfficer;
-		if (
-			!officer ||
-			!isConnectorOfficer(args.proof, officer, officer.actorMemberId)
-		) {
+		if (!officer) {
 			throw new Error(SIGN_IN_REQUIRED_MESSAGE);
 		}
-		const [membership] = await db
+		const [membership] = await conn
 			.select({ id: members.id, clubRole: members.clubRole })
 			.from(members)
 			.where(
