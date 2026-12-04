@@ -52,6 +52,10 @@ import {
  * unreachable, which a test proved by failing to trip it, and an unreachable
  * guard is worse than none: it reads as the thing keeping the render bounded
  * while the clamp is doing the work, so raising the clamp later would look safe.
+ *
+ * Before the packet, `fitWordPosterScale` renders the poster alone, one page per
+ * try, at most `POSTER_FIT_SCALES.length` (7) tries and once per packet however
+ * many copies are asked for. So the worst case adds 7 single-page renders.
  */
 
 export interface RenderedPacket {

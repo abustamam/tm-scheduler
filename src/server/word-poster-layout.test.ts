@@ -283,4 +283,43 @@ describe("fitWordPosterScale keeps the poster on one page", () => {
 			expect(pdfPageCount(new Uint8Array(fitted))).toBe(1);
 		});
 	}
+
+	// Line breaks are not width: 250 lines overflowed at every scale until the
+	// definition's whitespace collapsed, as the HTML poster's does.
+	it("fits a definition of 250 one-letter lines", async () => {
+		const fill = {
+			...base,
+			word: "Ebullient",
+			definition: `${"A\n".repeat(249)}A`,
+			example: `${"B\n".repeat(249)}B`,
+		};
+		const scale = await fitWordPosterScale(fill);
+		const fitted = await renderToBuffer(
+			h(Document, {}, buildWordPosterPage(fill, "k", scale)) as Parameters<
+				typeof renderToBuffer
+			>[0],
+		);
+		expect(pdfPageCount(new Uint8Array(fitted))).toBe(1);
+	});
+});
+
+describe("pdfPageCount", () => {
+	const pdf = (s: string) => new Uint8Array(Buffer.from(s, "latin1"));
+
+	it("reads the page tree's count", () => {
+		expect(pdfPageCount(pdf("3 0 obj\n<<\n/Type /Pages\n/Count 2\n>>"))).toBe(
+			2,
+		);
+	});
+
+	// A logo's bytes can spell a page tree ahead of the real one.
+	it("is not fooled by an earlier decoy", () => {
+		expect(
+			pdfPageCount(
+				pdf(
+					"\xff\xfe/Type /Pages /Count 1\xff 3 0 obj\n<<\n/Type /Pages\n/Count 2\n>>",
+				),
+			),
+		).toBe(2);
+	});
 });

@@ -179,11 +179,16 @@ export function buildWordPosterPage(
 	// the same rule the HTML poster states. Capped on the way out because this
 	// reaches a public PDF and the columns are unbounded `text`.
 	const word = cap(fill.word.trim(), WOD_LIMITS.word);
+	// Whitespace runs collapse to one space, as the HTML poster's `white-space:
+	// normal` collapses them. react-pdf honours "\n", so 250 line breaks in a
+	// 500-character definition were 250 lines that no scale fits on one page;
+	// collapsed, the longest definition is bounded by its width alone, which is
+	// what `POSTER_FIT_SCALES`' floor was measured against.
 	const def = fill.definition?.trim()
-		? cap(fill.definition.trim(), WOD_LIMITS.definition)
+		? cap(collapseWhitespace(fill.definition), WOD_LIMITS.definition)
 		: null;
 	const ex = fill.example?.trim()
-		? cap(fill.example.trim(), WOD_LIMITS.example)
+		? cap(collapseWhitespace(fill.example), WOD_LIMITS.example)
 		: null;
 
 	return h(
@@ -265,13 +270,25 @@ export function buildWordPosterPage(
  */
 export const POSTER_FIT_SCALES = [1, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4] as const;
 
+function collapseWhitespace(text: string): string {
+	return text.trim().replace(/\s+/g, " ");
+}
+
 /** Pages in a react-pdf buffer, read off the page tree's `/Count` — not by
- *  counting `/Type /Page`, which a definition's own text could contain. */
+ *  counting `/Type /Page`, which a definition's own text could contain.
+ *
+ *  The LARGEST `/Count` of every match, not the first: an embedded image's
+ *  bytes (a club logo's JPEG comment) can spell `/Type /Pages /Count 1` ahead
+ *  of the real page tree. A decoy can only add matches, so the maximum is never
+ *  below the true count — at worst a crafted logo shrinks its own poster. */
 export function pdfPageCount(bytes: Uint8Array): number {
-	const m = /\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/s.exec(
-		Buffer.from(bytes).toString("latin1"),
-	);
-	return m ? Number(m[1]) : 0;
+	let pages = 0;
+	for (const m of Buffer.from(bytes)
+		.toString("latin1")
+		.matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/gs)) {
+		pages = Math.max(pages, Number(m[1]));
+	}
+	return pages;
 }
 
 /**
