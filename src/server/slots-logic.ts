@@ -36,6 +36,7 @@ import {
 	type SpeakerEvaluatorRoles,
 } from "#/lib/meeting-roles";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
+import { speechWindowForProject } from "#/lib/project-speech-windows";
 import { isRealSpeechTitle, TBA_SPEECH_TITLE } from "#/lib/speech-title";
 import {
 	isConnectorSelf,
@@ -1362,6 +1363,9 @@ export type SpeechContent = {
  * instead of creating a blank speech (mirrors the migration's empty-placeholder
  * rule and keeps "TBA" a derived, unstored state).
  *
+ * A Min/Max window on its own is NOT content (#1674): the claim sheet always
+ * sends its 5-7 default, and a bare claim must stay TBA.
+ *
  * Stays PURE. A picked `projectId` also has to overwrite the free-text triple
  * from the catalog, but that needs a query, so it happens in the callers via
  * `applyProjectDisplay` rather than turning this into an async function every
@@ -1386,8 +1390,6 @@ export function normalizeSpeech(input?: SpeechInput): {
 		projectName !== null ||
 		projectLevel !== null ||
 		projectId !== null ||
-		minMinutes !== null ||
-		maxMinutes !== null ||
 		presentationUrl !== null;
 	const hasRealTitle = isRealSpeechTitle(title);
 	return {
@@ -1425,7 +1427,17 @@ export async function applyProjectDisplay(
 	// Through `conn`, never the pool (#1005): both callers run inside the
 	// claim / speech-edit transaction, which already holds a pool connection.
 	const display = await resolveProjectDisplay(content.projectId, conn);
-	return { ...content, ...display };
+	// A picked project with NO typed window gets the project's own (#1674). Only
+	// when BOTH ends are null: a typed pair, or a lone typed end, is never touched.
+	const window =
+		content.minMinutes === null && content.maxMinutes === null
+			? speechWindowForProject(display.projectName)
+			: null;
+	return {
+		...content,
+		...display,
+		...(window ? { minMinutes: window.min, maxMinutes: window.max } : {}),
+	};
 }
 
 /** Who owns a new speech (#1518): the slot holder's Person, or the guest. */

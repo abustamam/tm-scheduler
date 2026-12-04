@@ -8,6 +8,12 @@
 // every later printed row's clock), and the marks and #357's qualifying window
 // rendered nothing.
 //
+// #1674 relaxes the "no number nobody typed" stance for a speech's OWN window:
+// the editors prefill the picked project's time (`project-speech-windows.ts`),
+// or 5-7 with no project, and the server fills it when a projectId arrives with
+// no minutes. The maintainer wants 5-7 as the house default. A typed window
+// still always wins; the read functions below still invent nothing.
+//
 // TWO functions, deliberately, because there are two questions and they have
 // different answers:
 //
