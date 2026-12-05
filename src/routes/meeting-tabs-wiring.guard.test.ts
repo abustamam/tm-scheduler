@@ -102,6 +102,17 @@ describe("the meeting route wires the tab shell (#1582)", () => {
 		expect(at("Ballot Counter console")).toBeLessThan(minutes);
 		expect(at("<MeetingMinutes")).toBeGreaterThan(minutes);
 	});
+
+	// protects=the Roles tab's category sections keep the panel's vertical
+	// rhythm; <MeetingAgenda> returns a fragment, so its sections are children
+	// of the #agenda wrapper, not of the panel; fails_when=the wrapper loses its
+	// space-y and each category heading sits flush on the card above;
+	// no_claim=the spacing value inside a section (meeting-agenda.tsx owns that)
+	it("spaces the agenda's sections inside the #agenda wrapper", () => {
+		expect(source).toContain(
+			'<section id={MEETING_AGENDA_ANCHOR_ID} className="scroll-mt-28 space-y-5" > <MeetingAgenda',
+		);
+	});
 });
 
 describe("the meeting route wires the Ballots awards list (#1583)", () => {
