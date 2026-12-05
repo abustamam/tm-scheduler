@@ -522,6 +522,24 @@ describe("PersonalMeetingBody — what it renders", () => {
 		expect(screen.getByText("Done:")).toBeTruthy();
 	});
 
+	// protects=a finished task showing its saved value; fails_when=the row keeps
+	// the generic label once done, or shows the value while still undone;
+	// no_claim=layout wrapping (a browser check; jsdom has no layout).
+	it("shows the saved theme in a done row, and the plain ask while unset", async () => {
+		await renderBody(
+			makeView({ meeting: { ...makeView().meeting, theme: "New Beginnings" } }),
+		);
+		const row = screen.getByRole("link", {
+			name: /Theme: \u201cNew Beginnings\u201d/,
+		});
+		expect(row.textContent).toContain("Done:");
+		expect(screen.queryByText("Set the meeting theme")).toBeNull();
+		cleanup();
+		await renderBody(makeView());
+		expect(screen.getByText("Set the meeting theme")).toBeTruthy();
+		expect(screen.queryByText(/Theme: \u201c/)).toBeNull();
+	});
+
 	it("offers the confirm prompt for a role that owns no recordable duty", async () => {
 		await renderBody(
 			makeView({

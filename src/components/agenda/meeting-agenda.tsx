@@ -53,6 +53,7 @@ import { isMeetingLocked } from "#/lib/meeting-lifecycle";
 import type { MeetingViewer } from "#/lib/meeting-viewer";
 import type { StoredMember } from "#/lib/member-identity";
 import {
+	dutyNudgeUrls,
 	outstandingDutiesForSlot,
 	type PersonalNudgeBase,
 	personalNudgeUrl,
@@ -820,6 +821,15 @@ export function MeetingAgenda({
 																		holderMemberId,
 																	)
 																: null
+														}
+														dutyUrls={
+															holderMemberId && personalNudgeBase
+																? dutyNudgeUrls(
+																		personalNudgeBase,
+																		holderMemberId,
+																		outstandingDutiesForSlot(slot, meeting),
+																	)
+																: undefined
 														}
 														// A GUEST holder's link instead (#933): the role's card
 														// on the public roles guide, with its Before/During

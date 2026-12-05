@@ -28,7 +28,12 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { CancelledMeetingNotice } from "#/components/club/cancelled-meeting-notice";
 import { useRequireIdentity } from "#/components/club/identity-gate";
+import {
+	PersonalMeetingLoading,
+	PersonalMeetingShell,
+} from "#/components/club/personal-meeting-body";
 import { PersonalTableTopicsEditor } from "#/components/club/personal-meeting-editors";
+import { useDutyPageAsSeed } from "#/components/club/use-duty-page-as-seed";
 import { MeetingNotFound } from "#/components/meeting-not-found";
 import { Button } from "#/components/ui/button";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
@@ -52,6 +57,11 @@ export const Route = createFileRoute(
 		if (data.meeting.clubId !== context.clubUuid) throw notFound();
 		return data;
 	},
+	// Loose, as the personal page's: a malformed `?as=` falls through to the
+	// identity picker and never throws. Validated server-side in the seed hook.
+	validateSearch: (search: Record<string, unknown>) => ({
+		as: typeof search.as === "string" && search.as ? search.as : undefined,
+	}),
 	component: PersonalTopicsRoute,
 	notFoundComponent: () => <DutyNotFound />,
 	head: () => ({ meta: [{ title: "Set your Table Topics" }] }),
@@ -61,7 +71,7 @@ function PersonalTopicsRoute() {
 	const { clubId, meetingId } = Route.useParams();
 	const { clubUuid, authCtx, effectiveMemberId } = Route.useRouteContext();
 	const { meeting, slots, canManage, timezone } = Route.useLoaderData();
-	const navigate = Route.useNavigate();
+	const { as } = Route.useSearch();
 	const queryClient = useQueryClient();
 
 	// Shell-wrapped signed-in member → the session identity; anonymous visitor →
@@ -73,25 +83,31 @@ function PersonalTopicsRoute() {
 			: null;
 	const { member } = useEffectiveMember(clubId, session);
 	const { promptIdentity } = useRequireIdentity();
+	// A nudge link carries `?as=` (#1688): seed it before deciding nobody is
+	// identified, so a valid link never flashes "We couldn't tell who you are".
+	const { pending } = useDutyPageAsSeed({ clubId, clubUuid, meetingId, as });
 	const myId = member?.id ?? null;
 
-	// The tick is the receipt (#666) — see the sibling theme route.
+	// Refresh the personal page's checklist so its row shows the saved value
+	// (#666, #1688). The editor then shows its own "Saved" panel; no navigation.
 	const onSaved = useCallback(async () => {
 		await queryClient.invalidateQueries({
 			queryKey: ["personal-meeting", clubUuid, meetingId],
 		});
-		await navigate({
-			to: "/club/$clubId/meeting/$meetingId/me",
-			params: { clubId, meetingId },
-			// Never carry the `?as=` seed back — see the sibling word route.
-			search: { as: undefined },
-		});
-	}, [queryClient, clubUuid, clubId, meetingId, navigate]);
+	}, [queryClient, clubUuid, meetingId]);
 
 	// #1057: a cancelled meeting's Table Topics are not set from here.
 	// Read-only, and it says so, ahead of the identity gate.
 	if (isMeetingCancelled(meeting.status)) {
 		return <CancelledMeetingNotice clubId={clubId} meetingId={meeting.id} />;
+	}
+
+	if (pending) {
+		return (
+			<PersonalMeetingShell clubId={clubId} meetingId={meetingId}>
+				<PersonalMeetingLoading meetingKey={meetingId} />
+			</PersonalMeetingShell>
+		);
 	}
 
 	if (!myId) {

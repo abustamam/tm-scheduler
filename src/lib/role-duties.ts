@@ -154,6 +154,12 @@ export interface RoleDuty {
 	done: (ctx: DutyContext) => boolean;
 	/** App-relative path to where it gets done. Prepend an origin for an email. */
 	href: (target: DutyTarget) => string;
+	/**
+	 * What a DONE duty's row says instead of `label` (#1688): the value that was
+	 * saved, so a finished task shows its answer rather than repeating the ask.
+	 * Absent means the row keeps `label`.
+	 */
+	doneLabel?: (ctx: DutyContext) => string;
 }
 
 /**
@@ -185,7 +191,7 @@ const isFilled = (value: string | null | undefined): boolean =>
  * `buildAgendaSharePath` makes. That argument is what lets the two personal
  * hrefs below simply append a literal segment.
  */
-const meetingHref = ({ clubId, meetingId }: DutyTarget): string =>
+export const meetingHref = ({ clubId, meetingId }: DutyTarget): string =>
 	`/club/${clubId}/meeting/${meetingId}`;
 
 /**
@@ -223,6 +229,7 @@ const MEETING_THEME_DUTY: RoleDuty = {
 	label: "Set the meeting theme",
 	clause: "set the meeting theme",
 	done: (ctx) => isFilled(ctx.theme),
+	doneLabel: (ctx) => `Theme: \u201c${ctx.theme?.trim() ?? ""}\u201d`,
 	href: (target) => personalDutyHref(target, "theme"),
 };
 
@@ -231,6 +238,8 @@ const WORD_OF_THE_DAY_DUTY: RoleDuty = {
 	label: "Set the Word of the Day",
 	clause: "set the Word of the Day",
 	done: (ctx) => isFilled(ctx.wordOfTheDay),
+	doneLabel: (ctx) =>
+		`Word of the Day: \u201c${ctx.wordOfTheDay?.trim() ?? ""}\u201d`,
 	href: (target) => personalDutyHref(target, "word"),
 };
 
@@ -240,6 +249,7 @@ const TABLE_TOPICS_DUTY: RoleDuty = {
 	label: "Set your Table Topics",
 	clause: "set your Table Topics",
 	done: (ctx) => isFilled(ctx.tableTopicsNotes),
+	doneLabel: () => "Table Topics: set",
 	href: (target) => personalDutyHref(target, "topics"),
 };
 

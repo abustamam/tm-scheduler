@@ -28,6 +28,7 @@ import { greetingName } from "#/lib/person-name";
 import type { Platform } from "#/lib/platform";
 import {
 	type DutyContext,
+	type DutyId,
 	dutiesForRole,
 	personalMeetingHref,
 	type RoleDuty,
@@ -224,6 +225,12 @@ export type NudgeInput =
 			 */
 			personalUrl?: string | null;
 			/**
+			 * Each owed task's OWN page link (#1688), from `personalDutyNudgeUrl`,
+			 * keyed by duty id. Read by `confirm` only, and only alongside a
+			 * `personalUrl`; a duty with no entry stays plain text in the draft.
+			 */
+			dutyUrls?: Readonly<Partial<Record<DutyId, string>>>;
+			/**
 			 * The role's card on the public roles guide (#933) — build it with
 			 * `rolesGuideUrl` (`#/lib/role-guide`). A GUEST holder's `confirm`
 			 * draft keeps the agenda link exactly where it always was — that page
@@ -369,6 +376,21 @@ function messageFor(i: NudgeInput): string {
 		// send — five of the nine standard roles have no data-backed duty, so
 		// that is the common case, and it is the case an interpolated empty
 		// clause leaves reading "…meeting — you'll also need to . Details:".
+		const dutyUrls = i.dutyUrls ?? {};
+		if (
+			owed.length > 0 &&
+			i.personalUrl &&
+			owed.some((duty) => dutyUrls[duty.id])
+		) {
+			// Each linkable task gets its own link (#1688); the rest stay plain.
+			const parts = andList(
+				owed.map((duty) => {
+					const url = dutyUrls[duty.id];
+					return url ? `${duty.clause} here: ${url}` : duty.clause;
+				}),
+			);
+			return `Hi ${who}, just confirming you're our ${i.roleName} for the ${i.meetingDate} meeting. Confirm here: ${i.personalUrl}. You'll also need to ${parts}.${guide}`;
+		}
 		return owed.length === 0
 			? `Hi ${who}, just confirming you're our ${i.roleName} for the ${i.meetingDate} meeting. Details: ${link}${guide}`
 			: `Hi ${who}, just confirming you're our ${i.roleName} for the ${i.meetingDate} meeting — you'll also need to ${dutyClauseList(owed)}. Confirm and do that here: ${link}${guide}`;
@@ -643,7 +665,50 @@ export function personalNudgeUrl(
 	// but it is the one value here that did not come from a route segment, and
 	// an unescaped `&` in a query value is how a link silently addresses
 	// somebody else.
-	return `${base.origin}${path}?as=${encodeURIComponent(memberId)}`;
+	return withAsSeed(base.origin, path, memberId);
+}
+
+/** `origin + path` carrying the `?as=` seed; the one spelling both links share. */
+function withAsSeed(origin: string, path: string, memberId: string): string {
+	return `${origin}${path}?as=${encodeURIComponent(memberId)}`;
+}
+
+/** The duties whose own one-field page a confirm nudge links to (#1688). */
+export const NUDGE_LINKED_DUTY_IDS = [
+	"meeting_theme",
+	"word_of_the_day",
+	"table_topics",
+] as const;
+
+/**
+ * The link to ONE owed task's page, carrying the same `?as=` seed as
+ * `personalNudgeUrl`; null for a duty with no pre-meeting page of its own. The
+ * path always comes from `duty.href`, never a literal built here.
+ */
+export function personalDutyNudgeUrl(
+	base: PersonalNudgeBase,
+	memberId: string,
+	duty: RoleDuty,
+): string | null {
+	if (!(NUDGE_LINKED_DUTY_IDS as readonly DutyId[]).includes(duty.id)) {
+		return null;
+	}
+	const path = duty.href({ clubId: base.clubId, meetingId: base.meetingKey });
+	return withAsSeed(base.origin, path, memberId);
+}
+
+/** `personalDutyNudgeUrl` for each owed duty that has a page, keyed by id. */
+export function dutyNudgeUrls(
+	base: PersonalNudgeBase,
+	memberId: string,
+	duties: readonly RoleDuty[],
+): Partial<Record<DutyId, string>> {
+	const urls: Partial<Record<DutyId, string>> = {};
+	for (const duty of duties) {
+		const url = personalDutyNudgeUrl(base, memberId, duty);
+		if (url) urls[duty.id] = url;
+	}
+	return urls;
 }
 
 function subjectFor(i: NudgeInput): string {
