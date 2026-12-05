@@ -521,12 +521,18 @@ function wordOfTheDayPatch(
  */
 export function PersonalWordEditor(props: EditorProps) {
 	const { viewer, when, backHref } = useEditorContext(props);
-	const [saved, setSaved] = useState<string | null>(null);
+	// `word` is undefined when the save did NOT write the word: the form's word
+	// is then a page-load value another officer may have changed since, so the
+	// panel must not name it.
+	const [saved, setSaved] = useState<{ word: string | undefined } | null>(null);
 	const { saving, run } = useDutySave(props.onSaved, () => {
+		// Same diff the submit sent (`seed` is still the pre-save baseline here).
+		const wroteWord =
+			"wordOfTheDay" in wordOfTheDayPatch(seed, { word, definition, example });
 		// What was just written becomes the new baseline, so "Change it" diffs
 		// against the saved values rather than the page-load ones.
 		setSeed({ word, definition, example });
-		setSaved(word.trim());
+		setSaved({ word: wroteWord ? word.trim() : undefined });
 	});
 	// FROZEN at mount, deliberately: the diff below must be against what the
 	// inputs were seeded with, not against whatever `props.meeting` says by the
@@ -562,9 +568,11 @@ export function PersonalWordEditor(props: EditorProps) {
 		return (
 			<DutySavedPanel
 				message={
-					saved
-						? `Your Word of the Day \u201c${saved}\u201d is on the agenda.`
-						: "Your Word of the Day has been cleared."
+					saved.word === undefined
+						? "Your Word of the Day is saved."
+						: saved.word
+							? `Your Word of the Day \u201c${saved.word}\u201d is on the agenda.`
+							: "Your Word of the Day has been cleared."
 				}
 				clubId={props.clubId}
 				meetingId={props.meetingId}

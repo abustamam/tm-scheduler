@@ -8,9 +8,15 @@
 // app's compiled Tailwind. No class string is typed here, so deleting the wrap
 // classes from either component changes what Chrome measures. jsdom itself
 // performs no layout (CODING_STANDARDS.md), which is why this needs a browser.
+//
+// Each case loads in an IFRAME of the phone width (src/test/iframe-batch.ts):
+// regular headless Chrome, which CI runs, will not size a WINDOW below 500px,
+// so `--window-size=375` would silently measure 500. Every case therefore
+// asserts the frame's own innerWidth equals the width asked for before its
+// overflow numbers are trusted.
 
 import { cleanup, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/server/availability", () => ({
 	markUnavailableReleasing: vi.fn(async () => ({ ok: true, released: 1 })),
@@ -30,11 +36,8 @@ vi.mock("sonner", () => ({
 import { PersonalMeetingBody } from "#/components/club/personal-meeting-body";
 import { DutySavedPanel } from "#/components/club/personal-meeting-editors";
 import type { PersonalMeetingView } from "#/server/personal-meeting";
-import {
-	buildAppCss,
-	candidatesIn,
-	renderAndReadTitle,
-} from "#/test/pinned-column-scroll";
+import { measureInFrames } from "#/test/iframe-batch";
+import { buildAppCss, candidatesIn } from "#/test/pinned-column-scroll";
 import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
 
@@ -79,92 +82,127 @@ describe("duty wrap geometry harness availability", () => {
 	});
 });
 
+const WIDTHS = [375, 320];
+const FRAME_H = 812;
+
+type Frame = {
+	innerWidth: number;
+	clientWidth: number;
+	scrollWidth: number;
+	found: boolean;
+	right: number;
+	height: number;
+};
+
+/** Inside each frame; `window.__find` is set by the case's own document. */
+const PROBE = `<script>
+addEventListener("load", function () {
+	var d = document.documentElement;
+	var el = window.__find();
+	var r = el ? el.getBoundingClientRect() : null;
+	parent.postMessage({
+		id: location.hash.slice(1),
+		frame: {
+			innerWidth: innerWidth, clientWidth: d.clientWidth,
+			scrollWidth: d.scrollWidth, found: !!el,
+			right: r ? r.right : 999, height: r ? r.height : 0
+		}
+	}, "*");
+});
+</script>`;
+
+const DONE_ROW = `[...document.querySelectorAll("a")].find(function(a){return a.textContent.includes("Theme:")})`;
+const SAVED_LINE = `[...document.querySelectorAll("output")].find(function(o){return o.textContent.includes("Unbelievably")})`;
+
+describe("duty wrap geometry harness availability", () => {
+	it("has a browser when running in CI", () => {
+		if (!process.env.CI) return;
+		expect(hasChrome).toBe(true);
+	});
+});
+
 describe.skipIf(!hasChrome)(
 	"a long saved value at phone widths",
 	{ timeout: CHROME_TEST_TIMEOUT_MS },
 	() => {
-		/** Lay out the rendered DOM at `width` and read the probe's numbers. */
-		async function measure(width: number, probe: string) {
-			const html = document.body.innerHTML;
-			const css = await buildAppCss(candidatesIn(html));
-			const script = `<script>
-				const el=${probe};
-				const r=el?el.getBoundingClientRect():null;
-				document.title="doc="+(document.documentElement.scrollWidth>innerWidth)
-					+";found="+(el?1:0)
-					+";right="+(r?r.right-innerWidth:999)
-					+";h="+(r?Math.round(r.height):0);
-			</script>`;
-			const title = renderAndReadTitle({
-				bodyHtml: html,
-				css,
-				script,
-				viewport: { width, height: 812 },
-				tmpPrefix: "duty-wrap-",
-			});
-			const num = (k: string) =>
-				Number(new RegExp(`${k}=([-\\d.]+)`).exec(title)?.[1]);
-			return {
-				scrolls: /doc=true/.test(title),
-				found: num("found") === 1,
-				overRight: num("right"),
-				height: num("h"),
-			};
-		}
+		const results = new Map<string, Frame>();
 
-		for (const width of [375, 320]) {
+		beforeAll(async () => {
+			await renderUnderMemoryRouter(
+				<PersonalMeetingBody
+					view={view}
+					clubId="harbor-city"
+					meetingId="2026-09-05"
+					onChanged={async () => {}}
+					onNotYou={() => {}}
+					canRepick={true}
+					roleGuides={[]}
+				/>,
+			);
+			await waitFor(() =>
+				expect(document.body.textContent).toContain("Theme:"),
+			);
+			const doneHtml = document.body.innerHTML;
+			cleanup();
+			await renderUnderMemoryRouter(
+				<DutySavedPanel
+					message={`Your theme \u201c${LONG_THEME}\u201d is on the agenda.`}
+					clubId="harbor-city"
+					meetingId="2026-09-05"
+					onChange={() => {}}
+				/>,
+			);
+			await waitFor(() => expect(document.body.textContent).toContain("Saved"));
+			const savedHtml = document.body.innerHTML;
+			cleanup();
+
+			const css = await buildAppCss([
+				...candidatesIn(doneHtml),
+				...candidatesIn(savedHtml),
+			]);
+			const doc = (html: string, find: string) =>
+				`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style>` +
+				`<script>window.__find=function(){return ${find}};</script>` +
+				`</head><body>${html}</body></html>`;
+			const cases = WIDTHS.flatMap((width) => [
+				{ id: `done-${width}`, html: doc(doneHtml, DONE_ROW), width },
+				{ id: `saved-${width}`, html: doc(savedHtml, SAVED_LINE), width },
+			]);
+			for (const [id, f] of measureInFrames<Frame>(cases, {
+				probe: PROBE,
+				frameHeight: FRAME_H,
+			}))
+				results.set(id, f);
+		});
+
+		for (const width of WIDTHS) {
 			// protects=a long saved theme staying inside the /me done row (no sideways
-			// page scroll, value wraps to 2+ lines); fails_when=min-w-0 / break-words /
-			// overflow-wrap:anywhere are removed from the row's label; no_claim=the
-			// label text (role-duties-done-label.test.ts) or any other row.
-			it(`the /me done row wraps a long theme at ${width}px`, async () => {
-				await renderUnderMemoryRouter(
-					<PersonalMeetingBody
-						view={view}
-						clubId="harbor-city"
-						meetingId="2026-09-05"
-						onChanged={async () => {}}
-						onNotYou={() => {}}
-						canRepick={true}
-						roleGuides={[]}
-					/>,
-				);
-				await waitFor(() =>
-					expect(document.body.textContent).toContain("Theme:"),
-				);
-				const r = await measure(
-					width,
-					`[...document.querySelectorAll("a")].find(a=>a.textContent.includes("Theme:"))`,
-				);
+			// page scroll, value wraps to 2+ lines) at a REAL phone viewport;
+			// fails_when=min-w-0 / break-words / overflow-wrap:anywhere are removed
+			// from the row's label, or the frame is not `width` wide (so the case
+			// would measure a desktop-ish layout); no_claim=the label text
+			// (role-duties-done-label.test.ts) or any other row.
+			it(`the /me done row wraps a long theme at ${width}px`, () => {
+				const r = results.get(`done-${width}`) as Frame;
+				// The viewport really is the width under test.
+				expect(r.innerWidth).toBe(width);
 				expect(r.found).toBe(true);
-				expect(r.scrolls).toBe(false);
-				expect(r.overRight).toBeLessThanOrEqual(0.5);
+				expect(r.scrollWidth).toBeLessThanOrEqual(r.clientWidth);
+				expect(r.right).toBeLessThanOrEqual(r.clientWidth + 0.5);
 				// More than one line: the value really wrapped (not just clipped).
 				expect(r.height).toBeGreaterThan(44);
 			});
 
-			// protects=a long saved value staying inside the Saved panel's live line;
-			// fails_when=break-words / overflow-wrap:anywhere are removed from it;
+			// protects=a long saved value staying inside the Saved panel's live line
+			// at a REAL phone viewport; fails_when=break-words / overflow-wrap:anywhere
+			// are removed from it, or the frame is not `width` wide;
 			// no_claim=the panel's buttons or targets (personal-meeting-editors.test.tsx).
-			it(`the Saved panel wraps a long theme at ${width}px`, async () => {
-				await renderUnderMemoryRouter(
-					<DutySavedPanel
-						message={`Your theme “${LONG_THEME}” is on the agenda.`}
-						clubId="harbor-city"
-						meetingId="2026-09-05"
-						onChange={() => {}}
-					/>,
-				);
-				await waitFor(() =>
-					expect(document.body.textContent).toContain("Saved"),
-				);
-				const r = await measure(
-					width,
-					`[...document.querySelectorAll("output")].find(o=>o.textContent.includes("Unbelievably"))`,
-				);
+			it(`the Saved panel wraps a long theme at ${width}px`, () => {
+				const r = results.get(`saved-${width}`) as Frame;
+				expect(r.innerWidth).toBe(width);
 				expect(r.found).toBe(true);
-				expect(r.scrolls).toBe(false);
-				expect(r.overRight).toBeLessThanOrEqual(0.5);
+				expect(r.scrollWidth).toBeLessThanOrEqual(r.clientWidth);
+				expect(r.right).toBeLessThanOrEqual(r.clientWidth + 0.5);
 			});
 		}
 	},

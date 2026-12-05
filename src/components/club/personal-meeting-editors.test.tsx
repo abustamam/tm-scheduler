@@ -639,6 +639,28 @@ describe("DutySavedPanel via the three editors (#1688)", () => {
 		expect(buttons().agenda).toBeTruthy();
 	});
 
+	// protects=the Saved panel never naming a Word of the Day the save did not
+	// write (the member edited only the definition, so the form's word is a
+	// page-load value another officer may have changed); fails_when=the panel
+	// quotes the form's word when the patch omitted it; no_claim=the write
+	// payload (the "OMITS" test above) or the panel's wording when the word was
+	// edited or cleared.
+	it("word: editing only the definition does not name the untouched word", async () => {
+		await renderWord();
+		const input = screen.getByLabelText("Definition");
+		await userEvent.clear(input);
+		await userEvent.type(input, "A new definition");
+		await userEvent.click(
+			screen.getByRole("button", { name: /save word of the day/i }),
+		);
+		await screen.findByRole("heading", { name: "Saved" });
+		expect(wordPayload()).not.toHaveProperty("wordOfTheDay");
+		expect(screen.getByRole("status").textContent).toBe(
+			"Your Word of the Day is saved.",
+		);
+		expect(screen.queryByText(new RegExp(STORED.wordOfTheDay))).toBeNull();
+	});
+
 	// protects=the Table Topics Master seeing the save confirmed; fails_when=the
 	// line is missing or a toast fires; no_claim=the notes' content or layout.
 	it("topics: shows the Table Topics line", async () => {
