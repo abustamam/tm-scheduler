@@ -258,7 +258,11 @@ describe("the attendance rail's drafts", () => {
 		renderRail();
 		const text = draftText(await rowLink("Jane Doe"));
 		expect(text).toContain("you're our Grammarian");
-		expect(text).toContain("you'll also need to set the Word of the Day");
+		expect(text).toContain("Confirm here: ");
+		expect(text).toContain(
+			"You'll also need to set the Word of the Day here: ",
+		);
+		expect(text).toContain("/me/word?as=m1");
 		expect(text).toContain("/me?as=m1");
 	});
 
@@ -365,7 +369,11 @@ describe("the agenda slot card's confirm draft", () => {
 	it("names the holder's outstanding duty and links to their own page", () => {
 		renderCard([slot({})], {});
 		const text = draftText(whatsapp());
-		expect(text).toContain("you'll also need to set the Word of the Day");
+		expect(text).toContain("Confirm here: ");
+		expect(text).toContain(
+			"You'll also need to set the Word of the Day here: ",
+		);
+		expect(text).toContain("/me/word?as=m1");
 		expect(text).toContain("/club/mcf/meeting/2026-09-09/me?as=m1");
 	});
 
