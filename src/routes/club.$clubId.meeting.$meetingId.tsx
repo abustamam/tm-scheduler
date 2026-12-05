@@ -1484,14 +1484,14 @@ function MeetingView() {
 
 							{/* Keeps a shared `#agenda` link working on any day (the strip now
 					    links to the digital agenda route). Always rendered. */}
-							{/* `space-y-5`: <MeetingAgenda> returns a fragment, so its
-							    sections are children of THIS element, not of the tab
-							    panel; without it they lose the panel's spacing and each
-							    category heading sits flush on the card above. */}
 							<section
 								id={MEETING_AGENDA_ANCHOR_ID}
 								className="scroll-mt-28 space-y-5"
 							>
+								{/* `space-y-5`: <MeetingAgenda> returns a fragment, so its
+								    sections are children of THIS element, not of the tab
+								    panel; without it they lose the panel's spacing and each
+								    category heading sits flush on the card above. */}
 								<MeetingAgenda
 									offlineMinutes={offlineMinutes}
 									slotExtra={coverChipUnderRow}

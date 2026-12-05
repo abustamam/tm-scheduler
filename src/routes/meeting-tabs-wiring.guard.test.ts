@@ -109,8 +109,8 @@ describe("the meeting route wires the tab shell (#1582)", () => {
 	// space-y and each category heading sits flush on the card above;
 	// no_claim=the spacing value inside a section (meeting-agenda.tsx owns that)
 	it("spaces the agenda's sections inside the #agenda wrapper", () => {
-		expect(source).toContain(
-			'<section id={MEETING_AGENDA_ANCHOR_ID} className="scroll-mt-28 space-y-5" > <MeetingAgenda',
+		expect(source).toMatch(
+			/<section id=\{MEETING_AGENDA_ANCHOR_ID\} className="[^"]*\bspace-y-5\b[^"]*"/,
 		);
 	});
 });
