@@ -567,7 +567,8 @@ describe("DutySavedPanel via the three editors (#1688)", () => {
 
 	// protects=a member seeing lasting proof of a save, with the value and the
 	// three next steps; fails_when=the panel is missing, names the wrong value,
-	// links elsewhere, drops min-h-11, or a success toast still fires; no_claim=
+	// links elsewhere, drops min-h-11, a success toast still fires, or the live
+	// region swallows the buttons; no_claim=
 	// layout (jsdom has none: the 375px check is a browser screenshot) and the
 	// write itself (updateMeeting is a mock).
 	it("theme: shows Saved, the value, three targets and no success toast", async () => {
@@ -591,6 +592,12 @@ describe("DutySavedPanel via the three editors (#1688)", () => {
 		for (const el of [agenda, back, change]) {
 			expect(el.className).toContain("min-h-11");
 		}
+		// Only the "what was saved" line is the live region, not the buttons.
+		const live = screen.getByRole("status");
+		expect(live.textContent).toBe(
+			`Your theme \u201c${LONG}\u201d is on the agenda.`,
+		);
+		expect(live.contains(agenda)).toBe(false);
 		expect(toast.success).not.toHaveBeenCalled();
 		expect(p.onSaved).toHaveBeenCalledTimes(1);
 	});
@@ -611,6 +618,9 @@ describe("DutySavedPanel via the three editors (#1688)", () => {
 		);
 	});
 
+	// protects=the Grammarian seeing what was saved, with the Word of the Day
+	// named; fails_when=the line names the wrong field/value or a toast fires;
+	// no_claim=the write itself (updateWordOfTheDay is a mock) or layout.
 	it("word: shows the Word of the Day line", async () => {
 		await renderWord();
 		const input = screen.getByLabelText("Word");
@@ -629,6 +639,8 @@ describe("DutySavedPanel via the three editors (#1688)", () => {
 		expect(buttons().agenda).toBeTruthy();
 	});
 
+	// protects=the Table Topics Master seeing the save confirmed; fails_when=the
+	// line is missing or a toast fires; no_claim=the notes' content or layout.
 	it("topics: shows the Table Topics line", async () => {
 		await renderTopics();
 		await userEvent.click(

@@ -30,7 +30,13 @@ describe("doneLabel (#1688)", () => {
 				tableTopicsNotes: "x",
 			}),
 		).toBe("Table Topics: set");
-		expect(duty("Speaker", "speaker")?.doneLabel).toBeUndefined();
-		expect(duty("Timer", "timer")?.doneLabel).toBeUndefined();
+		// Assert the duty EXISTS first: an absent lookup would make the
+		// `toBeUndefined` checks below pass vacuously.
+		const speaker = duty("Speaker", "speaker");
+		const timer = duty("Timer", "timer");
+		expect(speaker?.id).toBe("speech_details");
+		expect(timer?.id).toBe("timing");
+		expect(speaker?.doneLabel).toBeUndefined();
+		expect(timer?.doneLabel).toBeUndefined();
 	});
 });

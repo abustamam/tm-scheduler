@@ -665,7 +665,12 @@ export function personalNudgeUrl(
 	// but it is the one value here that did not come from a route segment, and
 	// an unescaped `&` in a query value is how a link silently addresses
 	// somebody else.
-	return `${base.origin}${path}?as=${encodeURIComponent(memberId)}`;
+	return withAsSeed(base.origin, path, memberId);
+}
+
+/** `origin + path` carrying the `?as=` seed; the one spelling both links share. */
+function withAsSeed(origin: string, path: string, memberId: string): string {
+	return `${origin}${path}?as=${encodeURIComponent(memberId)}`;
 }
 
 /** The duties whose own one-field page a confirm nudge links to (#1688). */
@@ -689,7 +694,7 @@ export function personalDutyNudgeUrl(
 		return null;
 	}
 	const path = duty.href({ clubId: base.clubId, meetingId: base.meetingKey });
-	return `${base.origin}${path}?as=${encodeURIComponent(memberId)}`;
+	return withAsSeed(base.origin, path, memberId);
 }
 
 /** `personalDutyNudgeUrl` for each owed duty that has a page, keyed by id. */

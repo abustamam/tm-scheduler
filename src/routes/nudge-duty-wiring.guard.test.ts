@@ -170,18 +170,27 @@ describe("per-task nudge links reach both confirm call sites (#1688)", () => {
 		resolve(root, "components/club/nudge-buttons.tsx"),
 	);
 
+	// protects=the attendance rail's confirm draft carrying per-task links;
+	// fails_when=the dutyUrls line is deleted or built from another member's id;
+	// no_claim=that the draft text uses them (nudge.test.ts).
 	it("the rail builds dutyUrls for its confirm draft from the member's own id", () => {
 		expect(panel.replace(/\s+/g, " ")).toContain(
 			"dutyUrls: personalNudgeBase ? dutyNudgeUrls(personalNudgeBase, m.id, duties ?? []) : undefined",
 		);
 	});
 
+	// protects=the agenda card's confirm draft carrying per-task links, for a
+	// member holder only; fails_when=dutyUrls is dropped or built for a guest;
+	// no_claim=that the draft text uses them (nudge.test.ts).
 	it("the agenda card builds dutyUrls for a MEMBER holder only", () => {
 		expect(agenda.replace(/\s+/g, "")).toContain(
 			"dutyUrls={holderMemberId&&personalNudgeBase?dutyNudgeUrls(personalNudgeBase,holderMemberId,outstandingDutiesForSlot(slot,meeting),):undefined}",
 		);
 	});
 
+	// protects=NudgeButtons forwarding dutyUrls into the draft input;
+	// fails_when=the forwarding line is deleted (optional prop, still typechecks);
+	// no_claim=the value's content (the two call-site tests above).
 	it("NudgeButtons passes dutyUrls into the draft next to personalUrl", () => {
 		expect(buttons).toContain("dutyUrls: props.dutyUrls,");
 	});

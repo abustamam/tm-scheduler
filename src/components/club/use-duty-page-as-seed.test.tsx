@@ -133,6 +133,26 @@ describe("useDutyPageAsSeed", () => {
 		expect(readStoredMember("slug")).toEqual(ME);
 	});
 
+	// protects=blocked/full storage not leaving the page spinning forever;
+	// fails_when=pending waits for a pick that can never land; no_claim=that the
+	// member is identified (nothing is stored: the normal identity flow takes over).
+	it("ends pending when the seed cannot be stored", async () => {
+		const spy = vi
+			.spyOn(Storage.prototype, "setItem")
+			.mockImplementation(() => {
+				throw new DOMException("blocked", "SecurityError");
+			});
+		try {
+			getView.mockResolvedValue({ member: ME });
+			const { result } = mount();
+			await waitFor(() => expect(getView).toHaveBeenCalled());
+			await waitFor(() => expect(result.current.pending).toBe(false));
+			expect(readStoredMember("slug")).toBeNull();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	// protects=a link with no `as` costing nothing; fails_when=a lookup is made
 	// or pending is true; no_claim=none beyond protects.
 	it("does nothing without an `as`", () => {

@@ -68,6 +68,8 @@ const editors = readSource(resolve(ROOT, EDITORS));
 /** Verbatim — for "this offender must be ABSENT". Never `readSource`. */
 const rawEditors = readFileSync(resolve(ROOT, EDITORS), "utf8");
 const rawTheme = readFileSync(resolve(ROOT, THEME_ROUTE), "utf8");
+const rawWord = readFileSync(resolve(ROOT, WORD_ROUTE), "utf8");
+const rawTopics = readFileSync(resolve(ROOT, TOPICS_ROUTE), "utf8");
 
 describe("every duty href is a route that exists", () => {
 	// The generated tree is the only place the router's real URL set is written
@@ -425,10 +427,10 @@ describe("saving refreshes the personal page and stays put (#666, #1688)", () =>
 	// The personal page reads its checklist from a `useQuery`, so the
 	// invalidation is still what makes its row show the saved value. Since #1688
 	// the route no longer navigates away: the editor shows `DutySavedPanel`.
-	for (const [name, src] of [
-		["theme", theme],
-		["word", word],
-		["topics", topics],
+	for (const [name, src, raw] of [
+		["theme", theme, rawTheme],
+		["word", word, rawWord],
+		["topics", topics, rawTopics],
 	] as const) {
 		it(`${name}: invalidates the personal-meeting query`, () => {
 			expect(src).toContain(
@@ -436,8 +438,11 @@ describe("saving refreshes the personal page and stays put (#666, #1688)", () =>
 			);
 		});
 
+		// protects=the saved panel staying on screen after a save (#1688);
+		// fails_when=a route calls navigate( again (RAW read, so a stripped string
+		// cannot hide it); no_claim=that the panel renders (editors test).
 		it(`${name}: does not navigate away on save`, () => {
-			expect(src).not.toMatch(/navigate\(/);
+			expect(raw).not.toMatch(/navigate\(/);
 		});
 	}
 });

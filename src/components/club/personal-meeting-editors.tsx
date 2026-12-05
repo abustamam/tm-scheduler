@@ -203,21 +203,20 @@ export function editorBlockedReason(input: {
  */
 function useDutySave(
 	onSaved: () => void | Promise<void>,
-	/** Replaces the success toast (#1688): the editor shows `DutySavedPanel`
-	 *  instead, which stays on screen where a toast does not. Runs AFTER
-	 *  `onSaved`, so the panel never shows ahead of the refreshed checklist. */
-	onSuccess?: () => void,
+	/** The editor shows `DutySavedPanel` (#1688), which stays on screen where
+	 *  a toast does not. Runs AFTER `onSaved`, so the panel never shows ahead of
+	 *  the refreshed checklist. */
+	onSuccess: () => void,
 ) {
 	const [saving, setSaving] = useState(false);
-	async function run(write: () => Promise<unknown>, done: string) {
+	async function run(write: () => Promise<unknown>) {
 		setSaving(true);
 		try {
 			await write();
-			if (!onSuccess) toast.success(done);
 			// AFTER the await, and only on the success path: a failed write must
 			// not report success or refresh as if it landed.
 			await onSaved();
-			onSuccess?.();
+			onSuccess();
 		} catch (err) {
 			toast.error(errMessage(err));
 		} finally {
@@ -277,14 +276,15 @@ export function DutySavedPanel({
 }) {
 	const target = { clubId, meetingId };
 	return (
-		<output className="mx-auto block w-full max-w-reading space-y-4 p-4 pb-10">
+		<section className="mx-auto block w-full max-w-reading space-y-4 p-4 pb-10">
 			<header className="space-y-1 pt-2">
 				<h1 className="font-display text-2xl font-semibold tracking-tight">
 					Saved
 				</h1>
-				<p className="break-words text-sm [overflow-wrap:anywhere]">
+				{/* Only this line is a live region: the buttons are not announced. */}
+				<output className="block break-words text-sm [overflow-wrap:anywhere]">
 					{message}
-				</p>
+				</output>
 			</header>
 			<div className="flex flex-col gap-2">
 				<Button asChild className="min-h-11 w-full">
@@ -302,7 +302,7 @@ export function DutySavedPanel({
 					Change it
 				</Button>
 			</div>
-		</output>
+		</section>
 	);
 }
 
@@ -344,11 +344,11 @@ const THEME_BLURB =
  */
 export function PersonalThemeEditor(props: EditorProps) {
 	const { viewer, when, backHref } = useEditorContext(props);
+	const [theme, setTheme] = useState(props.meeting.theme ?? "");
 	const [saved, setSaved] = useState<string | null>(null);
 	const { saving, run } = useDutySave(props.onSaved, () =>
 		setSaved(theme.trim()),
 	);
-	const [theme, setTheme] = useState(props.meeting.theme ?? "");
 
 	const blocked = editorBlockedReason({
 		status: props.meeting.status,
@@ -393,40 +393,38 @@ export function PersonalThemeEditor(props: EditorProps) {
 				className="space-y-4"
 				onSubmit={(e) => {
 					e.preventDefault();
-					void run(
-						() =>
-							updateMeeting({
-								data: {
-									meetingId: props.meeting.id,
-									// ALWAYS sent, signed in or not. `isSignedIn` is not "is an
-									// admin": `publicShellDecision` returns `shell: true` for
-									// ANY member of the club, so nulling on it refused the
-									// ordinary signed-in member who holds this meeting's TMOD
-									// slot — the form rendered (`canEditMeetingMeta` is
-									// `runsMeeting && isEditableWindow`, and `runsMeeting`
-									// includes `isTmod`) and Save threw "You don't have
-									// permission to edit this meeting."
-									//
-									// Sending it is not the forgeable input #396 removed,
-									// because the server never TRUSTS it:
-									// `resolveMeetingAgendaAuthz` runs the admin arm FIRST and
-									// never reads `selfMemberId`, so an admin resolves through
-									// the session either way; the self-assert arm then compares
-									// it against `role_slots.assigned_member_id` before
-									// crediting it. The existing dialog already does exactly
-									// this — `club.$clubId.meeting.$meetingId.tsx:944` branches
-									// on `canManage`, never on having a session.
-									selfMemberId: props.memberId,
-									// The theme, and NOTHING else (#772). `updateMeeting` is a
-									// patch: what is absent is left alone. Sending the six other
-									// meta fields — which this editor did until #772, because the
-									// writer nulled what it was not given — wrote back a
-									// page-load snapshot and reverted whatever the Grammarian had
-									// saved since. Blank clears, which is a legitimate edit.
-									theme,
-								},
-							}),
-						"Theme saved.",
+					void run(() =>
+						updateMeeting({
+							data: {
+								meetingId: props.meeting.id,
+								// ALWAYS sent, signed in or not. `isSignedIn` is not "is an
+								// admin": `publicShellDecision` returns `shell: true` for
+								// ANY member of the club, so nulling on it refused the
+								// ordinary signed-in member who holds this meeting's TMOD
+								// slot — the form rendered (`canEditMeetingMeta` is
+								// `runsMeeting && isEditableWindow`, and `runsMeeting`
+								// includes `isTmod`) and Save threw "You don't have
+								// permission to edit this meeting."
+								//
+								// Sending it is not the forgeable input #396 removed,
+								// because the server never TRUSTS it:
+								// `resolveMeetingAgendaAuthz` runs the admin arm FIRST and
+								// never reads `selfMemberId`, so an admin resolves through
+								// the session either way; the self-assert arm then compares
+								// it against `role_slots.assigned_member_id` before
+								// crediting it. The existing dialog already does exactly
+								// this — `club.$clubId.meeting.$meetingId.tsx:944` branches
+								// on `canManage`, never on having a session.
+								selfMemberId: props.memberId,
+								// The theme, and NOTHING else (#772). `updateMeeting` is a
+								// patch: what is absent is left alone. Sending the six other
+								// meta fields — which this editor did until #772, because the
+								// writer nulled what it was not given — wrote back a
+								// page-load snapshot and reverted whatever the Grammarian had
+								// saved since. Blank clears, which is a legitimate edit.
+								theme,
+							},
+						}),
 					);
 				}}
 			>
@@ -586,21 +584,19 @@ export function PersonalWordEditor(props: EditorProps) {
 				className="space-y-4"
 				onSubmit={(e) => {
 					e.preventDefault();
-					void run(
-						() =>
-							updateWordOfTheDay({
-								data: {
-									meetingId: props.meeting.id,
-									selfMemberId: props.memberId,
-									// ONLY what the officer edited (#793). Spread, so an
-									// untouched field is an ABSENT KEY rather than a key holding
-									// `undefined` — the payload then says on the wire what the
-									// contract says, and naming one of these three columns here
-									// unconditionally is the snapshot echo coming back.
-									...wordOfTheDayPatch(seed, { word, definition, example }),
-								},
-							}),
-						"Word of the day saved.",
+					void run(() =>
+						updateWordOfTheDay({
+							data: {
+								meetingId: props.meeting.id,
+								selfMemberId: props.memberId,
+								// ONLY what the officer edited (#793). Spread, so an
+								// untouched field is an ABSENT KEY rather than a key holding
+								// `undefined` — the payload then says on the wire what the
+								// contract says, and naming one of these three columns here
+								// unconditionally is the snapshot echo coming back.
+								...wordOfTheDayPatch(seed, { word, definition, example }),
+							},
+						}),
 					);
 				}}
 			>
@@ -664,8 +660,9 @@ const TABLE_TOPICS_BLURB =
  */
 export function PersonalTableTopicsEditor(props: EditorProps) {
 	const { viewer, when, backHref } = useEditorContext(props);
-	const [saved, setSaved] = useState<boolean | null>(null);
+	const [saved, setSaved] = useState(false);
 	const { saving, run } = useDutySave(props.onSaved, () => {
+		// The value saved is captured here, at save time, as the new baseline.
 		setSeed(notes);
 		setSaved(true);
 	});
@@ -694,13 +691,13 @@ export function PersonalTableTopicsEditor(props: EditorProps) {
 		return (
 			<DutySavedPanel
 				message={
-					notes.trim()
+					seed.trim()
 						? "Your Table Topics are saved."
 						: "Your Table Topics have been cleared."
 				}
 				clubId={props.clubId}
 				meetingId={props.meetingId}
-				onChange={() => setSaved(null)}
+				onChange={() => setSaved(false)}
 			/>
 		);
 	}
@@ -719,18 +716,16 @@ export function PersonalTableTopicsEditor(props: EditorProps) {
 					// Compared as typed, not trimmed: the writer trims the ends, but a
 					// changed line break inside the notes is a real edit.
 					const edited = notes !== seed;
-					void run(
-						() =>
-							updateTableTopicsNotes({
-								data: {
-									meetingId: props.meeting.id,
-									// Always sent, for the reason `PersonalThemeEditor` gives.
-									selfMemberId: props.memberId,
-									// Blank clears; untouched is an ABSENT key.
-									...(edited ? { tableTopicsNotes: notes } : {}),
-								},
-							}),
-						"Table Topics saved.",
+					void run(() =>
+						updateTableTopicsNotes({
+							data: {
+								meetingId: props.meeting.id,
+								// Always sent, for the reason `PersonalThemeEditor` gives.
+								selfMemberId: props.memberId,
+								// Blank clears; untouched is an ABSENT key.
+								...(edited ? { tableTopicsNotes: notes } : {}),
+							},
+						}),
 					);
 				}}
 			>
