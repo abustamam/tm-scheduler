@@ -728,6 +728,50 @@ describe("Enter time (#1694)", () => {
 			}),
 		);
 		expect(screen.getByText(/^Recorded 5:30/)).toBeTruthy();
+		// The reset bites here: the stopped clock read 6:11 before the save.
+		expect(screen.queryByText("6:11")).toBeNull();
+		expect(screen.getByText("0:00")).toBeTruthy();
+	});
+
+	it("keeps the old receipt, with no Saving line, when a typed time is refused", async () => {
+		// protects=a refused typed time leaves the card as it was; fails_when=the typed path shows Saving… (dropping the old receipt) or replaces it with an error; no_claim=the refusal rule itself
+		await mountRecordable();
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		expect(screen.getByText(/^Recorded 6:11/)).toBeTruthy();
+		let reject: (e: Error) => void = () => {};
+		vi.mocked(recordTiming).mockImplementation(
+			() =>
+				new Promise((_, r) => {
+					reject = r;
+				}),
+		);
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await act(async () => {
+			fireEvent.change(screen.getByRole("textbox", { name: /Time/ }), {
+				target: { value: "5:30" },
+			});
+		});
+		await tap(screen.getByRole("button", { name: "Save" }));
+		expect(screen.queryByText("Saving…")).toBeNull();
+		await act(async () => {
+			reject(new Error(OVERWRITE));
+		});
+		expect(screen.getByText(OVERWRITE)).toBeTruthy();
+		expect(screen.getByText(/^Recorded 6:11/)).toBeTruthy();
+		expect(screen.queryByText("Saving…")).toBeNull();
+	});
+
+	it("gives a non-Error failure a message that does not claim the clock shows the time", async () => {
+		// protects=the typed path's fallback copy is true; fails_when=the fallback mentions the clock; no_claim=Error messages
+		vi.mocked(recordTiming).mockRejectedValue("boom");
+		await mountRecordable();
+		await typeAndSave("5:30");
+		expect(
+			screen.getByText("Couldn't save that time. Try again."),
+		).toBeTruthy();
 	});
 
 	it.each([

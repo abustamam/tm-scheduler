@@ -261,7 +261,9 @@ export function MeetingTimer({
 				const message =
 					err instanceof Error
 						? err.message
-						: "Couldn't save that time. The clock still shows it.";
+						: typed
+							? "Couldn't save that time. Try again."
+							: "Couldn't save that time. The clock still shows it.";
 				if (typed) return message;
 				setOutcomes((prev) => ({
 					...prev,

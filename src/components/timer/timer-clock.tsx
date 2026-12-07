@@ -249,7 +249,6 @@ function EnterTimeEditor({
 			className="space-y-2"
 			onSubmit={async (e) => {
 				e.preventDefault();
-				if (pending) return;
 				const seconds = parseMark(text);
 				if (seconds === null || seconds === 0) {
 					setError(ENTER_TIME_HINT);
@@ -566,13 +565,14 @@ export function SegmentClock({
 						}}
 					/>
 				) : (
-					<button
+					<Button
 						type="button"
-						className="min-h-11 text-primary text-sm hover:underline"
+						variant="link"
+						className="h-auto min-h-11 px-0"
 						onClick={() => setEntering(true)}
 					>
 						Enter time
-					</button>
+					</Button>
 				)
 			) : null}
 			{outcome?.status === "saving" ? (
