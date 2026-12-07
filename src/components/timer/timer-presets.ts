@@ -141,7 +141,7 @@ export function saveRemembered(value: Remembered): void {
 	}
 }
 
-const RESULTS_KEY = "gavelup:timer:results";
+export const RESULTS_KEY = "gavelup:timer:results";
 
 /** Saved results kept on this device; the 201st evicts the oldest. */
 export const MAX_RESULTS = 200;
@@ -202,27 +202,93 @@ function parseResult(raw: unknown): TimerResult | null {
 	};
 }
 
-/** Best-effort, like `loadRemembered`: storage that is absent, blocked or not
- *  JSON reads as an empty list. A bad entry is dropped on its own, a repeated
- *  id keeps its first, and the list is capped at `MAX_RESULTS`. */
-export function loadResults(): TimerResult[] {
+export type ReadResults =
+	| { ok: true; list: TimerResult[] }
+	| { ok: false; list: [] };
+
+/** Reads the stored list. `ok: false` when storage cannot be read or holds
+ *  something that is not a list, so a page can say "couldn't load" rather than
+ *  "none saved". A bad entry is dropped on its own, a repeated id keeps its
+ *  first, and past `MAX_RESULTS` the NEWEST by `savedAt` are kept, the same
+ *  rule `appendResult` evicts by (storage order is kept; on a tie the later
+ *  entry stays). */
+export function readResults(): ReadResults {
 	try {
 		const raw = window.localStorage.getItem(RESULTS_KEY);
-		if (!raw) return [];
+		if (!raw) return { ok: true, list: [] };
 		const parsed: unknown = JSON.parse(raw);
-		if (!Array.isArray(parsed)) return [];
+		if (!Array.isArray(parsed)) return { ok: false, list: [] };
 		const seen = new Set<string>();
-		const out: TimerResult[] = [];
+		let out: TimerResult[] = [];
 		for (const entry of parsed) {
 			const r = parseResult(entry);
 			if (!r || seen.has(r.id)) continue;
 			seen.add(r.id);
 			out.push(r);
 		}
-		return out.slice(0, MAX_RESULTS);
+		if (out.length > MAX_RESULTS) {
+			const keep = new Set(
+				out
+					.map((r, i) => ({ r, i }))
+					.sort((a, b) => b.r.savedAt - a.r.savedAt || b.i - a.i)
+					.slice(0, MAX_RESULTS)
+					.map((x) => x.r.id),
+			);
+			out = out.filter((r) => keep.has(r.id));
+		}
+		return { ok: true, list: out };
 	} catch {
-		return [];
+		return { ok: false, list: [] };
 	}
+}
+
+/** `readResults` for a caller that treats "unreadable" as "empty". */
+export function loadResults(): TimerResult[] {
+	return readResults().list;
+}
+
+/** Newest first. On a tie the entry stored later comes first. */
+export function newestFirst(list: readonly TimerResult[]): TimerResult[] {
+	return list
+		.map((r, i) => ({ r, i }))
+		.sort((a, b) => b.r.savedAt - a.r.savedAt || b.i - a.i)
+		.map((x) => x.r);
+}
+
+/** A trimmed name of 1..MAX_NAME_LENGTH characters, or null. */
+export function cleanName(raw: string): string | null {
+	const name = raw.trim();
+	return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
+}
+
+export const NAME_ERROR = `Enter a name, up to ${MAX_NAME_LENGTH} characters.`;
+export const TIME_ERROR =
+	"Enter the time as minutes and seconds, like 5:30 or 530.";
+
+/** One entry from a name and a time (`null` = the time did not parse), or the
+ *  message to show. The one path both the measured and the typed save take. */
+export function buildResult(input: {
+	name: string;
+	seconds: number | null;
+	marks: TimingMarks;
+	presetLabel: string;
+	entered: boolean;
+}): { entry: TimerResult; error: null } | { entry: null; error: string } {
+	const name = cleanName(input.name);
+	if (!name) return { entry: null, error: NAME_ERROR };
+	if (input.seconds === null) return { entry: null, error: TIME_ERROR };
+	return {
+		error: null,
+		entry: {
+			id: newResultId(),
+			name,
+			elapsedSeconds: input.seconds,
+			marks: input.marks,
+			presetLabel: input.presetLabel,
+			entered: input.entered,
+			savedAt: Date.now(),
+		},
+	};
 }
 
 /** Writes the list, or removes the key for an empty one. False when storage

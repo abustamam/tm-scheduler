@@ -8,30 +8,29 @@
 // whose `over` begins strictly after red + 0:30. Table Topics is a "speech" here
 // too: the "tableTopics" kind reads a club's cap, and this page has no club.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EnterTimeForm, inputClass } from "#/components/timer/enter-time-form";
+import { ResultsList } from "#/components/timer/results-list";
 import {
 	SegmentClock,
 	type TimerSegment,
 	useWakeLock,
 } from "#/components/timer/timer-clock";
 import {
-	appendResult,
+	buildResult,
+	cleanName,
 	disqualifiedAfter,
 	fieldsForMarks,
 	loadRemembered,
-	loadResults,
 	MAX_NAME_LENGTH,
-	MAX_RESULTS,
 	type MarkFields,
-	newResultId,
 	PRESETS,
 	parseMark,
 	presetById,
 	type Selection,
 	saveRemembered,
-	saveResults,
-	type TimerResult,
 	validateMarks,
 } from "#/components/timer/timer-presets";
+import { useTimerResults } from "#/components/timer/use-timer-results";
 import { Button } from "#/components/ui/button";
 import {
 	elapsedSeconds,
@@ -41,15 +40,8 @@ import {
 	type TimerState,
 	timerReducer,
 } from "#/lib/timer-state";
-import { TIMING_VERDICT_LABEL, timingVerdict } from "#/lib/timing-verdict";
 
 const DEFAULT_PRESET = presetById("speech");
-
-const SAVE_FAILED = "Couldn't save on this device";
-const EVICTED = "Oldest result removed (200 max).";
-
-const inputClass =
-	"block min-h-11 w-full rounded-md border border-border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive";
 
 const FIELD_LABELS: { key: keyof MarkFields; label: string; dot: string }[] = [
 	{ key: "green", label: "Green", dot: "bg-timer-green" },
@@ -69,20 +61,13 @@ export function StandaloneTimer() {
 	const stateRef = useRef<TimerState>(IDLE_TIMER);
 	const [now, setNow] = useState(() => Date.now());
 	const [loaded, setLoaded] = useState(false);
-	// Saved results (#1695): none on the server and on first client render, read
-	// after mount like the settings above.
-	const [results, setResults] = useState<TimerResult[]>([]);
+	// Saved results (#1695): read after mount, like the settings above.
+	const saved = useTimerResults();
 	const [saveName, setSaveName] = useState("");
 	const [saveError, setSaveError] = useState<string | null>(null);
-	const [typedName, setTypedName] = useState("");
-	const [typedTime, setTypedTime] = useState("");
-	const [typedError, setTypedError] = useState<string | null>(null);
-	const [listNotice, setListNotice] = useState<string | null>(null);
-	const [confirmClear, setConfirmClear] = useState(false);
 	const saveCardRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
-		setResults(loadResults());
 		const saved = loadRemembered();
 		if (saved) {
 			setSelection(saved.selection);
@@ -148,100 +133,49 @@ export function StandaloneTimer() {
 			}
 		: null;
 
+	// What Save will store: `elapsedSeconds` rounds to the nearest second, while
+	// the big clock floors, so a stop at 5:29.6 reads 5:29 above and saves 5:30.
+	const savedSeconds = elapsedSeconds(state, now);
+
 	const presetLabel =
 		selection === "custom" ? "Custom" : presetById(selection).label;
 
-	/** Appends, writes, and reports. Nothing changes on screen unless the write
-	 *  took, so a refused write never costs the measured time. */
-	const commit = (entry: TimerResult): string | null => {
-		const { list, evicted } = appendResult(results, entry);
-		if (!saveResults(list)) return SAVE_FAILED;
-		setResults(list);
-		setListNotice(evicted ? EVICTED : null);
-		return null;
-	};
-
-	const cleanName = (raw: string): string | null => {
-		const name = raw.trim();
-		return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
-	};
-
+	/** Saves a measured time. Nothing changes unless the write took, so a
+	 *  refused write never costs the measured time. */
 	const saveMeasured = () => {
 		if (!result.ok) return;
-		const name = cleanName(saveName);
-		if (!name) {
-			setSaveError(`Enter a name, up to ${MAX_NAME_LENGTH} characters.`);
-			return;
-		}
-		const failure = commit({
-			id: newResultId(),
-			name,
-			elapsedSeconds: elapsedSeconds(state, now),
+		const built = buildResult({
+			name: saveName,
+			seconds: savedSeconds,
 			marks: result.marks,
 			presetLabel,
 			entered: false,
-			savedAt: Date.now(),
 		});
+		const failure = built.error ?? saved.add(built.entry);
 		setSaveError(failure);
 		if (failure) return;
 		setSaveName("");
 		dispatch({ type: "reset" });
 	};
 
-	const saveTyped = () => {
-		if (!result.ok) return;
-		const name = cleanName(typedName);
-		if (!name) {
-			setTypedError(`Enter a name, up to ${MAX_NAME_LENGTH} characters.`);
-			return;
-		}
-		const seconds = parseMark(typedTime);
-		if (seconds === null) {
-			setTypedError("Enter the time as minutes and seconds, like 5:30 or 530.");
-			return;
-		}
-		const failure = commit({
-			id: newResultId(),
+	/** The typed form's save: the error to show, or null once saved. */
+	const saveTyped = (name: string, time: string): string | null => {
+		if (!result.ok) return null;
+		const built = buildResult({
 			name,
-			elapsedSeconds: seconds,
+			seconds: parseMark(time),
 			marks: result.marks,
 			presetLabel,
 			entered: true,
-			savedAt: Date.now(),
 		});
-		setTypedError(failure);
-		if (failure) return;
-		setTypedName("");
-		setTypedTime("");
-	};
-
-	const remove = (id: string) => {
-		const next = results.filter((r) => r.id !== id);
-		if (!saveResults(next)) {
-			setListNotice(SAVE_FAILED);
-			return;
-		}
-		setResults(next);
-		setListNotice(null);
-	};
-
-	const clearAll = () => {
-		if (!confirmClear) {
-			setConfirmClear(true);
-			return;
-		}
-		setConfirmClear(false);
-		if (!saveResults([])) {
-			setListNotice(SAVE_FAILED);
-			return;
-		}
-		setResults([]);
-		setListNotice(null);
+		return built.error ?? saved.add(built.entry);
 	};
 
 	// Stopping puts the Name field in reach: the clock is the whole screen, so
-	// the save card sits a screen below it. Instant, not smooth: a smooth scroll
-	// that never finishes (a hidden tab) would leave Save off screen.
+	// the save card sits a screen below it. Instant here: the card has to be in
+	// view the moment the clock stops (a smooth scroll that a hidden tab never
+	// finishes would leave Save off screen). Start's scroll above is smooth
+	// because it only tidies the clock's position; nothing waits on it.
 	useEffect(() => {
 		if (state.phase === "stopped") {
 			saveCardRef.current?.scrollIntoView?.({
@@ -369,9 +303,10 @@ export function StandaloneTimer() {
 						className="mx-auto w-full max-w-reading space-y-2 px-4 py-4"
 					>
 						<p className="font-semibold text-sm">
-							Stopped at {formatElapsedSeconds(elapsedSeconds(state, now))}
+							Saves as {formatElapsedSeconds(savedSeconds)}
 						</p>
 						<form
+							aria-label="Save this run"
 							className="flex flex-wrap items-end gap-2"
 							onSubmit={(e) => {
 								e.preventDefault();
@@ -388,7 +323,10 @@ export function StandaloneTimer() {
 									}}
 									maxLength={MAX_NAME_LENGTH}
 									autoComplete="off"
-									aria-invalid={saveError !== null}
+									aria-invalid={
+										saveError !== null && cleanName(saveName) === null
+									}
+									aria-describedby={saveError ? "save-error" : undefined}
 									className={inputClass}
 								/>
 							</label>
@@ -397,7 +335,11 @@ export function StandaloneTimer() {
 							</Button>
 						</form>
 						{saveError ? (
-							<p role="alert" className="text-destructive text-sm">
+							<p
+								id="save-error"
+								role="alert"
+								className="text-destructive text-sm"
+							>
 								{saveError}
 							</p>
 						) : null}
@@ -406,145 +348,14 @@ export function StandaloneTimer() {
 			</div>
 
 			<div className="mx-auto w-full max-w-reading space-y-6 px-4 pb-12">
-				<section aria-labelledby="enter-time" className="space-y-2">
-					<h2 id="enter-time" className="font-display text-lg font-semibold">
-						Enter a time
-					</h2>
-					<p className="text-muted-foreground text-sm">
-						Timed it on another stopwatch? Type it in. It uses the marks above.
-					</p>
-					<form
-						className="flex flex-wrap items-end gap-2"
-						onSubmit={(e) => {
-							e.preventDefault();
-							saveTyped();
-						}}
-					>
-						<label className="min-w-40 flex-1 space-y-1.5 text-sm font-semibold">
-							Speaker name
-							<input
-								value={typedName}
-								onChange={(e) => {
-									setTypedName(e.target.value);
-									setTypedError(null);
-								}}
-								maxLength={MAX_NAME_LENGTH}
-								autoComplete="off"
-								className={inputClass}
-							/>
-						</label>
-						<label className="w-28 space-y-1.5 text-sm font-semibold">
-							Time
-							<input
-								value={typedTime}
-								onChange={(e) => {
-									setTypedTime(e.target.value);
-									setTypedError(null);
-								}}
-								inputMode="numeric"
-								autoComplete="off"
-								placeholder="m:ss"
-								className={`${inputClass} tabular-nums`}
-							/>
-						</label>
-						<Button
-							type="submit"
-							variant="outline"
-							className="min-h-11"
-							disabled={!result.ok}
-						>
-							Save time
-						</Button>
-					</form>
-					{typedError ? (
-						<p role="alert" className="text-destructive text-sm">
-							{typedError}
-						</p>
-					) : null}
-				</section>
-
-				<section aria-labelledby="results" className="space-y-2">
-					<div className="flex items-center justify-between gap-2">
-						<h2 id="results" className="font-display text-lg font-semibold">
-							Results
-						</h2>
-						{results.length > 0 ? (
-							<div className="flex items-center gap-1">
-								{confirmClear ? (
-									<Button
-										variant="ghost"
-										className="min-h-11"
-										onClick={() => setConfirmClear(false)}
-									>
-										Cancel
-									</Button>
-								) : null}
-								<Button
-									variant={confirmClear ? "destructive" : "ghost"}
-									className="min-h-11"
-									onClick={clearAll}
-								>
-									{confirmClear ? "Tap again to clear all" : "Clear all"}
-								</Button>
-							</div>
-						) : null}
-					</div>
-					{listNotice ? (
-						<output className="block text-muted-foreground text-sm">
-							{listNotice}
-						</output>
-					) : null}
-					{results.length === 0 ? (
-						<p className="text-muted-foreground text-sm">
-							No results saved yet. Stop the clock and name a time to keep it,
-							up to {MAX_RESULTS}.
-						</p>
-					) : (
-						<ul className="divide-y divide-border rounded-md border border-border">
-							{[...results]
-								.reverse()
-								.sort((a, b) => b.savedAt - a.savedAt)
-								.map((r) => (
-									<li
-										key={r.id}
-										className="flex items-center justify-between gap-2 px-3 py-2"
-									>
-										<div className="min-w-0">
-											<p className="truncate font-semibold">{r.name}</p>
-											<p className="text-muted-foreground text-sm">
-												<span className="tabular-nums">
-													{formatElapsedSeconds(r.elapsedSeconds)}
-												</span>{" "}
-												·{" "}
-												{
-													TIMING_VERDICT_LABEL[
-														timingVerdict(
-															r.elapsedSeconds,
-															{
-																markGreen: r.marks.green,
-																markRed: r.marks.red,
-															},
-															"speech",
-														)
-													]
-												}{" "}
-												· {r.presetLabel}
-												{r.entered ? " · typed" : ""}
-											</p>
-										</div>
-										<Button
-											variant="ghost"
-											className="min-h-11"
-											aria-label={`Delete ${r.name}`}
-											onClick={() => remove(r.id)}
-										>
-											Delete
-										</Button>
-									</li>
-								))}
-						</ul>
-					)}
-				</section>
+				<EnterTimeForm disabled={!result.ok} onSave={saveTyped} />
+				<ResultsList
+					results={saved.results}
+					status={saved.status}
+					notice={saved.notice}
+					onRemove={saved.remove}
+					onClearAll={saved.clearAll}
+				/>
 			</div>
 		</main>
 	);

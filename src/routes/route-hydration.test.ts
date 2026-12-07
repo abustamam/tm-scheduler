@@ -924,7 +924,8 @@ describe("route hydration gate (#1000)", () => {
 
 		// protects=/timer's saved list is read after mount, so a populated
 		//   localStorage cannot make the server render and the first client render differ;
-		// fails_when=results are read during render (the list is in the server HTML
+		// fails_when=results are read during render, or the empty message shows while
+		//   results exist (the list is in the server HTML
 		//   or the first client render and hydration reports a mismatch), or are not read at all;
 		// no_claim=the list's content or order (standalone-timer.test.tsx)
 		it("/timer shows its saved results after hydrating, with no mismatch (#1695)", () => {
@@ -932,6 +933,9 @@ describe("route hydration gate (#1000)", () => {
 			if (ONLY.length && !r) return;
 			expect(r?.hydrated, "never hydrated").toBe(true);
 			expect(r?.text).toContain("Seeded Sam");
+			// No false empty state, and the loading line is gone once read.
+			expect(r?.text).not.toContain("No results saved yet");
+			expect(r?.text).not.toContain("Loading saved results");
 			expect(
 				(r?.mismatches ?? []).map((m) => describeMismatch("/timer", m)),
 			).toEqual([]);

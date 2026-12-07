@@ -9,7 +9,9 @@ import {
 	fireEvent,
 	render,
 	screen,
+	within,
 } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StandaloneTimer } from "./standalone-timer";
 import { parseMark, validateMarks } from "./timer-presets";
@@ -395,7 +397,20 @@ describe("saved results (#1695)", () => {
 		await at(ms);
 		await click(screen.getByRole("button", { name: "Stop" }));
 	};
-	const save = (name: string) => type(/^Name$/, name);
+	const inForm = (form: string) =>
+		within(screen.getByRole("form", { name: form }));
+	const typeIn = async (form: string, label: RegExp, value: string) => {
+		await act(async () => {
+			fireEvent.change(inForm(form).getByLabelText(label), {
+				target: { value },
+			});
+		});
+	};
+	const save = (name: string) => typeIn("Save this run", /^Name$/, name);
+	const typed = async (name: string, time: string) => {
+		await typeIn("Enter a time", /^Name$/, name);
+		await typeIn("Enter a time", /^Time$/, time);
+	};
 	const seed = (list: unknown[]) =>
 		window.localStorage.setItem(KEY, JSON.stringify(list));
 	const old = (id: string, savedAt: number) => ({
@@ -451,8 +466,7 @@ describe("saved results (#1695)", () => {
 	// no_claim=the typed form while the clock runs
 	it("saves a typed time", async () => {
 		render(<StandaloneTimer />);
-		await type(/^Speaker name/, "Ben");
-		await type(/^Time$/, "2:10");
+		await typed("Ben", "2:10");
 		await click(screen.getByRole("button", { name: "Save time" }));
 		expect(stored()).toMatchObject([
 			{ name: "Ben", elapsedSeconds: 130, entered: true },
@@ -470,8 +484,7 @@ describe("saved results (#1695)", () => {
 		["", "2:10"],
 	])("refuses typed %j / %j", async (name, time) => {
 		render(<StandaloneTimer />);
-		await type(/^Speaker name/, name);
-		await type(/^Time$/, time);
+		await typed(name, time);
 		await click(screen.getByRole("button", { name: "Save time" }));
 		expect(screen.getByRole("alert")).toBeTruthy();
 		expect(stored()).toBeNull();
@@ -549,13 +562,151 @@ describe("saved results (#1695)", () => {
 	it("evicts the oldest at 200 and says so", async () => {
 		seed(Array.from({ length: 200 }, (_, i) => old(String(i), 1000 + i)));
 		render(<StandaloneTimer />);
-		await type(/^Speaker name/, "Newest");
-		await type(/^Time$/, "5:00");
+		await typed("Newest", "5:00");
 		await click(screen.getByRole("button", { name: "Save time" }));
 		expect(stored()).toHaveLength(200);
 		expect(stored()?.some((r) => r.id === "0")).toBe(false);
 		expect(stored()?.some((r) => r.name === "Newest")).toBe(true);
 		expect(screen.getByText("Oldest result removed (200 max).")).toBeTruthy();
+	});
+
+	const failWrites = () => {
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("full");
+		});
+		vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+			throw new Error("full");
+		});
+	};
+
+	// protects=Delete on a refused write says so and leaves the list and storage as they were;
+	// fails_when=the row disappears from the list without being removed from storage, or no notice shows;
+	// no_claim=recovery once storage works again
+	it("keeps the list when Delete's write fails", async () => {
+		seed([old("1", 100), old("2", 300)]);
+		render(<StandaloneTimer />);
+		failWrites();
+		await click(screen.getByRole("button", { name: "Delete N1" }));
+		expect(screen.getByText("Couldn't save on this device")).toBeTruthy();
+		expect(rows()).toHaveLength(2);
+		expect(stored()).toHaveLength(2);
+	});
+
+	// protects=Clear all on a refused write says so and keeps every result;
+	// fails_when=the list empties on screen while storage still holds it, or no notice shows;
+	// no_claim=the confirm step (clears all only on the second tap)
+	it("keeps the list when Clear all's write fails", async () => {
+		seed([old("1", 100), old("2", 300)]);
+		render(<StandaloneTimer />);
+		failWrites();
+		await click(screen.getByRole("button", { name: "Clear all" }));
+		await click(screen.getByRole("button", { name: "Tap again to clear all" }));
+		expect(screen.getByText("Couldn't save on this device")).toBeTruthy();
+		expect(rows()).toHaveLength(2);
+		expect(stored()).toHaveLength(2);
+	});
+
+	// protects=a typed save on a refused write shows the error and keeps what was typed, saving nothing;
+	// fails_when=the form clears, an entry shows in the list, or no alert appears;
+	// no_claim=the measured form (keeps the clock stopped when storage refuses the write)
+	it("keeps the typed values when the write fails", async () => {
+		render(<StandaloneTimer />);
+		await typed("Ben", "2:10");
+		failWrites();
+		await click(screen.getByRole("button", { name: "Save time" }));
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Couldn't save on this device",
+		);
+		expect(rows()).toHaveLength(0);
+		expect(stored()).toBeNull();
+		expect(inForm("Enter a time").getByLabelText(/^Name$/)).toHaveProperty(
+			"value",
+			"Ben",
+		);
+		expect(inForm("Enter a time").getByLabelText(/^Time$/)).toHaveProperty(
+			"value",
+			"2:10",
+		);
+	});
+
+	// protects=a save adds to what storage holds NOW, so a result another tab saved is not overwritten;
+	// fails_when=commit appends to this tab's in-memory list and writes it back;
+	// no_claim=live refresh (the storage event test)
+	it("keeps another tab's result when this tab saves", async () => {
+		render(<StandaloneTimer />);
+		seed([old("other", 500)]);
+		await typed("Ben", "2:10");
+		await click(screen.getByRole("button", { name: "Save time" }));
+		expect(stored()?.map((r) => r.id)).toContain("other");
+		expect(stored()).toHaveLength(2);
+	});
+
+	// protects=Delete removes only its row from what storage holds NOW;
+	// fails_when=Delete writes back this tab's stale list, dropping another tab's result;
+	// no_claim=Clear all, which empties by design
+	it("keeps another tab's result when this tab deletes", async () => {
+		seed([old("1", 100)]);
+		render(<StandaloneTimer />);
+		seed([old("1", 100), old("other", 500)]);
+		await click(screen.getByRole("button", { name: "Delete N1" }));
+		expect(stored()?.map((r) => r.id)).toEqual(["other"]);
+	});
+
+	// protects=a storage event from another tab refreshes the list shown;
+	// fails_when=the list stays as it was at mount;
+	// no_claim=events for other keys, which are ignored
+	it("refreshes on a storage event for the results key", async () => {
+		render(<StandaloneTimer />);
+		expect(rows()).toHaveLength(0);
+		seed([old("1", 100)]);
+		await act(async () => {
+			window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
+		});
+		expect(rows()).toHaveLength(1);
+	});
+
+	// protects=no false empty state: the server render and first client render say "loading", the list says empty only once read;
+	// fails_when=the empty message is in the server HTML, or an unreadable store shows as empty;
+	// no_claim=hydration itself (the hydration gate)
+	it("distinguishes loading, error and empty", async () => {
+		const html = renderToString(<StandaloneTimer />);
+		expect(html).toContain("Loading saved results");
+		expect(html).not.toContain("No results saved yet");
+		render(<StandaloneTimer />);
+		expect(screen.getByText(/No results saved yet/)).toBeTruthy();
+		cleanup();
+		window.localStorage.setItem(KEY, "{}");
+		render(<StandaloneTimer />);
+		expect(screen.getByText(/Couldn't read the results/)).toBeTruthy();
+		expect(screen.queryByText(/No results saved yet/)).toBeNull();
+	});
+
+	// protects=the text beside Save shows the value that will be saved, which rounds where the clock floors;
+	// fails_when=the text shows the floored time while 5:30 is stored;
+	// no_claim=the big clock's own digits (timer-clock tests)
+	it("says what it will save, rounded like the stored value", async () => {
+		render(<StandaloneTimer />);
+		await stopAt(329_600);
+		expect(screen.getByText("Saves as 5:30")).toBeTruthy();
+		await save("Ana");
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(stored()).toMatchObject([{ elapsedSeconds: 330 }]);
+	});
+
+	// protects=an invalid typed field is marked and its error is linked to it;
+	// fails_when=aria-invalid or aria-describedby is missing, or points at nothing;
+	// no_claim=the message wording
+	it("marks the invalid field and links the error", async () => {
+		render(<StandaloneTimer />);
+		await typed("Ben", "abc");
+		await click(screen.getByRole("button", { name: "Save time" }));
+		const time = inForm("Enter a time").getByLabelText(/^Time$/);
+		const name = inForm("Enter a time").getByLabelText(/^Name$/);
+		expect(time.getAttribute("aria-invalid")).toBe("true");
+		expect(name.getAttribute("aria-invalid")).toBe("false");
+		const alert = screen.getByRole("alert");
+		expect(time.getAttribute("aria-describedby")).toBe(alert.id);
+		expect(alert.id).not.toBe("");
 	});
 
 	// protects=Stop brings the Name field and Save into view, since the full-screen clock puts them a screen below (found at 375x812: Save at y=1384);

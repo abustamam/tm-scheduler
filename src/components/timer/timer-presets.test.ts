@@ -4,9 +4,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	appendResult,
+	buildResult,
 	loadResults,
 	MAX_RESULTS,
+	NAME_ERROR,
+	newestFirst,
+	readResults,
 	saveResults,
+	TIME_ERROR,
 	type TimerResult,
 } from "./timer-presets";
 
@@ -115,5 +120,76 @@ describe("appendResult", () => {
 		const { list, evicted } = appendResult([entry()], entry({ id: "b" }));
 		expect(evicted).toBe(false);
 		expect(list).toHaveLength(2);
+	});
+});
+
+describe("readResults", () => {
+	// protects=loading past the cap keeps the NEWEST 200 by savedAt (the rule appendResult evicts by), in storage order;
+	// fails_when=the first 200 in storage order are kept instead, so a newer entry stored late is lost;
+	// no_claim=the page's list order (newestFirst)
+	it("keeps the newest MAX_RESULTS by savedAt, not the first in storage order", () => {
+		const list = Array.from({ length: MAX_RESULTS + 2 }, (_, i) =>
+			entry({ id: `r${i}`, savedAt: 1000 + i }),
+		);
+		// Stored out of order: the two newest sit first, the two oldest last.
+		const stored = [list[201], list[200], ...list.slice(0, 200)];
+		window.localStorage.setItem(KEY, JSON.stringify(stored));
+		const r = readResults();
+		expect(r.ok).toBe(true);
+		expect(r.list).toHaveLength(MAX_RESULTS);
+		const ids = new Set(r.list.map((x) => x.id));
+		expect(ids.has("r201") && ids.has("r200")).toBe(true);
+		expect(ids.has("r0") || ids.has("r1")).toBe(false);
+		expect(r.list.slice(0, 2).map((x) => x.id)).toEqual(["r201", "r200"]);
+	});
+
+	// protects=unreadable storage is reported as a failure, not as "nothing saved";
+	// fails_when=a throwing getItem or a non-list value reads as ok:true;
+	// no_claim=missing key, which is an empty list
+	it("reports ok:false when storage throws or holds a non-list", () => {
+		expect(readResults()).toEqual({ ok: true, list: [] });
+		window.localStorage.setItem(KEY, "{}");
+		expect(readResults().ok).toBe(false);
+		window.localStorage.setItem(KEY, "not json");
+		expect(readResults().ok).toBe(false);
+		vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+			throw new Error("blocked");
+		});
+		expect(readResults().ok).toBe(false);
+	});
+});
+
+describe("newestFirst", () => {
+	// protects=newest first by savedAt, a tie putting the later-stored entry first;
+	// fails_when=storage order leaks through, or a tie reverses;
+	// no_claim=stability beyond ties
+	it("orders by savedAt descending with later-stored first on a tie", () => {
+		const out = newestFirst([
+			entry({ id: "a", savedAt: 5 }),
+			entry({ id: "b", savedAt: 9 }),
+			entry({ id: "c", savedAt: 5 }),
+		]);
+		expect(out.map((r) => r.id)).toEqual(["b", "c", "a"]);
+	});
+});
+
+describe("buildResult", () => {
+	const base = {
+		marks: { green: 5, yellow: 6, red: 7 },
+		presetLabel: "Speech",
+		entered: true,
+	};
+	// protects=one path validates the name, then the time, and trims the name;
+	// fails_when=an empty name or null time yields an entry, or the order of the messages swaps;
+	// no_claim=id and savedAt values
+	it("returns the name error first, then the time error, else an entry", () => {
+		expect(buildResult({ ...base, name: "  ", seconds: null }).error).toBe(
+			NAME_ERROR,
+		);
+		expect(buildResult({ ...base, name: "Ana", seconds: null }).error).toBe(
+			TIME_ERROR,
+		);
+		const ok = buildResult({ ...base, name: " Ana ", seconds: 90 });
+		expect(ok.entry).toMatchObject({ name: "Ana", elapsedSeconds: 90 });
 	});
 });
