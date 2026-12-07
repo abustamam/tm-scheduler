@@ -102,9 +102,9 @@ export const NOTHING_TO_CHANGE_MESSAGE =
 export const NO_RULE_FOR_LOCATION_MESSAGE =
 	"This club has no standing meeting schedule yet, so there is no schedule location to change. Set up a meeting schedule in the app first, or send defaultLocation to set the club's default location.";
 export const LOCATION_KEEPS_NOTE =
-	"Meetings already on the calendar keep their current location. Use edit_meeting to move them. Because they keep the old location, a later time change will also leave them at their old time (they count as differing from the defaults).";
+	"Meetings already on the calendar keep their current location. Use edit_meeting to move them. Meetings whose location or video-call link then differs from the defaults keep their old time if the time later changes.";
 export const DEFAULT_KEEPS_NOTE =
-	"Meetings that already exist keep their current location and video-call link. Use edit_meeting to change them. Because they differ from the new default, a later time change will also leave them at their old time (they count as differing from the defaults).";
+	"Meetings that already exist keep their current location and video-call link. Use edit_meeting to change them. Meetings whose location or video-call link then differs from the defaults keep their old time if the time later changes.";
 export const BAD_TIME_MESSAGE =
 	"timeOfDay must be a club-local 24-hour time like 18:45.";
 export const SWITCHED_OFF_MESSAGE =
@@ -646,6 +646,13 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 		try {
 			outcome = await db.transaction(async (tx): Promise<Outcome> => {
 				await lockRecurrenceRule(tx, clubId);
+				// The club row too: the top-up re-reads the defaults, so a browser
+				// edit to them must wait until this transaction ends.
+				await tx
+					.select({ id: clubs.id })
+					.from(clubs)
+					.where(eq(clubs.id, clubId))
+					.for("update");
 				const { plan, rule } = await buildPlan(tx, clubId, args, now);
 				if (hashOf(plan) !== args.planHash) return { stale: plan };
 				if (plan.noop) return { plan, created: 0 };
@@ -683,6 +690,14 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 
 				let created = 0;
 				if ((plan.changes.timeOfDay || plan.changes.location) && rule) {
+					const idsBefore = new Set(
+						(
+							await tx
+								.select({ id: meetings.id })
+								.from(meetings)
+								.where(eq(meetings.clubId, clubId))
+						).map((m) => m.id),
+					);
 					const saved = await saveRecurrenceRuleIn(
 						tx,
 						clubId,
@@ -707,6 +722,38 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 					if (
 						planned.length !== deleted.length ||
 						planned.some((id, i) => id !== deleted[i])
+					) {
+						throw DRIFT;
+					}
+					// What the top-up really created must be what the plan listed
+					// (a meeting inserted since the re-plan changes the slots).
+					const key = (m: {
+						date: string;
+						time: string;
+						location: string | null;
+					}) => `${m.date} ${m.time} ${m.location ?? ""}`;
+					const actual = (
+						await tx
+							.select({
+								id: meetings.id,
+								scheduledAt: meetings.scheduledAt,
+								location: meetings.location,
+							})
+							.from(meetings)
+							.where(eq(meetings.clubId, clubId))
+					)
+						.filter((m) => !idsBefore.has(m.id))
+						.map((m) =>
+							key({
+								...wallTime(m.scheduledAt, plan.timezone),
+								location: m.location,
+							}),
+						)
+						.sort();
+					const expected = plan.created.map(key).sort();
+					if (
+						actual.length !== expected.length ||
+						actual.some((k, i) => k !== expected[i])
 					) {
 						throw DRIFT;
 					}

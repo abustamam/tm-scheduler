@@ -918,7 +918,76 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			const p = await preview({ location: "Room 2" });
 			const warning = p.plan.warnings.join(" ");
 			expect(warning).toContain("edit_meeting");
-			expect(warning).toContain("later time change");
+			expect(warning).toContain("if the time later changes");
+			// True in every case: it names the condition, not a certainty.
+			expect(warning).toContain("then differs from the defaults");
+			expect(warning).not.toContain("they count as differing");
+		});
+
+		it("a defaultLocation change against a rule with its own location does not claim the meetings will differ", async () => {
+			const p = await preview({ defaultLocation: "Library" });
+			const warning = p.plan.warnings.join(" ");
+			expect(warning).toContain("if the time later changes");
+			expect(warning).not.toContain("Because they differ");
+		});
+
+		it("what the top-up creates differing from the plan rolls everything back and is PLAN_STALE", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const before = await snapshot();
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			// Run the real top-up, then drop the meeting it created: as if a
+			// concurrent change had altered the slots after the re-plan.
+			const real = vi.mocked(ensureScheduleToppedUp).getMockImplementation();
+			vi.mocked(ensureScheduleToppedUp).mockImplementationOnce(
+				async (...args) => {
+					const r = await (real as NonNullable<typeof real>)(...args);
+					// On the apply's own transaction: the new row is not visible elsewhere.
+					await (args[2] as typeof testDb)
+						.delete(meetings)
+						.where(
+							and(
+								eq(meetings.clubId, seed.clubId),
+								eq(meetings.location, "Room 2"),
+							),
+						);
+					return r;
+				},
+			);
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect(await snapshot()).toEqual(before);
+		});
+
+		it("what the top-up creates differing from the plan with the right count but another location is PLAN_STALE", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const before = await snapshot();
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			// Run the real top-up, then drop the meeting it created: as if a
+			// concurrent change had altered the slots after the re-plan.
+			const real = vi.mocked(ensureScheduleToppedUp).getMockImplementation();
+			vi.mocked(ensureScheduleToppedUp).mockImplementationOnce(
+				async (...args) => {
+					const r = await (real as NonNullable<typeof real>)(...args);
+					// On the apply's own transaction: the new row is not visible elsewhere.
+					await (args[2] as typeof testDb)
+						.update(meetings)
+						.set({ location: "Elsewhere" })
+						.where(
+							and(
+								eq(meetings.clubId, seed.clubId),
+								eq(meetings.location, "Room 2"),
+							),
+						);
+					return r;
+				},
+			);
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect(await snapshot()).toEqual(before);
 		});
 
 		describe("who may send the new fields: officers and admins, as in the app", () => {
@@ -1173,7 +1242,7 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 
 		it("the default-change warning says a later time change leaves existing meetings at their old time", async () => {
 			const p = await preview({ defaultLocation: "Library" });
-			expect(p.plan.warnings.join(" ")).toContain("later time change");
+			expect(p.plan.warnings.join(" ")).toContain("if the time later changes");
 		});
 
 		it("input the browser rejects is rejected: an over-long location, a non-link join URL", async () => {
