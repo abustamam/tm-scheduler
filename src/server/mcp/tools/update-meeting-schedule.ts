@@ -72,6 +72,7 @@ import {
 	normalizeScheduleText,
 } from "#/lib/club-schedule-settings";
 import { utcToZonedWallTime } from "#/lib/datetime";
+import { effectiveLocation } from "#/lib/effective-location";
 import { planHash } from "#/lib/mcp-plan";
 import { MEETING_FIELDS } from "#/lib/meeting-limits";
 import {
@@ -102,10 +103,8 @@ export const NO_RULE_FOR_LOCATION_MESSAGE =
 	"This club has no standing meeting schedule yet, so there is no schedule location to change. Set up a meeting schedule in the app first, or send defaultLocation to set the club's default location.";
 export const LOCATION_KEEPS_NOTE =
 	"Meetings already on the calendar keep their current location. Use edit_meeting to move them. Because they keep the old location, a later time change will also leave them at their old time (they count as differing from the defaults).";
-export const ADMIN_ONLY_MESSAGE =
-	"Changing location, defaultLocation or defaultJoinUrl needs the club admin role, as in the app. Officers can change timeOfDay, scheduleText and defaultMeetingMinutes.";
 export const DEFAULT_KEEPS_NOTE =
-	"Meetings that already exist keep their current location and video-call link. Use edit_meeting to change them.";
+	"Meetings that already exist keep their current location and video-call link. Use edit_meeting to change them. Because they differ from the new default, a later time change will also leave them at their old time (they count as differing from the defaults).";
 export const BAD_TIME_MESSAGE =
 	"timeOfDay must be a club-local 24-hour time like 18:45.";
 export const SWITCHED_OFF_MESSAGE =
@@ -118,9 +117,6 @@ const STALE_PLAN_MESSAGE =
 	"The club's schedule or its meetings changed since that preview. Show the user the fresh plan and ask again.";
 
 const MAX_LOCATION_INPUT_CHARS = 10_000;
-
-/** The fields only a club admin may send; the app's equivalents are admin-only. */
-const ADMIN_ONLY_FIELDS = ["location", "defaultLocation", "defaultJoinUrl"];
 
 /** A meeting's location, as the browser validates it; blank is null. */
 const LOCATION_FIELD = MEETING_FIELDS.location
@@ -227,7 +223,7 @@ type SchedulePlan = {
 	/** Deleted with NO replacement (the top-up will not create one): lost. */
 	removedWithoutReplacement: MeetingLine[];
 	/** Every meeting the save's top-up will create, from the top-up's own slot logic. */
-	created: { date: string; time: string }[];
+	created: { date: string; time: string; location: string | null }[];
 	/** Touched meetings on the old pattern: they keep their time. */
 	staying: (MeetingLine & { note: string })[];
 	/** The stored rule the time change is made on top of (no timestamps). */
@@ -285,7 +281,9 @@ async function buildPlan(
 	const recreated: SchedulePlan["recreated"] = [];
 	const removedWithoutReplacement: SchedulePlan["removedWithoutReplacement"] =
 		[];
-	let created: SchedulePlan["created"] = [];
+	// The instants the save's top-up will create; located below, once every
+	// field's new value is known.
+	let topUpInstants: Date[] = [];
 	let staying: SchedulePlan["staying"] = [];
 
 	if (
@@ -326,8 +324,13 @@ async function buildPlan(
 			existing: remaining,
 			now,
 		});
-		created = instants.map((i) => wallTime(i, club.timezone));
-		const createdByDate = new Map(created.map((c) => [c.date, c.time]));
+		topUpInstants = instants;
+		const createdByDate = new Map(
+			instants.map((i) => {
+				const w = wallTime(i, club.timezone);
+				return [w.date, w.time] as const;
+			}),
+		);
 
 		for (const m of deleted) {
 			const line = wallTime(m.scheduledAt, club.timezone);
@@ -388,6 +391,35 @@ async function buildPlan(
 		club.defaultJoinUrl,
 	);
 	if (defaultJoinUrlChange) changes.defaultJoinUrl = defaultJoinUrlChange;
+
+	// Every location change (and a time change) goes through the rule save, whose
+	// top-up always runs. A location-only change deletes nothing, so the top-up
+	// works on the whole calendar. List what it will create, so the hash covers it.
+	if (rule && !changes.timeOfDay && changes.location) {
+		topUpInstants = planTopUpInstants({
+			rule: { ...rule, location: changes.location.to },
+			timezone: club.timezone,
+			existing: await conn
+				.select({
+					scheduledAt: meetings.scheduledAt,
+					status: meetings.status,
+					slotDate: meetings.slotDate,
+				})
+				.from(meetings)
+				.where(eq(meetings.clubId, clubId)),
+			now,
+		});
+	}
+	const newRuleLocation = changes.location
+		? changes.location.to
+		: (rule?.location ?? null);
+	const newDefaultLocation = changes.defaultLocation
+		? changes.defaultLocation.to
+		: club.defaultLocation;
+	const created: SchedulePlan["created"] = topUpInstants.map((i) => ({
+		...wallTime(i, club.timezone),
+		location: effectiveLocation(newRuleLocation, newDefaultLocation),
+	}));
 
 	// Meetings already on the calendar are not touched by a location change; a
 	// time change deletes and recreates its own set, and those take the new one.
@@ -495,9 +527,7 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 			"free-text schedule line (scheduleText), the length new meetings get " +
 			"(defaultMeetingMinutes), and/or the club's default location " +
 			"(defaultLocation) and default video-call link (defaultJoinUrl). Send at least one. " +
-			"The three location fields (location, defaultLocation, defaultJoinUrl) need the club admin role: " +
-			"an officer who is not an admin sending any of them is refused, and may still change " +
-			"timeOfDay, scheduleText and defaultMeetingMinutes. Without " +
+			"Officers and admins may use every field, as in the app. Without " +
 			"planHash this writes nothing: it returns a plan with old to new for " +
 			"each field, the future meetings a time change will delete and " +
 			"recreate at the new time, the touched meetings that keep their old " +
@@ -522,20 +552,6 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 		}
 		const { club, user } = await authorizeToken(ctx, clubIdParsed.data);
 		const clubId = club.clubId;
-
-		// Admin only, like the app's own settings (`requireClubRole(..., ["admin"])`
-		// in clubs.ts and recurrence-rule.ts). Checked on the raw input and on every
-		// call, so the apply re-checks it and never trusts the preview; an officer
-		// who merely sends a field, even with its stored value or null, is refused
-		// before anything is read or validated.
-		if (
-			club.via !== "admin" &&
-			ADMIN_ONLY_FIELDS.some(
-				(f) => (input as Record<string, unknown>)[f] !== undefined,
-			)
-		) {
-			throw new McpError("FORBIDDEN", ADMIN_ONLY_MESSAGE);
-		}
 
 		// safeParse, so a bad length or text is `VALIDATION` here too and not a
 		// bare ZodError the transport has to translate.
