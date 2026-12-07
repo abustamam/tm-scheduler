@@ -27,7 +27,12 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://test:test@localhost:5432/tm_test
     steps:
+      # A pull_request run checks out the PR's MERGE commit; depth 2 brings both its
+      # parents, so the shuffled-rerun step below can diff against HEAD^1 (the base)
+      # (#1697). push and merge_group never run that step: depth 1 as before.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       # Every job reads Bun's version from package.json's `packageManager`
       # (#995), never `latest`: Bun 1.3.14 and 1.4.2 handle an empty `bun run`
       # argument differently, so an unpinned runner passed locally and failed
@@ -95,6 +100,24 @@ jobs:
         run: bun run test
         env:
           EXCLUDE_ROUTE_HYDRATION_GATE: "1"
+      # An integration test that only passes in file order goes green on its PR and
+      # fails on main later (#1614, #1558, #1616, #1618). On a PR, rerun each
+      # *.integration.test.ts the PR adds or modifies 3 times in shuffled order,
+      # a new seed each run; a failure prints its seed and the repro command.
+      # Each run gets its OWN freshly migrated database (created and dropped by the
+      # script), so rows the Test step left behind cannot make an order-dependent
+      # test pass by accident. A selected file that collected no test or passed none
+      # fails the step.
+      # Limits: vitest runs FILES in parallel, so this mainly exercises the order of
+      # tests WITHIN a file, not cross-file order; and an integration test whose
+      # SOURCE (not the test file) changed is not rerun.
+      # Skipped on push to main and merge_group, where the full suite already ran.
+      # With no changed integration test it says so and passes. Selection logic,
+      # wiring and their tests: scripts/shuffle-integration-tests.ts; the step's
+      # shape is pinned by src/test/shuffle-integration-ci.guard.test.ts.
+      - name: Shuffled reruns of changed integration tests
+        if: github.event_name == 'pull_request'
+        run: bun scripts/shuffle-integration-tests.ts HEAD^1
       - name: Build (client bundle + migrate runner)
         run: bun run build
       # Exercise the EXACT runner production boots (Dockerfile CMD runs
