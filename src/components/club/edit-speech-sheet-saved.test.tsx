@@ -9,6 +9,7 @@ import {
 	EditSpeechSheet,
 	showsSavedSpeeches,
 } from "#/components/club/edit-speech-sheet";
+import type { SavedSpeechOption } from "#/server/slots";
 
 vi.mock("#/db", () => ({ db: {} }));
 const { toastSuccess, getSaved, link } = vi.hoisted(() => ({
@@ -65,7 +66,7 @@ const SLOT = {
 	presentationUrl: null,
 };
 
-const SAVED = [
+const SAVED: SavedSpeechOption[] = [
 	{
 		id: "sp-1",
 		title: "Ice Breaker",

@@ -78,11 +78,6 @@ export const GUEST_SPEECH_NOT_SCHEDULABLE_MESSAGE =
 export const PAST_SPEECH_NOT_ARCHIVABLE_MESSAGE =
 	"A past speech is managed from the speech log, not archived here.";
 
-export {
-	PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE,
-	SPEECH_SCHEDULED_ELSEWHERE_MESSAGE,
-};
-
 /** The speech was given at a completed meeting, whose lineup is history. */
 export const SPEECH_ON_COMPLETED_MEETING_MESSAGE =
 	"That speech was given at a completed meeting, so it can't be moved.";

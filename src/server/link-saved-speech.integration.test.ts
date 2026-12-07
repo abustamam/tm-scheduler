@@ -26,6 +26,10 @@ import {
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
 import { MEETING_CANCELLED_MESSAGE } from "#/lib/meeting-cancellation-notice";
 import { MEETING_LOCKED_MESSAGE } from "#/lib/meeting-lifecycle";
+import {
+	PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE,
+	SPEECH_SCHEDULED_ELSEWHERE_MESSAGE,
+} from "#/lib/speech-messages";
 import { SIGN_IN_REQUIRED_MESSAGE } from "#/lib/write-proof";
 import {
 	cleanup,
@@ -38,11 +42,8 @@ import {
 	waitForLockWait,
 	withGuestPerson,
 } from "#/test/db";
+import { lockMeetingForSlotEdit } from "./meeting-slot-lock";
 import { loadMeetingSlots } from "./meeting-slots-logic";
-import {
-	PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE,
-	SPEECH_SCHEDULED_ELSEWHERE_MESSAGE,
-} from "./speeches-logic";
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 vi.mock("@tanstack/react-start", () => ({
@@ -78,6 +79,7 @@ const {
 	SAVED_SPEECH_NOT_YOURS_MESSAGE,
 	SAVED_SPEECH_ON_ANOTHER_MEETING_MESSAGE,
 	SLOT_ALREADY_HAS_SPEECH_MESSAGE,
+	SLOT_CHANGED_RELOAD_MESSAGE,
 } = await import("./slots-logic");
 const { getSavedSpeechesForSlot, linkSavedSpeech } = await import("./slots");
 
@@ -503,6 +505,103 @@ describe.skipIf(!hasTestDb)("saved speech reuse (#1712)", () => {
 				.where(eq(roleSlots.speechId, speechId));
 			expect(holders.map((h) => h.id)).toEqual([slotA]);
 		});
+
+		it("a restore of the cancelled source meeting commits first: the link sees it live and refuses", async () => {
+			// protects=the speech is never stripped off an agenda that an officer
+			//   restored between the link's unlocked read and its unlink
+			// fails_when=the source meeting is not locked with the target, so the
+			//   link reads the stale cancelled status and unlinks a live agenda
+			// no_claim=the restore is the real lock + status UPDATE of
+			//   applyRestoreMeeting, replayed in a held transaction; arrival order
+			//   is forced by waitForLockWait
+			const speechId = await speech(seed.personId);
+			const sourceMeeting = await meeting(seed.clubId, "cancelled");
+			const sourceSlot = await slot(sourceMeeting, {
+				assignedMemberId: seed.memberId,
+				speechId,
+			});
+			const slotId = await heldTbaSlot();
+			const restore = await openBlockingTx(async (tx) => {
+				await lockMeetingForSlotEdit(tx, sourceMeeting);
+				await tx
+					.update(meetings)
+					.set({ status: "scheduled" })
+					.where(eq(meetings.id, sourceMeeting));
+			});
+			const linking = link(slotId, speechId).then(
+				() => "linked",
+				(e: Error) => e.message,
+			);
+			await waitForLockWait("meetings", restore.pid);
+			await restore.commit();
+			expect(await linking).toBe(SAVED_SPEECH_ON_ANOTHER_MEETING_MESSAGE);
+			expect(await slotSpeechId(sourceSlot)).toBe(speechId);
+			expect(await slotSpeechId(slotId)).toBeNull();
+		});
+
+		it("the speech lands on another meeting's slot while the link waits on the slot lock: the link refuses, nothing moves", async () => {
+			// protects=a source slot found only AFTER the slot lock (its meeting is
+			//   not among the locked ones) is never unlinked on a stale status
+			// fails_when=the post-lock source set is not checked against the locked
+			//   meetings, so a cancelled source we never locked is unlinked
+			// no_claim=the late source is a cancelled meeting's slot, the one case
+			//   the link would otherwise unlink; a live one is refused either way
+			const speechId = await speech(seed.personId);
+			const slotId = await heldTbaSlot();
+			const lateSource = await slot(await meeting(seed.clubId, "cancelled"), {
+				assignedMemberId: seed.memberId,
+			});
+			const mover = await openBlockingTx(async (tx) => {
+				await tx
+					.update(roleSlots)
+					.set({ status: "claimed" })
+					.where(eq(roleSlots.id, slotId));
+				await tx
+					.update(roleSlots)
+					.set({ speechId })
+					.where(eq(roleSlots.id, lateSource));
+			});
+			const linking = link(slotId, speechId).then(
+				() => "linked",
+				(e: Error) => e.message,
+			);
+			await waitForLockWait("role_slots", mover.pid);
+			await mover.commit();
+			expect(await linking).toBe(SLOT_CHANGED_RELOAD_MESSAGE);
+			expect(await slotSpeechId(lateSource)).toBe(speechId);
+			expect(await slotSpeechId(slotId)).toBeNull();
+		});
+
+		it("the holder is reassigned while the link waits on the slot lock: the link refuses and the slot is unchanged", async () => {
+			// protects=a speech is never attached to a slot whose holder changed
+			//   after the officer opened the sheet
+			// fails_when=the holder is not re-read under the slot lock (the speech
+			//   of the former holder lands on the new holder's slot)
+			// no_claim=the final UPDATE's assigned_member_id predicate is not what
+			//   refuses here: the holder re-read under the lock already does, and
+			//   the lock makes the UPDATE predicate unreachable on its own
+			const speechId = await speech(seed.personId);
+			const slotId = await heldTbaSlot();
+			const reassign = await openBlockingTx(async (tx) => {
+				await tx
+					.update(roleSlots)
+					.set({ assignedMemberId: seed.adminMemberId })
+					.where(eq(roleSlots.id, slotId));
+			});
+			const linking = link(slotId, speechId).then(
+				() => "linked",
+				(e: Error) => e.message,
+			);
+			await waitForLockWait("role_slots", reassign.pid);
+			await reassign.commit();
+			expect(await linking).toBe(SAVED_SPEECH_NOT_YOURS_MESSAGE);
+			expect(await slotSpeechId(slotId)).toBeNull();
+			const [row] = await testDb
+				.select({ holder: roleSlots.assignedMemberId })
+				.from(roleSlots)
+				.where(eq(roleSlots.id, slotId));
+			expect(row?.holder).toBe(seed.adminMemberId);
+		});
 	});
 
 	describe("server fns", () => {
@@ -543,6 +642,14 @@ describe.skipIf(!hasTestDb)("saved speech reuse (#1712)", () => {
 					"updatedAt",
 				].sort(),
 			);
+		});
+
+		it("getSavedSpeechesForSlot returns [] for a holder with no saved speeches", async () => {
+			// protects=an empty list is a clean [] (no query over an empty id set)
+			// fails_when=the empty case throws or returns another holder's speeches
+			// no_claim=none beyond protects
+			const slotId = await heldTbaSlot();
+			expect(await getSavedSpeechesForSlot({ data: { slotId } })).toEqual([]);
 		});
 
 		it("getSavedSpeechesForSlot leaves out a speech a slot in another club holds", async () => {

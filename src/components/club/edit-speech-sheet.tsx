@@ -144,21 +144,22 @@ function SavedSpeeches({
 					const detail = savedSpeechDetail(speech);
 					return (
 						<li key={speech.id}>
-							<button
+							<Button
 								type="button"
+								variant="outline"
 								disabled={busy}
 								onClick={() => onPick(speech.id)}
-								className="border-input hover:bg-accent w-full rounded-md border px-3 py-2 text-left disabled:cursor-not-allowed disabled:opacity-50"
+								className="h-auto min-h-11 w-full flex-col items-start gap-0 py-2 text-left whitespace-normal"
 							>
 								<span className="block text-sm font-semibold">
 									{speech.title}
 								</span>
 								{detail ? (
-									<span className="text-muted-foreground block text-xs">
+									<span className="text-muted-foreground block text-xs font-normal">
 										{detail}
 									</span>
 								) : null}
-							</button>
+							</Button>
 						</li>
 					);
 				})}

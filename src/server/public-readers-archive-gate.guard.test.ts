@@ -125,6 +125,16 @@ interface Wiring {
 
 const WIRINGS: Wiring[] = [
 	{
+		// #1712. A reader behind `requireSessionActor`, which the sweep's
+		// `SESSION_GUARDS` regex does not name; the handler names the archive gate
+		// itself, like `updateSpeakerDetails`, so the read does not rest on the
+		// resolver's own refusal.
+		file: "server/slots.ts",
+		fn: "getSavedSpeechesForSlot",
+		mustCall: "assertClubNotArchived",
+		leaks: "the titles and projects of a slot holder's saved speeches",
+	},
+	{
 		file: "server/guest-pipeline.ts",
 		fn: "getMeetingGuestBook",
 		mustCall: "loadMeetingGuestBook",
@@ -387,12 +397,6 @@ describe("public server fns are wired to their archive-gated seam (#544)", () =>
  * fails the enrollment test below.
  */
 const REVIEWED_UNGATED: Record<string, string> = {
-	// #1712. A reader behind `requireSessionActor`, which the sweep's
-	// `SESSION_GUARDS` regex does not name. It resolves a real session and an
-	// active membership of the slot's club, and refuses an archived club
-	// (`write-actor-logic.ts`), so an anonymous caller never reaches the read.
-	getSavedSpeechesForSlot:
-		"session-gated by requireSessionActor, which also refuses an archived club; reads the slot holder's speech titles (#1712)",
 	// Auth/session plumbing. NOT "returns no club-owned data" — that was this
 	// waiver's reason until #560, and it was false: the payload carries
 	// `clubs[].name` and `clubs[].clubNumber`, the brand identity ADR-0024 leans on

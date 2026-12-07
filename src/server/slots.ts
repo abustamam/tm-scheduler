@@ -624,6 +624,7 @@ export const getSavedSpeechesForSlot = createServerFn({ method: "GET" })
 			.limit(1);
 		if (!slot) throw new Error("Role not found.");
 		await requireSessionActor({ clubId: slot.clubId });
+		await assertClubNotArchived(slot.clubId);
 		if (
 			!slot.isSpeakerRole ||
 			slot.assignedGuestId ||
@@ -635,7 +636,6 @@ export const getSavedSpeechesForSlot = createServerFn({ method: "GET" })
 		const listed = await listUnscheduledSpeeches(db, {
 			personId: slot.personId,
 		});
-		if (listed.length === 0) return [];
 		const elsewhere = await db
 			.select({ speechId: roleSlots.speechId })
 			.from(roleSlots)
