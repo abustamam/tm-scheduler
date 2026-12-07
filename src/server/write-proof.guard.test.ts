@@ -641,6 +641,14 @@ const WRITE_PROOF_EXCEPTIONS: Record<
 		class: "public-intake",
 		reason: "bounded guest intake",
 	},
+	// The per-meeting guest book (#1690): same intake, same club lock and
+	// per-club hourly new-guest cap through `resolveOrCreateBookGuest`; it
+	// additionally writes nothing outside the meeting's sign-in window.
+	"guest-pipeline.ts#submitMeetingGuestBook": {
+		class: "public-intake",
+		reason:
+			"bounded guest intake for one meeting: shares the guest book's per-club hourly new-guest cap under the club lock; writes only inside the meeting's sign-in window (90 min before to 60 min after)",
+	},
 	// The guest RSVP (#1443): same shape as the guest book. Honeypot + minimum
 	// fill time answered with a silent success; the identity half is
 	// `resolveOrCreateBookGuest`, so the 30-new-guests-per-club-per-hour cap is
@@ -1260,7 +1268,7 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		).not.toContain(key);
 	});
 
-	it("holds exactly the 24 exceptions: 24 left after #762 and #752, plus #866 and #880, less #763's three, plus #1443's guest RSVP", () => {
+	it("holds exactly the 25 exceptions: 24 left after #762 and #752, plus #866 and #880, less #763's three, plus #1443's guest RSVP, plus #1690's meeting guest book", () => {
 		// The count is pinned, not just the shape. A twenty-fifth arriving
 		// silently is the thing to notice — either a new session-less write, or a
 		// child issue's row landing without its sibling being retired.
@@ -1298,6 +1306,9 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		//
 		// #982 deleted `joinBallot`, the ballot's name step, and its
 		// `public-intake` row with it: that class reads 3 and the total 23.
+		//
+		// #1443's guest RSVP and #1690's per-meeting guest book are two more
+		// `public-intake` rows: that class reads 5 and the total 25.
 		const byClass = (c: WriteProofClass) =>
 			Object.values(WRITE_PROOF_EXCEPTIONS).filter((v) => v.class === c).length;
 		expect({
@@ -1307,10 +1318,10 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 			publicIntake: byClass("public-intake"),
 			fillBlank: byClass("fill-blank"),
 		}).toEqual({
-			total: 24,
+			total: 25,
 			pendingProof: 0,
 			consoleAsserted: 15,
-			publicIntake: 4,
+			publicIntake: 5,
 			fillBlank: 5,
 		});
 	});

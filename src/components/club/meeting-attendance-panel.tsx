@@ -1090,6 +1090,7 @@ export function MeetingAttendancePanel({
 	onContacted,
 	onSetAttendance,
 	onlineAvailable = false,
+	guestBookPath = null,
 	guests,
 	clubGuests,
 	expectedGuests,
@@ -1226,6 +1227,10 @@ export function MeetingAttendancePanel({
 	 *  offers "Present · online" (and the guest rows their mode menu). Defaults
 	 *  false, the narrow side: no link, no online, no mode control at all. */
 	onlineAvailable?: boolean;
+	/** Roll mode only (#1690). The per-meeting guest-book path for the Guests
+	 *  group's "Copy guest link". The route passes it only for a viewer who
+	 *  manages the roll, on a meeting with a video link that is not cancelled. */
+	guestBookPath?: string | null;
 	/** Roll mode only — the Guests group. Omitted (rather than defaulted to
 	 *  `[]`) so a caller that has not wired guests yet renders nothing, not an
 	 *  empty group. */
@@ -1634,6 +1639,7 @@ export function MeetingAttendancePanel({
 						onRemoveGuest={onRemoveGuest ?? (() => {})}
 						onSetGuestMode={onSetGuestMode}
 						onlineAvailable={onlineAvailable}
+						guestBookPath={guestBookPath}
 					/>
 				) : null}
 			</CardContent>

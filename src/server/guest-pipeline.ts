@@ -23,9 +23,12 @@ import {
 	applyUnlinkGuestFromMember,
 	applyUpdateGuest,
 	captureGuestVisit,
+	captureMeetingGuestVisit,
+	GuestBookClosedError,
 	listGuestLinkCandidates as listGuestLinkCandidatesLogic,
 	loadGuestPipeline,
 	loadLinkCandidates,
+	loadMeetingGuestBook,
 	loadOtherAdminClubs,
 	previewGuestLink as previewGuestLinkLogic,
 } from "./guest-pipeline-logic";
@@ -82,6 +85,59 @@ export const submitGuestBook = createServerFn({ method: "POST" })
 			phone: data.phone || null,
 		});
 		return { ok: true as const, created: res.created };
+	});
+
+/**
+ * The per-meeting guest book's page data (#1690). PUBLIC, no session: the same
+ * door as the meeting's RSVP page. An unknown key, another club's meeting and an
+ * archived club all answer `notFound` alike. The payload is explicit and carries
+ * NO join URL and no attendee data (#1443); `loadMeetingGuestBook` builds it.
+ */
+export const getMeetingGuestBook = createServerFn({ method: "GET" })
+	.validator((input: unknown) =>
+		z.object({ clubId: uuid, key: z.string().min(1).max(100) }).parse(input),
+	)
+	.handler(async ({ data }) => {
+		const row = await loadMeetingGuestBook(data.clubId, data.key);
+		if (!row) throw new Error("Meeting not found.");
+		return row;
+	});
+
+/**
+ * The per-meeting guest book's write (#1690). PUBLIC and session-less, like
+ * `submitGuestBook`: inside the meeting's window the guest is recorded present
+ * and online at THAT meeting. A closed book answers as a value so the page can
+ * switch state; every other refusal (not found, archived, throttled) throws.
+ */
+export const submitMeetingGuestBook = createServerFn({ method: "POST" })
+	.validator((input: unknown) =>
+		guestBookSchema.extend({ meetingId: uuid }).parse(input),
+	)
+	.handler(async ({ data }) => {
+		await assertClubNotArchived(data.clubId);
+		// The demo club keeps no guest data (#1199): success-shaped, nothing written.
+		if (await isDemoClub(db, data.clubId)) {
+			return { ok: true as const, created: true };
+		}
+		try {
+			const res = await captureMeetingGuestVisit({
+				clubId: data.clubId,
+				meetingId: data.meetingId,
+				name: data.name,
+				email: data.email || null,
+				phone: data.phone || null,
+			});
+			return { ok: true as const, created: res.created };
+		} catch (err) {
+			if (err instanceof GuestBookClosedError) {
+				return {
+					ok: false as const,
+					phase: err.phase,
+					message: err.message,
+				};
+			}
+			throw err;
+		}
 	});
 
 /**

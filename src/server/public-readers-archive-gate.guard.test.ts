@@ -125,6 +125,15 @@ interface Wiring {
 
 const WIRINGS: Wiring[] = [
 	{
+		file: "server/guest-pipeline.ts",
+		fn: "getMeetingGuestBook",
+		mustCall: "loadMeetingGuestBook",
+		// `loadMeetingGuestBook` resolves the meeting through
+		// `resolvePublicMeetingKey`, which refuses an archived club (#1690).
+		leaks:
+			"a meeting's date, time, length, status and the club's name and number",
+	},
+	{
 		file: "server/og-card.ts",
 		fn: "getClubOgVersion",
 		mustCall: "loadPublicClubCardInput",
@@ -519,6 +528,11 @@ const WRITE_GATES: { fn: string; file: string; gate: string }[] = [
 	// the rule lives now that the code that demonstrated it is gone.
 	{
 		fn: "submitGuestBook",
+		file: "src/server/guest-pipeline-logic.ts",
+		gate: "assertClubNotArchived",
+	},
+	{
+		fn: "submitMeetingGuestBook",
 		file: "src/server/guest-pipeline-logic.ts",
 		gate: "assertClubNotArchived",
 	},
@@ -1041,7 +1055,7 @@ describe("session-less writes carry the archive gate (#555)", () => {
 		// rather than being loosened to `toBeGreaterThan`.
 		// #984's `leaveFeedback` is the nineteenth, a genuinely new write.
 		// #982 deleted `joinBallot`, so 18. #1443's `submitGuestRsvp` is the 19th.
-		expect(WRITE_GATES).toHaveLength(19);
+		expect(WRITE_GATES).toHaveLength(20);
 	});
 
 	it("does not also waive a write it claims to gate", () => {

@@ -7,6 +7,7 @@ import {
 	FilePenLine,
 	FileText,
 	LayoutTemplate,
+	Link2,
 	ListChecks,
 	Loader2,
 	LockOpen,
@@ -19,7 +20,7 @@ import {
 import { lazy, Suspense, useState } from "react";
 import type { AgendaLayout } from "#/components/agenda/meeting-agenda-print";
 import { MeetingExportMenu } from "#/components/club/meeting-export-menu";
-import { ShareLinkButton } from "#/components/share-link-button";
+import { copyShareLink, ShareLinkButton } from "#/components/share-link-button";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -31,6 +32,7 @@ import {
 import type { Slide } from "#/lib/agenda-slides";
 import { MINUTES_ANCHOR_ID, showsMinutesPrimary } from "#/lib/meeting-anchors";
 import type { MeetingPhase } from "#/lib/meeting-lifecycle";
+import { promoGuestBookPath } from "#/lib/promo-template";
 
 // Lazy on purpose (#931): the sheet pulls in the promo server fns and the PNG
 // exporter, which only an officer who opens it needs — and it keeps the
@@ -126,6 +128,10 @@ export type MeetingToolbarProps = {
 	 *  be a dead end. The ids are the meeting row's own, as the link has
 	 *  always used. */
 	editAgendaParams?: { clubId: string; meetingId: string } | null;
+	/** The meeting has a video-call link (#1690). The Manage menu's "Copy guest
+	 *  link" is for online guests, so it needs one. Closed default, like the other
+	 *  optional gates: a dropped prop hides the item. */
+	hasJoinUrl?: boolean;
 };
 
 /**
@@ -200,6 +206,7 @@ export function MeetingToolbar({
 	canChangeType = false,
 	onChangeType,
 	editAgendaParams = null,
+	hasJoinUrl = false,
 }: MeetingToolbarProps) {
 	// Spec D2 primary matrix: guests never get a primary; members get Present
 	// on meeting day; only officers get the completed-phase Minutes primary.
@@ -372,6 +379,21 @@ export function MeetingToolbar({
 							<DropdownMenuItem onSelect={() => setPromoteOpen(true)}>
 								<Megaphone />
 								Promote
+							</DropdownMenuItem>
+						) : null}
+						{/* The link an officer pastes into the call chat so online guests
+						    add themselves to THIS meeting's guest list (#1690). */}
+						{canEdit && hasJoinUrl ? (
+							<DropdownMenuItem
+								onSelect={() =>
+									void copyShareLink(
+										promoGuestBookPath(clubSlug, meetingId),
+										"Guest link copied",
+									)
+								}
+							>
+								<Link2 />
+								Copy guest link
 							</DropdownMenuItem>
 						) : null}
 						{canEdit && !locked && hasAddableRoles ? (

@@ -8,6 +8,8 @@
 // `DATABASE_URL is not set`, which makes any constant defined there
 // unassertable. Same rule as `speaker-limits.ts` / `minutes-render-caps.ts`.
 
+import type { MeetingStatus } from "./meeting-lifecycle";
+
 /**
  * How early a signature still counts as "at the meeting".
  *
@@ -62,4 +64,43 @@ export function isAtMeetingNow(
 		t >= start - GUEST_BOOK_GRACE_BEFORE_MS &&
 		t <= end + GUEST_BOOK_GRACE_AFTER_MS
 	);
+}
+
+export type MeetingGuestBookPhase = "early" | "open" | "ended" | "cancelled";
+
+/** When the per-meeting guest book opens: the start of the signature window. */
+export function meetingGuestBookOpensAt(scheduledAt: Date): Date {
+	return new Date(scheduledAt.getTime() - GUEST_BOOK_GRACE_BEFORE_MS);
+}
+
+/**
+ * Where a per-meeting guest-book link (#1690) is in its life. The window is
+ * `isAtMeetingNow`'s, exactly: one definition of "I am here", so the club guest
+ * book and this link can never disagree about it. A cancelled meeting is
+ * "cancelled" whatever the clock says.
+ */
+export function meetingGuestBookPhase(
+	m: { scheduledAt: Date; lengthMinutes: number; status: MeetingStatus },
+	now: Date,
+): MeetingGuestBookPhase {
+	if (m.status === "cancelled") return "cancelled";
+	if (now.getTime() < meetingGuestBookOpensAt(m.scheduledAt).getTime())
+		return "early";
+	return isAtMeetingNow(m.scheduledAt, m.lengthMinutes, now) ? "open" : "ended";
+}
+
+/**
+ * "1h 12m", "3d 4h", "12m", "under a minute": how long until the guest book
+ * opens, for the early page's countdown (#1690). Rounds the sub-unit DOWN, so
+ * the page never claims it is open before the pure phase function agrees.
+ */
+export function formatOpensIn(ms: number): string {
+	const totalMinutes = Math.floor(Math.max(0, ms) / 60_000);
+	if (totalMinutes < 1) return "under a minute";
+	const days = Math.floor(totalMinutes / 1440);
+	const hours = Math.floor((totalMinutes % 1440) / 60);
+	const minutes = totalMinutes % 60;
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${minutes}m`;
+	return `${minutes}m`;
 }

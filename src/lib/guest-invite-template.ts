@@ -19,6 +19,7 @@ import {
 	formatShortDate,
 } from "#/lib/format";
 import type { InviteKind } from "#/lib/guest-invite";
+import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { promoVariable, type TemplateVariable } from "#/lib/promo-template";
 
 export const GUEST_INVITE_LIMITS = { body: 1000, subject: 200 } as const;
@@ -120,6 +121,12 @@ export const GUEST_INVITE_VARIABLES = [
 		label: sharedJoin(),
 		description:
 			"The video call link. Anyone with it can join, so add it on purpose",
+		group: "links",
+	},
+	{
+		key: "guestBookLink",
+		label: promoVariable("guestBookLink").label,
+		description: promoVariable("guestBookLink").description,
 		group: "links",
 	},
 	{
@@ -252,6 +259,12 @@ export function guestInviteValues(input: {
 		location: meeting.location?.trim() ?? "",
 		agendaLink: input.shareUrl,
 		joinLink: input.joinLink?.trim() ?? "",
+		// `shareUrl` is the meeting page's URL; the sign-in page sits under it. Only
+		// when the meeting has a video-call link (#1690).
+		guestBookLink:
+			normalizePresentationUrl(input.joinLink) !== null && input.shareUrl
+				? `${input.shareUrl}/guest-book`
+				: "",
 		firstVisit: day(guest.inviteFirstVisitAt),
 		lastVisit: day(guest.lastVisitAt),
 		visitCount: String(Math.max(0, Math.trunc(guest.inviteVisitCount))),

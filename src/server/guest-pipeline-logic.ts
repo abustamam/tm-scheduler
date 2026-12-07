@@ -56,7 +56,13 @@ import {
 } from "#/db/schema";
 import { GUEST_CROSS_CLUB_LINK_CHANGE } from "#/lib/activity-format";
 import { CLUB_ARCHIVED_MESSAGE, isClubArchived } from "#/lib/club-archive";
-import { isAtMeetingNow } from "#/lib/guest-book-window";
+import { formatMeetingTime } from "#/lib/format";
+import {
+	isAtMeetingNow,
+	type MeetingGuestBookPhase,
+	meetingGuestBookOpensAt,
+	meetingGuestBookPhase,
+} from "#/lib/guest-book-window";
 import {
 	GUEST_CONTACT_REFUSAL_MESSAGES,
 	type GuestContactRefusal,
@@ -144,6 +150,8 @@ import {
 	RECORD_CHANGED_MESSAGE,
 	separateGuestFromMemberPerson,
 } from "./guests-logic";
+import { resolvePublicMeetingKey } from "./meeting-resolve-logic";
+import { resolveMeetingUrlKey } from "./meeting-url-key-logic";
 import { meetingAcceptsWrite } from "./meeting-write-gate";
 import { PLAN_ACCEPTING_CANCELLED } from "./meeting-write-options";
 import {
@@ -771,11 +779,18 @@ export async function captureGuestVisit(
 	const meetingId = current?.atMeeting ? current.meetingId : null;
 
 	try {
-		return await captureInTransaction(input, meetingId, {
-			name,
-			email,
-			phone,
-		});
+		// `null` mode: the club guest book never asks how a guest attended, so a
+		// scan is "present" with the mode unrecorded (#1690, D2).
+		return await captureInTransaction(
+			input,
+			meetingId,
+			{
+				name,
+				email,
+				phone,
+			},
+			null,
+		);
 	} catch (err) {
 		// #925. The writers that lock this club AND one of its meetings take the
 		// club write lock first, so none of them can deadlock a check-in; a 40P01
@@ -786,6 +801,141 @@ export async function captureGuestVisit(
 		if (isDeadlock(err)) throw new Error(CLUB_BUSY_MESSAGE, { cause: err });
 		throw err;
 	}
+}
+
+/** Thrown by `captureMeetingGuestVisit` when the meeting's guest book is not
+ *  open. Nothing was written. The server function turns it into a value
+ *  (`{ ok: false, phase, message }`) so the page can switch state. */
+export class GuestBookClosedError extends Error {
+	readonly phase: Exclude<MeetingGuestBookPhase, "open">;
+	constructor(phase: Exclude<MeetingGuestBookPhase, "open">, message: string) {
+		super(message);
+		this.name = "GuestBookClosedError";
+		this.phase = phase;
+	}
+}
+
+export const GUEST_BOOK_ENDED_MESSAGE = "This meeting has ended.";
+
+/**
+ * The per-meeting guest book's write (#1690, the public session-less door for an
+ * ONLINE guest). Create-or-find the guest and record them `present` and `online`
+ * at THIS meeting, inside the meeting's window only (`meetingGuestBookPhase`,
+ * which is `isAtMeetingNow`'s window). Outside it nothing is written.
+ *
+ * Unlike `captureGuestVisit` it does not guess the meeting: the link names it,
+ * and the meeting must belong to `clubId` (another club's meeting answers like a
+ * missing one). An officer's existing attendance row for the guest is never
+ * overwritten, mode included (`onConflictDoNothing`). No auth: the link is the
+ * credential.
+ */
+export async function captureMeetingGuestVisit(
+	input: {
+		clubId: string;
+		meetingId: string;
+		name: string;
+		email?: string | null;
+		phone?: string | null;
+	},
+	now: Date = new Date(),
+): Promise<CaptureGuestResult> {
+	// FAST archive answer; the authoritative one is `lockOpenClub` in the
+	// transaction (#858).
+	await assertClubNotArchived(input.clubId);
+	const name = input.name.trim();
+	if (!name) throw new Error("Please enter your name.");
+	const email = input.email?.trim() || null;
+	const cc = await loadClubDefaultCountryCode(input.clubId);
+	const phone = toStoredPhone(input.phone, cc);
+
+	const [meeting] = await db
+		.select({
+			scheduledAt: meetings.scheduledAt,
+			lengthMinutes: meetings.lengthMinutes,
+			status: meetings.status,
+			timezone: clubs.timezone,
+		})
+		.from(meetings)
+		.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+		.where(
+			and(eq(meetings.id, input.meetingId), eq(meetings.clubId, input.clubId)),
+		)
+		.limit(1);
+	if (!meeting) throw new Error("Meeting not found.");
+
+	const phase = meetingGuestBookPhase(meeting, now);
+	if (phase !== "open") {
+		throw new GuestBookClosedError(
+			phase,
+			closedMessage(phase, meeting.scheduledAt, meeting.timezone),
+		);
+	}
+
+	try {
+		return await captureInTransaction(
+			input,
+			input.meetingId,
+			{ name, email, phone },
+			"online",
+		);
+	} catch (err) {
+		if (isDeadlock(err)) throw new Error(CLUB_BUSY_MESSAGE, { cause: err });
+		throw err;
+	}
+}
+
+/** The sentence a closed guest book gives, per phase. */
+export function closedMessage(
+	phase: Exclude<MeetingGuestBookPhase, "open">,
+	scheduledAt: Date,
+	timezone: string,
+): string {
+	if (phase === "early") {
+		return `Sign-in for this meeting opens at ${formatMeetingTime(meetingGuestBookOpensAt(scheduledAt), timezone)}.`;
+	}
+	if (phase === "cancelled") return "This meeting was cancelled.";
+	return GUEST_BOOK_ENDED_MESSAGE;
+}
+
+/**
+ * What the public per-meeting guest-book page needs (#1690). A slim, explicit
+ * payload: NO join URL, no location, no attendee data (#1443's rule). Null when
+ * the key names no readable meeting of this club.
+ */
+export async function loadMeetingGuestBook(clubId: string, key: string) {
+	const meetingId = await resolvePublicMeetingKey(clubId, key);
+	if (!meetingId) return null;
+	const [row] = await db
+		.select({
+			meetingId: meetings.id,
+			clubName: clubs.name,
+			clubNumber: clubs.clubNumber,
+			scheduledAt: meetings.scheduledAt,
+			lengthMinutes: meetings.lengthMinutes,
+			timezone: clubs.timezone,
+			status: meetings.status,
+		})
+		.from(meetings)
+		.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+		.where(and(eq(meetings.id, meetingId), eq(meetings.clubId, clubId)))
+		.limit(1);
+	if (!row) return null;
+	const urlKey = await resolveMeetingUrlKey(
+		clubId,
+		row.scheduledAt,
+		row.timezone,
+	);
+	return {
+		meetingId: row.meetingId,
+		urlKey,
+		clubName: row.clubName,
+		clubNumber: row.clubNumber,
+		scheduledAt: row.scheduledAt.toISOString(),
+		lengthMinutes: row.lengthMinutes,
+		timezone: row.timezone,
+		status: row.status,
+		phase: meetingGuestBookPhase(row, new Date()),
+	};
 }
 
 /**
@@ -936,6 +1086,7 @@ function captureInTransaction(
 	input: { clubId: string },
 	meetingId: string | null,
 	contact: { name: string; email: string | null; phone: string | null },
+	mode: "online" | null,
 ): Promise<CaptureGuestResult> {
 	const { name, email, phone } = contact;
 	return db.transaction(async (tx) => {
@@ -987,7 +1138,7 @@ function captureInTransaction(
 			assertMeetingAccepts(target.status, "record");
 			const inserted = await tx
 				.insert(meetingAttendance)
-				.values({ meetingId, guestId, status: "present" })
+				.values({ meetingId, guestId, status: "present", mode })
 				.onConflictDoNothing({
 					target: [meetingAttendance.meetingId, meetingAttendance.guestId],
 				})

@@ -132,6 +132,13 @@ export const PROMO_VARIABLES = [
 		group: "links",
 	},
 	{
+		key: "guestBookLink",
+		label: "Online guest sign-in",
+		description:
+			"Link online guests open during the meeting to add themselves to the guest list",
+		group: "links",
+	},
+	{
 		key: "clubLink",
 		label: "Club link",
 		description: "Your club's public page",
@@ -542,6 +549,12 @@ export function promoAgendaPath(clubSlug: string, urlKey: string): string {
 	return `${promoMeetingPath(clubSlug, urlKey)}/agenda`;
 }
 
+/** The per-meeting guest book's path (`club.$clubId_.meeting.$meetingId.guest-book.tsx`,
+ *  #1690). The ONLY place `/guest-book` is appended for a meeting. */
+export function promoGuestBookPath(clubSlug: string, urlKey: string): string {
+	return `${promoMeetingPath(clubSlug, urlKey)}/guest-book`;
+}
+
 export function promoDate(scheduledAt: Date | string, timeZone: string) {
 	return new Intl.DateTimeFormat(APP_LOCALE, {
 		weekday: "long",
@@ -590,6 +603,11 @@ export function promoValues(
 		agendaLink: origin
 			? `${origin}${promoAgendaPath(club.slug, meeting.urlKey)}`
 			: "",
+		// Only for a meeting with a video-call link: the page is for online guests.
+		guestBookLink:
+			origin && meeting.online
+				? `${origin}${promoGuestBookPath(club.slug, meeting.urlKey)}`
+				: "",
 		clubLink: origin ? `${origin}/club/${club.slug}` : "",
 		note: meeting.promoNote?.trim() ?? "",
 	};
@@ -877,8 +895,13 @@ export function buildFlyerBlocks(
 	promoValuesIn: PromoValues,
 ): PromoBlock[] {
 	// The flyer is public and printed: `{joinLink}` is always empty here, so a
-	// line holding it drops (#1534), whatever the caller's values carry.
-	const values: PromoValues = { ...promoValuesIn, joinLink: "" };
+	// line holding it drops (#1534), whatever the caller's values carry. So is
+	// `{guestBookLink}` (#1690): a sign-in link means nothing on paper.
+	const values: PromoValues = {
+		...promoValuesIn,
+		joinLink: "",
+		guestBookLink: "",
+	};
 	return [
 		{ kind: "headline", lines: renderPromoLines(template.headline, values) },
 		...partBlocks(template, template.channels.flyer, values, {

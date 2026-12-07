@@ -23,6 +23,7 @@ import {
 	type PublicFlyerMeeting,
 	projectFlyerMeeting,
 	promoAgendaPath,
+	promoGuestBookPath,
 	promoMailtoHref,
 	promoRsvpPath,
 	promoTemplateSchema,
@@ -561,12 +562,12 @@ const TEMPLATE_FIXTURES = [
 ];
 
 describe("PROMO_VARIABLES", () => {
-	it("derives the 14 placeholders in table order, groups contiguous in menu order", () => {
+	it("derives the 15 placeholders in table order, groups contiguous in menu order", () => {
 		// protects=PROMO_PLACEHOLDERS is exactly the variable keys, in order;
 		// fails_when=a key is added to one list and not the other, or reordered;
 		// no_claim=that every caller's switch over keys handles the new key.
 		expect(PROMO_PLACEHOLDERS).toEqual(PROMO_VARIABLES.map((v) => v.key));
-		expect(PROMO_PLACEHOLDERS).toHaveLength(14);
+		expect(PROMO_PLACEHOLDERS).toHaveLength(15);
 		const groupOrder = PROMO_VARIABLE_GROUPS.map((g) => g.id);
 		const seen = PROMO_VARIABLES.map((v) => v.group).filter(
 			(g, i, all) => all.indexOf(g) === i,
@@ -1113,5 +1114,70 @@ describe("templatesEqual", () => {
 			}
 		}
 		for (const v of variants) expect(templatesEqual(v, base)).toBe(false);
+	});
+});
+
+describe("{guestBookLink} and promoGuestBookPath (#1690)", () => {
+	const optIn: PromoTemplate = {
+		...DEFAULT_PROMO_TEMPLATE,
+		intro: `${DEFAULT_PROMO_TEMPLATE.intro}\nOnline guests: {guestBookLink}`,
+		channels: {
+			whatsapp: { intro: true, whyJoin: true, callToAction: true },
+			email: { intro: true, whyJoin: true, callToAction: true },
+			flyer: { intro: true, whyJoin: true, callToAction: true },
+		},
+	};
+	const GUEST_BOOK = `${LINK}/guest-book`;
+
+	it("builds the path of a route that exists", () => {
+		// protects=the helper's output is the route's full path; renaming the route fails typecheck here
+		// fails_when=the suffix drifts from the route file name
+		// no_claim=says nothing about who may copy it
+		const route: keyof FileRoutesByFullPath =
+			"/club/$clubId/meeting/$meetingId/guest-book";
+		expect(promoGuestBookPath("$clubId", "$meetingId")).toBe(route);
+	});
+
+	it("renders the absolute URL for a meeting with a video link", () => {
+		// protects=a draft that places the token gets the sign-in URL
+		// fails_when=the value is empty or relative
+		// no_claim=the fixture's online flag stands in for the DB's joinUrl-is-not-null
+		expect(values().guestBookLink).toBe(GUEST_BOOK);
+		expect(buildWhatsAppBlast(optIn, values())).toContain(
+			`Online guests: ${GUEST_BOOK}`,
+		);
+	});
+
+	it("is empty, and its line drops, when the meeting has no video link", () => {
+		// protects=an in-person-only meeting never advertises a sign-in page
+		// fails_when=the URL is emitted without a call to paste it in
+		// no_claim=none beyond protects
+		const none = values({ online: false });
+		expect(none.guestBookLink).toBe("");
+		expect(buildWhatsAppBlast(optIn, none)).not.toContain("Online guests:");
+	});
+
+	it("is blanked on the printed flyer even when handed values that carry it", () => {
+		// protects=a public flyer never prints a sign-in link
+		// fails_when=buildFlyerBlocks stops overriding guestBookLink
+		// no_claim=email and WhatsApp keep it by design
+		expect(JSON.stringify(buildFlyerContent(optIn, values()))).not.toContain(
+			"guest-book",
+		);
+	});
+
+	it("is not in the default template, so existing drafts render byte-identical", () => {
+		// protects=a club that never touched the placeholder sees no change
+		// fails_when=the token is added to a default part
+		// no_claim=does not cover a club's stored custom template (it only has what the club typed)
+		expect(JSON.stringify(DEFAULT_PROMO_TEMPLATE)).not.toContain(
+			"guestBookLink",
+		);
+		expect(buildWhatsAppBlast(DEFAULT_PROMO_TEMPLATE, values())).not.toContain(
+			"guest-book",
+		);
+		expect(
+			buildEmailBlast(DEFAULT_PROMO_TEMPLATE, values()).text,
+		).not.toContain("guest-book");
 	});
 });

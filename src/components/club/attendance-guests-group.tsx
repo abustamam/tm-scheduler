@@ -1,4 +1,4 @@
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown, Link2, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
@@ -6,6 +6,7 @@ import {
 	type GuestEditFields,
 } from "#/components/club/guest-edit-dialog";
 import { PersonPicker } from "#/components/club/person-picker";
+import { copyShareLink } from "#/components/share-link-button";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -88,6 +89,7 @@ export function AttendanceGuestsGroup({
 	onRemoveGuest,
 	onSetGuestMode,
 	onlineAvailable = false,
+	guestBookPath = null,
 }: {
 	guests: MinutesGuestRow[];
 	clubGuests: {
@@ -118,6 +120,12 @@ export function AttendanceGuestsGroup({
 	 *  choose and no mode control renders (a guest is in person); a guest
 	 *  already recorded online keeps showing it. */
 	onlineAvailable?: boolean;
+	/** #1690. The app-relative per-meeting guest-book path an officer pastes
+	 *  into the call chat (`promoGuestBookPath`); the origin is added on copy. The
+	 *  ROUTE decides when there is one (the viewer manages the roll, the meeting
+	 *  has a video link and is not cancelled); null or absent ⇒ no button, with no
+	 *  disabled control hinting at it. */
+	guestBookPath?: string | null;
 }) {
 	const [open, setOpen] = useState(false);
 	// The guest whose edit dialog is up, by id — never the row itself. `fields` is
@@ -131,7 +139,22 @@ export function AttendanceGuestsGroup({
 
 	return (
 		<section className="space-y-2">
-			<h3 className="font-semibold text-sm">Guests</h3>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<h3 className="font-semibold text-sm">Guests</h3>
+				{guestBookPath ? (
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={() =>
+							void copyShareLink(guestBookPath, "Guest link copied")
+						}
+					>
+						<Link2 className="size-4" aria-hidden />
+						Copy guest link
+					</Button>
+				) : null}
+			</div>
 			<div className="flex flex-wrap gap-2">
 				{guests.map((g) => (
 					<Badge

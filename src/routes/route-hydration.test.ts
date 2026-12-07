@@ -227,6 +227,12 @@ const COVERED: Record<string, { who: Who; url: (f: Fixture) => string }> = {
 		who: "admin",
 		url: (f) => `/club/${f.slug}/next/tent`,
 	},
+	// Public, escapes the club shell like the club guest book (#1690). A past
+	// meeting renders its "ended" state, a real page with links out.
+	"/club/$clubId/meeting/$meetingId/guest-book": {
+		who: "admin",
+		url: (f) => `/club/${f.slug}/meeting/${f.pastMeetingId}/guest-book`,
+	},
 	"/club/$clubId/meeting/$meetingId": {
 		who: "admin",
 		url: (f) => `/club/${f.slug}/meeting/${f.pastMeetingId}`,
