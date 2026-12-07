@@ -16,6 +16,7 @@ import {
 	guests,
 	meetingGuestRsvps,
 	meetings,
+	officerTerms,
 	roleSlots,
 } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
@@ -96,11 +97,12 @@ interface Result {
 			date: string;
 			time: string;
 		}[];
-		created: { date: string; time: string }[];
+		created: { date: string; time: string; location: string | null }[];
 		lengthForNewMeetings: number;
 		staying: { meetingId: string; date: string; time: string; note: string }[];
 		warnings: string[];
 		currentScheduleText: string | null;
+		futureMeetingsKeepingLocation: number;
 	};
 	planHash?: string;
 	created?: number;
@@ -797,5 +799,573 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 		expect([...afterDates].sort()).toEqual(
 			[...plannedDates, stayingDate].sort(),
 		);
+	});
+
+	describe("location, default location and default link (#1699)", () => {
+		async function locations() {
+			const rows = await testDb
+				.select({
+					id: meetings.id,
+					scheduledAt: meetings.scheduledAt,
+					location: meetings.location,
+				})
+				.from(meetings)
+				.where(eq(meetings.clubId, seed.clubId));
+			return rows.sort(
+				(a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime(),
+			);
+		}
+		async function clubRow() {
+			return testDb.query.clubs.findFirst({ where: eq(clubs.id, seed.clubId) });
+		}
+		/** Remove the last meeting and let the top-up create the next one. */
+		async function topUpOne() {
+			const before = await locations();
+			const last = before[before.length - 1];
+			await testDb.delete(meetings).where(eq(meetings.id, last.id));
+			await ensureScheduleToppedUp(seed.clubId, NOW, testDb);
+			const after = await locations();
+			return after.filter((m) => !before.some((b) => b.id === m.id));
+		}
+
+		it("previews then applies a location change: only the rule's location moves, existing meetings keep theirs, the next top-up uses the new one", async () => {
+			const before = await snapshot();
+			const meetingsBefore = await locations();
+			expect(meetingsBefore.every((m) => m.location === "Main Hall")).toBe(
+				true,
+			);
+
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.applied).toBe(false);
+			expect(p.plan.changes.location).toEqual({
+				from: "Main Hall",
+				to: "Room 2",
+			});
+			expect(p.plan.futureMeetingsKeepingLocation).toBe(4);
+			expect(p.plan.warnings.join(" ")).toContain("edit_meeting");
+			expect(p.plan.warnings.join(" ")).toContain("4 future scheduled");
+			// A preview writes nothing.
+			expect((await snapshot()).rule).toEqual(before.rule);
+
+			const out = await apply(input, p.planHash as string);
+			expect(out.applied).toBe(true);
+			const rule = await getRecurrenceRule(seed.clubId);
+			expect(rule).toMatchObject({ ...weeklyThursday, location: "Room 2" });
+			expect({ ...rule, location: null, updatedAt: null }).toEqual({
+				...before.rule,
+				location: null,
+				updatedAt: null,
+			});
+			expect(await locations()).toEqual(meetingsBefore);
+
+			const created = await topUpOne();
+			expect(created).toHaveLength(1);
+			expect(created[0].location).toBe("Room 2");
+		});
+
+		it("location null clears the rule's location and top-up falls back to the club default", async () => {
+			await testDb
+				.update(clubs)
+				.set({ defaultLocation: "Library" })
+				.where(eq(clubs.id, seed.clubId));
+			const input = { location: null };
+			const p = await preview(input);
+			await apply(input, p.planHash as string);
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBeNull();
+			const created = await topUpOne();
+			expect(created[0].location).toBe("Library");
+		});
+
+		it("a location change on a club with no standing schedule is VALIDATION and writes nothing", async () => {
+			await testDb
+				.delete(clubMeetingRecurrence)
+				.where(eq(clubMeetingRecurrence.clubId, seed.clubId));
+			const before = await snapshot();
+			await expectMcpError(
+				preview({ location: "Room 2", defaultLocation: "Library" }),
+				"VALIDATION",
+			);
+			// The apply path reaches the same refusal and writes nothing either.
+			await expectMcpError(
+				apply({ location: "Room 2", defaultLocation: "Library" }, "any-hash"),
+				"VALIDATION",
+			);
+			expect(await snapshot()).toEqual(before);
+		});
+
+		it("a blank location and a blank defaultLocation are stored as null", async () => {
+			await testDb
+				.update(clubs)
+				.set({ defaultLocation: "Library" })
+				.where(eq(clubs.id, seed.clubId));
+			const input = { location: "   ", defaultLocation: "" };
+			const p = await preview(input);
+			expect(p.plan.changes.location).toEqual({
+				from: "Main Hall",
+				to: null,
+			});
+			expect(p.plan.changes.defaultLocation).toEqual({
+				from: "Library",
+				to: null,
+			});
+			await apply(input, p.planHash as string);
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBeNull();
+			expect((await clubRow())?.defaultLocation).toBeNull();
+		});
+
+		it("the location warning says a later time change leaves existing meetings at their old time", async () => {
+			const p = await preview({ location: "Room 2" });
+			const warning = p.plan.warnings.join(" ");
+			expect(warning).toContain("edit_meeting");
+			expect(warning).toContain("if the time later changes");
+			// True in every case: it names the condition, not a certainty.
+			expect(warning).toContain("then differs from the defaults");
+			expect(warning).not.toContain("they count as differing");
+		});
+
+		it("a defaultLocation change against a rule with its own location does not claim the meetings will differ", async () => {
+			const p = await preview({ defaultLocation: "Library" });
+			const warning = p.plan.warnings.join(" ");
+			expect(warning).toContain("if the time later changes");
+			expect(warning).not.toContain("Because they differ");
+		});
+
+		it("what the top-up creates differing from the plan rolls everything back and is PLAN_STALE", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const before = await snapshot();
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			// Run the real top-up, then drop the meeting it created: as if a
+			// concurrent change had altered the slots after the re-plan.
+			const real = vi.mocked(ensureScheduleToppedUp).getMockImplementation();
+			vi.mocked(ensureScheduleToppedUp).mockImplementationOnce(
+				async (...args) => {
+					const r = await (real as NonNullable<typeof real>)(...args);
+					// On the apply's own transaction: the new row is not visible elsewhere.
+					await (args[2] as typeof testDb)
+						.delete(meetings)
+						.where(
+							and(
+								eq(meetings.clubId, seed.clubId),
+								eq(meetings.location, "Room 2"),
+							),
+						);
+					return r;
+				},
+			);
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect(await snapshot()).toEqual(before);
+		});
+
+		it("what the top-up creates differing from the plan with the right count but another location is PLAN_STALE", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const before = await snapshot();
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			// Run the real top-up, then drop the meeting it created: as if a
+			// concurrent change had altered the slots after the re-plan.
+			const real = vi.mocked(ensureScheduleToppedUp).getMockImplementation();
+			vi.mocked(ensureScheduleToppedUp).mockImplementationOnce(
+				async (...args) => {
+					const r = await (real as NonNullable<typeof real>)(...args);
+					// On the apply's own transaction: the new row is not visible elsewhere.
+					await (args[2] as typeof testDb)
+						.update(meetings)
+						.set({ location: "Elsewhere" })
+						.where(
+							and(
+								eq(meetings.clubId, seed.clubId),
+								eq(meetings.location, "Room 2"),
+							),
+						);
+					return r;
+				},
+			);
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect(await snapshot()).toEqual(before);
+		});
+
+		describe("who may send the new fields: officers and admins, as in the app", () => {
+			const newFields: [string, Record<string, unknown>][] = [
+				["location", { location: "Room 2" }],
+				["location with its current value", { location: "Main Hall" }],
+				["location null", { location: null }],
+				["defaultLocation", { defaultLocation: "Library" }],
+				["defaultLocation null", { defaultLocation: null }],
+				["defaultJoinUrl", { defaultJoinUrl: "zoom.us/j/123456" }],
+				["defaultJoinUrl null", { defaultJoinUrl: null }],
+				[
+					"an existing field plus a new one",
+					{ timeOfDay: "19:30", defaultLocation: "Library" },
+				],
+			];
+
+			for (const [label, input] of newFields) {
+				it(`a plain member sending ${label} is FORBIDDEN on preview and apply, and nothing is written`, async () => {
+					const before = await snapshot();
+					const clubBefore = await clubRow();
+					await expectMcpError(call(memberToken, input), "FORBIDDEN");
+					// A real hash from the admin's preview: the member's apply must be
+					// refused on the role, not on the plan.
+					const p = await preview(input);
+					await expectMcpError(
+						call(memberToken, { ...input, planHash: p.planHash }),
+						"FORBIDDEN",
+					);
+					expect(await snapshot()).toEqual(before);
+					expect(await clubRow()).toEqual(clubBefore);
+				});
+			}
+
+			describe("an officer (open officer term)", () => {
+				beforeEach(async () => {
+					await testDb
+						.insert(officerTerms)
+						.values({ membershipId: seed.memberId, position: "treasurer" });
+				});
+
+				const officerCases: [
+					string,
+					Record<string, unknown>,
+					() => Promise<unknown>,
+					unknown,
+				][] = [
+					[
+						"location",
+						{ location: "Room 2" },
+						async () => (await getRecurrenceRule(seed.clubId))?.location,
+						"Room 2",
+					],
+					[
+						"defaultLocation",
+						{ defaultLocation: "Library" },
+						async () => (await clubRow())?.defaultLocation,
+						"Library",
+					],
+					[
+						"defaultJoinUrl",
+						{ defaultJoinUrl: "zoom.us/j/123456" },
+						async () => (await clubRow())?.defaultJoinUrl,
+						"https://zoom.us/j/123456",
+					],
+				];
+				for (const [label, input, read, expected] of officerCases) {
+					it(`can preview and apply ${label}`, async () => {
+						const before = await snapshot();
+						const p = (await call(memberToken, input)) as Result;
+						expect(p.applied).toBe(false);
+						expect(Object.keys(p.plan.changes)).toEqual([label]);
+						expect(await snapshot()).toEqual(before);
+						const a = (await call(memberToken, {
+							...input,
+							planHash: p.planHash,
+						})) as Result;
+						expect(a.applied).toBe(true);
+						expect(await read()).toBe(expected);
+					});
+				}
+
+				it("sending only the existing fields still works", async () => {
+					const input = {
+						timeOfDay: "19:30",
+						scheduleText: "Thursdays, 7:30 PM",
+						defaultMeetingMinutes: 60,
+					};
+					const p = (await call(memberToken, input)) as Result;
+					expect(p.applied).toBe(false);
+					const a = (await call(memberToken, {
+						...input,
+						planHash: p.planHash,
+					})) as Result;
+					expect(a.applied).toBe(true);
+					expect((await getRecurrenceRule(seed.clubId))?.timeOfDay).toBe(
+						"19:30",
+					);
+					expect((await clubRow())?.defaultMeetingMinutes).toBe(60);
+				});
+			});
+
+			it("an admin can send all three new fields together", async () => {
+				const input = {
+					location: "Room 2",
+					defaultLocation: "Library",
+					defaultJoinUrl: "zoom.us/j/123456",
+				};
+				const p = await preview(input);
+				await apply(input, p.planHash as string);
+				expect((await getRecurrenceRule(seed.clubId))?.location).toBe("Room 2");
+				expect((await clubRow())?.defaultLocation).toBe("Library");
+			});
+
+			it("an admin of ANOTHER club sending the new fields for this club is FORBIDDEN and nothing is written", async () => {
+				const other = await seedClub();
+				try {
+					const otherToken = await mintToken(other.adminUserId);
+					const before = await snapshot();
+					const clubBefore = await clubRow();
+					const input = {
+						location: "Room 2",
+						defaultLocation: "Library",
+						defaultJoinUrl: "zoom.us/j/123456",
+					};
+					const p = await preview(input);
+					await expectMcpError(call(otherToken, input), "FORBIDDEN");
+					await expectMcpError(
+						call(otherToken, { ...input, planHash: p.planHash }),
+						"FORBIDDEN",
+					);
+					expect(await snapshot()).toEqual(before);
+					expect(await clubRow()).toEqual(clubBefore);
+				} finally {
+					await testDb
+						.delete(apiTokens)
+						.where(eq(apiTokens.userId, other.adminUserId));
+					await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+				}
+			});
+
+			it("an apply on this club leaves a second club's club row and rule row byte-identical", async () => {
+				const other = await seedClub();
+				try {
+					await saveRecurrenceRule(
+						other.clubId,
+						{ ...weeklyThursday, location: "Other Hall" },
+						NOW,
+					);
+					await testDb
+						.update(clubs)
+						.set({ defaultLocation: "Other Library", timezone: TZ })
+						.where(eq(clubs.id, other.clubId));
+					const read = async () => ({
+						club: await testDb.query.clubs.findFirst({
+							where: eq(clubs.id, other.clubId),
+						}),
+						rule: await getRecurrenceRule(other.clubId),
+					});
+					const before = await read();
+					const input = {
+						location: "Room 2",
+						defaultLocation: "Library",
+						defaultJoinUrl: "zoom.us/j/123456",
+					};
+					const p = await preview(input);
+					await apply(input, p.planHash as string);
+					expect((await clubRow())?.defaultLocation).toBe("Library");
+					expect(await read()).toEqual(before);
+				} finally {
+					await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+				}
+			});
+		});
+
+		it("a location-only apply that tops up: the preview lists the meeting it creates, with the new location", async () => {
+			// 3 future meetings, keep-ahead 4: the apply's top-up creates one.
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			expect(p.plan.created[0]).toMatchObject({ location: "Room 2" });
+			const out = await apply(input, p.planHash as string);
+			expect(out.created).toBe(1);
+			const after = await locations();
+			expect(after).toHaveLength(4);
+			const made = after.at(-1);
+			expect(made?.location).toBe("Room 2");
+			expect(
+				utcToZonedWallTime(made?.scheduledAt ?? NOW, TZ).slice(0, 10),
+			).toBe(p.plan.created[0].date);
+		});
+
+		it("the listed top-up location is the club default when the rule location is cleared", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const input = { location: null, defaultLocation: "Library" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			expect(p.plan.created[0].location).toBe("Library");
+			await apply(input, p.planHash as string);
+			expect((await locations()).at(-1)?.location).toBe("Library");
+		});
+
+		it("the calendar changing between preview and apply, so the top-up would differ, is PLAN_STALE", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			// Another meeting vanishes: the apply would now create two.
+			const again = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, again?.id ?? ""));
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBe(
+				"Main Hall",
+			);
+		});
+
+		it("a change that moves only the top-up's date (a cancelled meeting taking the slot) is PLAN_STALE", async () => {
+			const last = (await locations()).at(-1);
+			await testDb.delete(meetings).where(eq(meetings.id, last?.id ?? ""));
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.created).toHaveLength(1);
+			// A cancelled meeting keeps its date reserved, so the top-up moves on to
+			// the next slot; nothing else in the plan changes.
+			await testDb.insert(meetings).values({
+				clubId: seed.clubId,
+				scheduledAt: new Date(`${p.plan.created[0].date}T12:00:00Z`),
+				status: "cancelled",
+			});
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBe(
+				"Main Hall",
+			);
+		});
+
+		it("a browser edit to defaultJoinUrl between preview and apply is PLAN_STALE", async () => {
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			await testDb
+				.update(clubs)
+				.set({ defaultJoinUrl: "https://zoom.us/j/999" })
+				.where(eq(clubs.id, seed.clubId));
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBe(
+				"Main Hall",
+			);
+		});
+
+		it("the default-change warning says a later time change leaves existing meetings at their old time", async () => {
+			const p = await preview({ defaultLocation: "Library" });
+			expect(p.plan.warnings.join(" ")).toContain("if the time later changes");
+		});
+
+		it("input the browser rejects is rejected: an over-long location, a non-link join URL", async () => {
+			const before = await snapshot();
+			await expectMcpError(
+				preview({ location: "x".repeat(300) }),
+				"VALIDATION",
+			);
+			await expectMcpError(
+				preview({ defaultLocation: "x".repeat(300) }),
+				"VALIDATION",
+			);
+			const err = await expectMcpError(
+				preview({ defaultJoinUrl: "not a link at all" }),
+				"VALIDATION",
+			);
+			expect(err.message).toContain("defaultJoinUrl");
+			expect(await snapshot()).toEqual(before);
+		});
+
+		it("defaultLocation and defaultJoinUrl can each be set and cleared; a join URL is normalised", async () => {
+			const input = {
+				defaultLocation: "Library",
+				defaultJoinUrl: "zoom.us/j/123456",
+			};
+			const p = await preview(input);
+			expect(p.plan.changes.defaultLocation).toEqual({
+				from: null,
+				to: "Library",
+			});
+			expect(p.plan.warnings.join(" ")).toContain("edit_meeting");
+			await apply(input, p.planHash as string);
+			const set = await clubRow();
+			expect(set?.defaultLocation).toBe("Library");
+			expect(set?.defaultJoinUrl).toBe("https://zoom.us/j/123456");
+
+			const clear = { defaultLocation: null, defaultJoinUrl: null };
+			const p2 = await preview(clear);
+			await apply(clear, p2.planHash as string);
+			const cleared = await clubRow();
+			expect(cleared?.defaultLocation).toBeNull();
+			expect(cleared?.defaultJoinUrl).toBeNull();
+		});
+
+		it("club columns that are not sent are unchanged after an apply", async () => {
+			await testDb
+				.update(clubs)
+				.set({
+					defaultLocation: "Library",
+					defaultJoinUrl: "https://zoom.us/j/9",
+					defaultCountryCode: "+44",
+				})
+				.where(eq(clubs.id, seed.clubId));
+			const before = await clubRow();
+			const input = { defaultLocation: "Annex" };
+			const p = await preview(input);
+			await apply(input, p.planHash as string);
+			const after = await clubRow();
+			expect(after).toEqual({ ...before, defaultLocation: "Annex" });
+		});
+
+		it("a field sent with its current value is not a change", async () => {
+			const p = await preview({ location: "Main Hall" });
+			expect(p.plan.noop).toBe(true);
+			expect(p.plan.changes).toEqual({});
+		});
+
+		it("the rule's location changed in the browser between preview and apply is PLAN_STALE", async () => {
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			await saveRecurrenceRule(
+				seed.clubId,
+				{ ...weeklyThursday, location: "Elsewhere" },
+				NOW,
+			);
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBe(
+				"Elsewhere",
+			);
+		});
+
+		it("the club default changed in the browser between preview and apply is PLAN_STALE, even for a field not sent", async () => {
+			const input = { location: "Room 2" };
+			const p = await preview(input);
+			await testDb
+				.update(clubs)
+				.set({ defaultLocation: "Changed on the web" })
+				.where(eq(clubs.id, seed.clubId));
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBe(
+				"Main Hall",
+			);
+		});
+
+		it("a plain member is FORBIDDEN", async () => {
+			const before = await snapshot();
+			await expectMcpError(
+				call(memberToken, { location: "Room 2", defaultJoinUrl: "bad" }),
+				"FORBIDDEN",
+			);
+			expect(await snapshot()).toEqual(before);
+		});
+
+		it("a time change and a location together: recreated meetings take the new location", async () => {
+			const input = { timeOfDay: "19:30", location: "Room 2" };
+			const p = await preview(input);
+			expect(p.plan.recreated).toHaveLength(4);
+			expect(p.plan.futureMeetingsKeepingLocation).toBe(0);
+			await apply(input, p.planHash as string);
+			const after = await locations();
+			expect(after).toHaveLength(4);
+			expect(after.every((m) => m.location === "Room 2")).toBe(true);
+			expect(await getRecurrenceRule(seed.clubId)).toMatchObject({
+				...weeklyThursday,
+				timeOfDay: "19:30",
+				location: "Room 2",
+			});
+		});
+
+		it("the nothing-to-change message lists the new fields", async () => {
+			const err = await expectMcpError(preview({}), "VALIDATION");
+			expect(err.message).toContain("location");
+			expect(err.message).toContain("defaultJoinUrl");
+		});
 	});
 });
