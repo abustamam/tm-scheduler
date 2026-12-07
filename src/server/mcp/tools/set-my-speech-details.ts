@@ -134,6 +134,7 @@ interface Computed {
 			status: string;
 		};
 		slotLabel: string | null;
+		speech: "stored" | "unlinked" | "none";
 		changes: Change[];
 	};
 	planHash: string;
@@ -235,6 +236,9 @@ async function compute(
 
 	const before = await currentValues(conn, chosen?.speechId ?? null);
 	let details: SpeechInput | null = null;
+	// What the apply does to the slot's speech: store it, unlink it (the call
+	// leaves no content), or nothing (no content and none to unlink).
+	let speech: "stored" | "unlinked" | "none" = "stored";
 	const changes: Change[] = [];
 	if (chosen) {
 		const merged: Record<Field, string | number | null> = { ...before };
@@ -283,6 +287,21 @@ async function compute(
 					.join("; "),
 			);
 		}
+		// A project CHANGE with no minutes sent re-fills the window from the new
+		// project (#1674): the stored window belongs to the old one. A window the
+		// caller sent always wins; an unchanged project keeps it.
+		const projectChanged =
+			args.projectId !== undefined &&
+			args.projectId !== null &&
+			args.projectId !== before.projectId;
+		// Explicitly unlinking a linked project (projectId: null) does what the
+		// web sheet's pickProject(null) does (#1683): the window resets to the
+		// house 5-7, and the name, path and level are not carried over (the
+		// picker has no free-text inputs, so the writer is sent none and stores
+		// null). Anything the caller sends still wins. The implicit unlink (free
+		// text named) is not this: the sheet keeps the window when only text is
+		// edited.
+		const projectCleared = args.projectId === null && before.projectId !== null;
 		const data: SpeechInput = { ...parsed.data };
 		if (!sent("speechTitle"))
 			data.speechTitle = (before.speechTitle as string | null) ?? "";
@@ -293,66 +312,88 @@ async function compute(
 			"projectLevel",
 			"presentationUrl",
 		] as const) {
-			if (!sent(f)) data[f] = (before[f] as string | null) ?? "";
+			if (sent(f)) continue;
+			data[f] =
+				projectCleared && FREE_TEXT_PROJECT.includes(f)
+					? ""
+					: ((before[f] as string | null) ?? "");
 		}
-		// A project CHANGE with no minutes sent re-fills the window from the new
-		// project (#1674): the stored window belongs to the old one. A window the
-		// caller sent always wins; an unchanged or cleared project keeps it.
-		const projectChanged =
-			args.projectId !== undefined &&
-			args.projectId !== null &&
-			args.projectId !== before.projectId;
-		// Explicitly unlinking a linked project (projectId: null) resets the window
-		// to the house 5-7, as the web sheet's pickProject(null) does (#1683). The
-		// implicit unlink (free text named) is not this: the sheet keeps the window
-		// when only text is edited. Free text itself is kept either way, as there.
-		const projectCleared = args.projectId === null && before.projectId !== null;
 		if (!minutesSent) {
 			// `parsed.data` already carries the stored window (merged from `before`);
 			// a project change drops it so applyProjectDisplay re-fills.
-			data.minMinutes = projectChanged
-				? undefined
+			const window = projectChanged
+				? null
 				: projectCleared
-					? DEFAULT_SPEECH_WINDOW.min
-					: ((before.minMinutes as number | null) ?? undefined);
-			data.maxMinutes = projectChanged
-				? undefined
-				: projectCleared
-					? DEFAULT_SPEECH_WINDOW.max
-					: ((before.maxMinutes as number | null) ?? undefined);
+					? DEFAULT_SPEECH_WINDOW
+					: {
+							min: (before.minMinutes as number | null) ?? undefined,
+							max: (before.maxMinutes as number | null) ?? undefined,
+						};
+			data.minMinutes = window?.min;
+			data.maxMinutes = window?.max;
 		}
 		details = data;
-		// What the writer will actually store: a linked project's catalogue
-		// display replaces the free-text triple and fills an unset window
-		// (applyProjectDisplay, the writer's own step).
-		const after = await applyProjectDisplay(
-			conn,
-			normalizeSpeech(data).content,
-		);
-		const afterValues: Values = {
-			speechTitle: after.title,
-			introduction: after.introduction,
-			pathwayPath: after.pathwayPath,
-			projectName: after.projectName,
-			projectLevel: after.projectLevel,
-			projectId: after.projectId,
-			minMinutes: after.minMinutes,
-			maxMinutes: after.maxMinutes,
-			presentationUrl: after.presentationUrl,
-		};
-		for (const f of FIELDS) {
-			// A slot with no speech reads as "TBA" on the agenda.
-			const was =
-				f === "speechTitle" ? (before[f] ?? TBA_SPEECH_TITLE) : before[f];
-			if (was !== afterValues[f]) {
-				changes.push({ field: f, before: was, after: afterValues[f] });
+		// What the writer will actually store. A call with no content (a window
+		// alone is not content, #1674) stores no speech: on a slot with none it
+		// writes nothing, on a slot with one it UNLINKS it, and the values the
+		// call named are not kept either way (editSlotSpeech).
+		const normalized = normalizeSpeech(data);
+		if (!normalized.hasContent) {
+			speech = chosen.speechId ? "unlinked" : "none";
+			if (speech === "none") {
+				blocking.push({
+					code: "NOTHING_TO_STORE",
+					message:
+						"That would store no speech: a length alone is not a speech. Send a title, project, introduction or slides link too.",
+				});
+			} else {
+				const gone: Values = {
+					speechTitle: TBA_SPEECH_TITLE,
+					introduction: null,
+					pathwayPath: null,
+					projectName: null,
+					projectLevel: null,
+					projectId: null,
+					minMinutes: null,
+					maxMinutes: null,
+					presentationUrl: null,
+				};
+				for (const f of FIELDS) {
+					const was =
+						f === "speechTitle" ? (before[f] ?? TBA_SPEECH_TITLE) : before[f];
+					if (was !== gone[f])
+						changes.push({ field: f, before: was, after: gone[f] });
+				}
 			}
-		}
-		if (changes.length === 0) {
-			blocking.push({
-				code: "NO_CHANGE",
-				message: "Those details are already what the speech says.",
-			});
+		} else {
+			// A linked project's catalogue display replaces the free-text triple
+			// and fills an unset window (applyProjectDisplay, the writer's step).
+			const after = await applyProjectDisplay(conn, normalized.content);
+			const afterValues: Values = {
+				speechTitle: after.title,
+				introduction: after.introduction,
+				pathwayPath: after.pathwayPath,
+				projectName: after.projectName,
+				projectLevel: after.projectLevel,
+				projectId: after.projectId,
+				minMinutes: after.minMinutes,
+				maxMinutes: after.maxMinutes,
+				presentationUrl: after.presentationUrl,
+			};
+			for (const f of FIELDS) {
+				// A slot with no speech reads as "TBA" on the agenda.
+				const was =
+					f === "speechTitle" ? (before[f] ?? TBA_SPEECH_TITLE) : before[f];
+				if (was !== afterValues[f]) {
+					changes.push({ field: f, before: was, after: afterValues[f] });
+				}
+			}
+			if (changes.length === 0) {
+				blocking.push({
+					code: "NO_CHANGE",
+					message: "Those details are already what the speech says.",
+				});
+			}
 		}
 	}
 
@@ -364,6 +405,7 @@ async function compute(
 			status: facts.status,
 		},
 		slotLabel: chosen ? (labels.get(chosen.slotId) ?? null) : null,
+		speech,
 		changes,
 	};
 	return {
@@ -410,7 +452,11 @@ export const setMySpeechDetailsTool: McpToolDefinition = {
 			"changed field, before and after), show it to the user, and only after " +
 			"they agree call again with the same input plus the planHash. Naming " +
 			"pathwayPath, projectName or projectLevel without a projectId unlinks a " +
-			"linked catalogue project, since the link would overwrite them.",
+			"linked catalogue project, since the link would overwrite them. projectId " +
+			"null unlinks it, resets the length to 5-7 and drops the stored " +
+			"project name, path and level, as the app does; the preview lists each. " +
+			"A call that leaves no title, project, introduction or slides link " +
+			"stores no speech (an existing one is unlinked); the preview says so.",
 		inputSchema,
 	},
 	handler: async (input, ctx) => {
