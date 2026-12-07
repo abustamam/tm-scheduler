@@ -22,6 +22,7 @@ import { z } from "zod";
 import { db } from "#/db";
 import { roleDefinitions, roleSlots, speeches } from "#/db/schema";
 import { planHash } from "#/lib/mcp-plan";
+import { DEFAULT_SPEECH_WINDOW } from "#/lib/project-speech-windows";
 import { TBA_SPEECH_TITLE } from "#/lib/speech-title";
 import { lockClubForWrite } from "#/server/club-write-lock";
 import {
@@ -301,15 +302,24 @@ async function compute(
 			args.projectId !== undefined &&
 			args.projectId !== null &&
 			args.projectId !== before.projectId;
+		// Explicitly unlinking a linked project (projectId: null) resets the window
+		// to the house 5-7, as the web sheet's pickProject(null) does (#1683). The
+		// implicit unlink (free text named) is not this: the sheet keeps the window
+		// when only text is edited. Free text itself is kept either way, as there.
+		const projectCleared = args.projectId === null && before.projectId !== null;
 		if (!minutesSent) {
 			// `parsed.data` already carries the stored window (merged from `before`);
 			// a project change drops it so applyProjectDisplay re-fills.
 			data.minMinutes = projectChanged
 				? undefined
-				: ((before.minMinutes as number | null) ?? undefined);
+				: projectCleared
+					? DEFAULT_SPEECH_WINDOW.min
+					: ((before.minMinutes as number | null) ?? undefined);
 			data.maxMinutes = projectChanged
 				? undefined
-				: ((before.maxMinutes as number | null) ?? undefined);
+				: projectCleared
+					? DEFAULT_SPEECH_WINDOW.max
+					: ((before.maxMinutes as number | null) ?? undefined);
 		}
 		details = data;
 		// What the writer will actually store: a linked project's catalogue

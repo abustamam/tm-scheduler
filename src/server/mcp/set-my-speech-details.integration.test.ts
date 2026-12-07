@@ -692,5 +692,62 @@ describe.skipIf(!hasTestDb)("set_my_speech_details (#1571)", () => {
 				expect(win(await speechOf(slotId ?? ""))).toEqual([6, 9]);
 			});
 		});
+
+		// Card: protects=clearing a project over the connector resets the window
+		// to 5-7 like the web sheet (#1683), keeps the free text, and a window the
+		// caller sends still wins; fails_when=the old window survives the clear.
+		it("clearing the project resets the window to 5-7 and keeps the text", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([8, 10]);
+				const before = await speechOf(slotId ?? "");
+				const p = await preview(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+				});
+				expect(p.plan.changes).toEqual(
+					expect.arrayContaining([
+						{ field: "minMinutes", before: 8, after: 5 },
+						{ field: "maxMinutes", before: 10, after: 7 },
+					]),
+				);
+				await call(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+					planHash: p.planHash,
+				});
+				const after = await speechOf(slotId ?? "");
+				expect(win(after)).toEqual([5, 7]);
+				expect(after?.projectId).toBeNull();
+				expect(after?.projectName).toEqual(before?.projectName);
+			});
+		});
+
+		it("clearing the project with a window sent keeps the sent window", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				await set(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+					minMinutes: 3,
+					maxMinutes: 4,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([3, 4]);
+			});
+		});
 	});
 });
