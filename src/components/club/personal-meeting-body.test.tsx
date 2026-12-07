@@ -540,6 +540,53 @@ describe("PersonalMeetingBody — what it renders", () => {
 		expect(screen.queryByText(/Theme: \u201c/)).toBeNull();
 	});
 
+	// protects=a saved value is not crossed out on /me while a done duty with no doneLabel still is; fails_when=line-through lands on the theme, Word of the Day or Table Topics value, or leaves the speech-details label; no_claim=colour contrast and wrapping (browser checks)
+	it("does not strike through a done row's saved value (#1693)", async () => {
+		const meeting = {
+			...makeView().meeting,
+			theme: "Fresh starts",
+			wordOfTheDay: "Gather",
+			tableTopicsNotes: "Topics",
+		};
+		const roleBase = makeView().roles[0];
+		const cases: [string, string, RegExp][] = [
+			[
+				"Toastmaster of the Day",
+				"toastmaster_of_the_day",
+				/Theme: \u201cFresh starts\u201d/,
+			],
+			["Grammarian", "grammarian", /Word of the Day: \u201cGather\u201d/],
+			["Table Topics Master", "table_topics_master", /Table Topics: set/],
+		];
+		for (const [roleName, roleKey, text] of cases) {
+			await renderBody(
+				makeView({ meeting, roles: [{ ...roleBase, roleName, roleKey }] }),
+			);
+			const link = screen.getByRole("link", { name: text });
+			expect(link.textContent).toContain("Done:");
+			const valueEl = link.querySelector("span.min-w-0") as HTMLElement;
+			expect(valueEl.textContent).toMatch(text);
+			expect(valueEl.className).not.toContain("line-through");
+			expect(valueEl.className).toContain("break-words");
+			cleanup();
+		}
+		await renderBody(
+			makeView({
+				meeting,
+				roles: [
+					{
+						...roleBase,
+						roleName: "Speaker",
+						roleKey: "speaker",
+						speechTitle: "My Speech",
+					},
+				],
+			}),
+		);
+		const label = screen.getByText("Add your speech details");
+		expect(label.className).toContain("line-through");
+	});
+
 	it("offers the confirm prompt for a role that owns no recordable duty", async () => {
 		await renderBody(
 			makeView({

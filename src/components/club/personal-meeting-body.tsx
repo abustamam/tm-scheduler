@@ -543,7 +543,12 @@ export function PersonalMeetingBody({
 								<ul className="mt-2 space-y-1">
 									{duties.length > 0 ? (
 										duties.map((duty) => {
-											const done = duty.done(buildDutyContext(view, role));
+											const dutyCtx = buildDutyContext(view, role);
+											const done = duty.done(dutyCtx);
+											// A done duty with a `doneLabel` shows the member's saved
+											// value (#1693): muted like a finished row, but never
+											// struck through, which read as "rejected".
+											const showsValue = done && duty.doneLabel != null;
 											return (
 												<li key={duty.id}>
 													{/* `duty.href` as given — the duty registry owns
@@ -554,10 +559,10 @@ export function PersonalMeetingBody({
 														{/* A done duty shows its saved value (#1688), which can
 														    be long and unbroken, so it wraps inside the row. */}
 														<span
-															className={`${dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
+															className={`${showsValue ? "text-muted-foreground" : dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
 														>
-															{done && duty.doneLabel
-																? duty.doneLabel(buildDutyContext(view, role))
+															{showsValue && duty.doneLabel
+																? duty.doneLabel(dutyCtx)
 																: duty.label}
 														</span>
 													</Link>
