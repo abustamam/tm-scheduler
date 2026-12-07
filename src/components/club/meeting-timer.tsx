@@ -207,12 +207,25 @@ export function MeetingTimer({
 	 * than one.
 	 */
 	const record = useCallback(
-		async (segment: TimerSegment, elapsedSeconds: number) => {
+		async (
+			segment: TimerSegment,
+			elapsedSeconds: number,
+			// A typed time (#1694) shows a refusal in its own editor, so the card's
+			// outcome line must not repeat it. Returns the refusal, or null.
+			typed = false,
+		): Promise<string | null> => {
 			if (!recording?.canRecord || !segment.recordable || !segment.slotId) {
-				return;
+				return null;
 			}
 			const slotId = segment.slotId;
-			setOutcomes((prev) => ({ ...prev, [segment.key]: { status: "saving" } }));
+			// A typed time keeps the receipt it is about to replace until the server
+			// answers, so a refusal leaves the card as it was.
+			if (!typed) {
+				setOutcomes((prev) => ({
+					...prev,
+					[segment.key]: { status: "saving" },
+				}));
+			}
 			try {
 				const saved = await recordTiming({
 					data: {
@@ -245,17 +258,19 @@ export function MeetingTimer({
 					},
 				}));
 			} catch (err) {
+				const message =
+					err instanceof Error
+						? err.message
+						: typed
+							? "Couldn't save that time. Try again."
+							: "Couldn't save that time. The clock still shows it.";
+				if (typed) return message;
 				setOutcomes((prev) => ({
 					...prev,
-					[segment.key]: {
-						status: "error",
-						message:
-							err instanceof Error
-								? err.message
-								: "Couldn't save that time. The clock still shows it.",
-					},
+					[segment.key]: { status: "error", message },
 				}));
 			}
+			return null;
 		},
 		[recording],
 	);
@@ -309,6 +324,26 @@ export function MeetingTimer({
 		[record],
 	);
 
+	// A typed time goes through the same `record` as Stop. On success the clock
+	// returns to idle WITHOUT clearing the receipt (`dispatch`'s reset would).
+	const enterTime = useCallback(
+		async (segment: TimerSegment, seconds: number) => {
+			const refusal = await record(segment, seconds, true);
+			if (refusal === null) {
+				statesRef.current = {
+					...statesRef.current,
+					[segment.key]: timerReducer(
+						statesRef.current[segment.key] ?? IDLE_TIMER,
+						{ type: "reset" },
+					),
+				};
+				setStates(statesRef.current);
+			}
+			return refusal;
+		},
+		[record],
+	);
+
 	const limits = hasTableTopicsLimits(tableTopicsLimits)
 		? tableTopicsLimits
 		: null;
@@ -349,6 +384,7 @@ export function MeetingTimer({
 								outcome={outcomes[segment.key]}
 								canRecord={recording?.canRecord ?? false}
 								onAction={(action) => dispatch(segment, action)}
+								onEnterTime={(seconds) => enterTime(segment, seconds)}
 							/>
 						</li>
 					))}
