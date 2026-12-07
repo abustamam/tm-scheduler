@@ -69,6 +69,11 @@ vi.mock("#/server/voting", () => ({
 vi.mock("#/server/members", () => ({ listMembers: vi.fn() }));
 // The flyer route's one reader (#931).
 vi.mock("#/server/promo", () => ({ getPublicFlyer: vi.fn() }));
+// The per-meeting guest book's one reader (#1690).
+vi.mock("#/server/guest-pipeline", () => ({
+	getMeetingGuestBook: vi.fn(),
+	submitMeetingGuestBook: vi.fn(),
+}));
 // The feedback page's reader and write (#984).
 vi.mock("#/server/role-feedback", () => ({
 	getFeedbackTargetsPublic: vi.fn(),
@@ -95,6 +100,7 @@ vi.mock("#/components/agenda/agenda-editor", () => ({
 import { MeetingNotFound } from "#/components/meeting-not-found";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { getClubLogoMeta } from "#/server/club-logo";
+import { getMeetingGuestBook } from "#/server/guest-pipeline";
 import {
 	addAgendaRowFn,
 	getAgendaDraft,
@@ -114,6 +120,7 @@ import { Route as MeWordRoute } from "./club.$clubId.meeting.$meetingId_.me_.wor
 import { Route as RunOfShowRoute } from "./club.$clubId_.meeting.$meetingId.agenda";
 import { Route as FeedbackRoute } from "./club.$clubId_.meeting.$meetingId.feedback";
 import { Route as FlyerRoute } from "./club.$clubId_.meeting.$meetingId.flyer";
+import { Route as GuestBookRoute } from "./club.$clubId_.meeting.$meetingId.guest-book";
 import { Route as PresentRoute } from "./club.$clubId_.meeting.$meetingId.present";
 import { Route as PrintRoute } from "./club.$clubId_.meeting.$meetingId.print";
 import { Route as RsvpRoute } from "./club.$clubId_.meeting.$meetingId.rsvp";
@@ -197,6 +204,7 @@ const NOT_FOUND = () => new Error("Meeting not found.");
 const AGENDA_FILE = "club.$clubId.meeting.$meetingId_.agenda.edit.tsx";
 const FLYER_FILE = "club.$clubId_.meeting.$meetingId.flyer.tsx";
 const FEEDBACK_FILE = "club.$clubId_.meeting.$meetingId.feedback.tsx";
+const GUEST_BOOK_FILE = "club.$clubId_.meeting.$meetingId.guest-book.tsx";
 
 /**
  * Every sub-route that reads the meeting through `getPublicMeetingByKey` /
@@ -340,6 +348,7 @@ const NOT_FOUND_ROUTES: { name: string; file: string; route: AnyRoute }[] = [
 	{ name: "agenda", file: AGENDA_FILE, route: AgendaRoute },
 	{ name: "flyer", file: FLYER_FILE, route: FlyerRoute },
 	{ name: "feedback", file: FEEDBACK_FILE, route: FeedbackRoute },
+	{ name: "guest-book", file: GUEST_BOOK_FILE, route: GuestBookRoute },
 	...KEY_READER_ROUTES.filter((r) => !r.name.includes("(")).map(
 		({ name, file, route }) => ({ name, file, route }),
 	),
@@ -366,6 +375,7 @@ describe("every meeting sub-route is covered here (#877)", () => {
 		AGENDA_FILE,
 		FLYER_FILE,
 		FEEDBACK_FILE,
+		GUEST_BOOK_FILE,
 		...KEY_READER_ROUTES.map((r) => r.file),
 	]);
 	const notFound = new Set(NOT_FOUND_ROUTES.map((r) => r.file));
@@ -557,6 +567,56 @@ describe("feedback resolves a date key (#984)", () => {
 		const boom = new Error("connection terminated");
 		vi.mocked(getFeedbackTargetsPublic).mockRejectedValue(boom);
 		await expect(runLoader(FeedbackRoute, DATE_KEY)).rejects.toBe(boom);
+	});
+});
+
+/**
+ * The per-meeting guest book (#1690) reads through its own public reader, whose
+ * shape is not the meeting detail, so it has its own block like the flyer
+ * rather than a KEY_READER_ROUTES row (that table drives `getPublicMeetingByKey`
+ * and a cross-club case this loader does not have). `getMeetingGuestBook`
+ * resolves the key through `resolvePublicMeetingKey`, scoped to the club, so
+ * another club's meeting arrives as "Meeting not found."
+ * (`guest-pipeline-logic.meeting-guest-book.integration.test.ts` is the
+ * DB-backed half).
+ */
+describe("guest-book resolves a date key (#1690)", () => {
+	const book = () => ({
+		meetingId: MEETING_ID,
+		urlKey: DATE_KEY,
+		clubName: "Downtown Toastmasters",
+		clubNumber: null,
+		scheduledAt: "2026-09-26T18:45:00Z",
+		lengthMinutes: 60,
+		timezone: "UTC",
+		status: "scheduled" as const,
+		phase: "early" as const,
+	});
+
+	it("guest-book: sends the date key to the reader verbatim", async () => {
+		mockClub();
+		vi.mocked(getMeetingGuestBook).mockResolvedValue(book());
+		await runLoader(GuestBookRoute, DATE_KEY);
+		expect(getMeetingGuestBook).toHaveBeenCalledWith({
+			data: { clubId: CLUB_ID, key: DATE_KEY },
+		});
+	});
+
+	it("guest-book: a date with no meeting, or a garbage key, is notFound()", async () => {
+		mockClub();
+		vi.mocked(getMeetingGuestBook).mockRejectedValue(NOT_FOUND());
+		for (const key of [DATE_KEY, "not-a-meeting"]) {
+			await expect(runLoader(GuestBookRoute, key)).rejects.toSatisfy(
+				isNotFound,
+			);
+		}
+	});
+
+	it("guest-book: any other failure still propagates", async () => {
+		mockClub();
+		const boom = new Error("connection terminated");
+		vi.mocked(getMeetingGuestBook).mockRejectedValue(boom);
+		await expect(runLoader(GuestBookRoute, DATE_KEY)).rejects.toBe(boom);
 	});
 });
 
