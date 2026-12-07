@@ -101,7 +101,9 @@ export const NOTHING_TO_CHANGE_MESSAGE =
 export const NO_RULE_FOR_LOCATION_MESSAGE =
 	"This club has no standing meeting schedule yet, so there is no schedule location to change. Set up a meeting schedule in the app first, or send defaultLocation to set the club's default location.";
 export const LOCATION_KEEPS_NOTE =
-	"Meetings already on the calendar keep their current location. Use edit_meeting to move them.";
+	"Meetings already on the calendar keep their current location. Use edit_meeting to move them. Because they keep the old location, a later time change will also leave them at their old time (they count as differing from the defaults).";
+export const ADMIN_ONLY_MESSAGE =
+	"Changing location, defaultLocation or defaultJoinUrl needs the club admin role, as in the app. Officers can change timeOfDay, scheduleText and defaultMeetingMinutes.";
 export const DEFAULT_KEEPS_NOTE =
 	"Meetings that already exist keep their current location and video-call link. Use edit_meeting to change them.";
 export const BAD_TIME_MESSAGE =
@@ -116,6 +118,9 @@ const STALE_PLAN_MESSAGE =
 	"The club's schedule or its meetings changed since that preview. Show the user the fresh plan and ask again.";
 
 const MAX_LOCATION_INPUT_CHARS = 10_000;
+
+/** The fields only a club admin may send; the app's equivalents are admin-only. */
+const ADMIN_ONLY_FIELDS = ["location", "defaultLocation", "defaultJoinUrl"];
 
 /** A meeting's location, as the browser validates it; blank is null. */
 const LOCATION_FIELD = MEETING_FIELDS.location
@@ -144,6 +149,11 @@ const inputSchema = {
 		.max(MAX_DEFAULT_MEETING_MINUTES)
 		.optional()
 		.describe("The length new meetings get. Existing meetings keep theirs."),
+	// The three location inputs are plain strings here and are validated again
+	// with the browser's own schemas via `checked(...)` in the handler: those
+	// schemas carry transforms, which zod cannot represent in the JSON schema the
+	// MCP SDK publishes for the tool (z.toJSONSchema throws). The cap only bounds
+	// the work `checked` does.
 	location: z
 		.string()
 		.max(MAX_LOCATION_INPUT_CHARS)
@@ -361,27 +371,23 @@ async function buildPlan(
 		};
 	}
 
-	if (rule && args.location !== undefined && args.location !== rule.location) {
-		changes.location = { from: rule.location, to: args.location };
-	}
-	if (
-		args.defaultLocation !== undefined &&
-		args.defaultLocation !== club.defaultLocation
-	) {
-		changes.defaultLocation = {
-			from: club.defaultLocation,
-			to: args.defaultLocation,
-		};
-	}
-	if (
-		args.defaultJoinUrl !== undefined &&
-		args.defaultJoinUrl !== club.defaultJoinUrl
-	) {
-		changes.defaultJoinUrl = {
-			from: club.defaultJoinUrl,
-			to: args.defaultJoinUrl,
-		};
-	}
+	// A field sent with its stored value is not a change.
+	const differs = <T>(sent: T | undefined, stored: T): Change<T> | undefined =>
+		sent !== undefined && sent !== stored
+			? { from: stored, to: sent }
+			: undefined;
+	const locationChange = rule && differs(args.location, rule.location);
+	if (locationChange) changes.location = locationChange;
+	const defaultLocationChange = differs(
+		args.defaultLocation,
+		club.defaultLocation,
+	);
+	if (defaultLocationChange) changes.defaultLocation = defaultLocationChange;
+	const defaultJoinUrlChange = differs(
+		args.defaultJoinUrl,
+		club.defaultJoinUrl,
+	);
+	if (defaultJoinUrlChange) changes.defaultJoinUrl = defaultJoinUrlChange;
 
 	// Meetings already on the calendar are not touched by a location change; a
 	// time change deletes and recreates its own set, and those take the new one.
@@ -404,14 +410,15 @@ async function buildPlan(
 		futureMeetingsKeepingLocation = rows.filter((m) => !gone.has(m.id)).length;
 		const n = futureMeetingsKeepingLocation;
 		const count = `${n} future scheduled meeting${n === 1 ? "" : "s"}`;
+		const keep = n === 1 ? "keeps" : "keep";
 		if (changes.location) {
 			warnings.push(
-				`${count} already on the calendar keep${n === 1 ? "s" : ""} the current location. ${LOCATION_KEEPS_NOTE}`,
+				`${count} already on the calendar ${keep} the current location. ${LOCATION_KEEPS_NOTE}`,
 			);
 		}
 		if (changes.defaultLocation || changes.defaultJoinUrl) {
 			warnings.push(
-				`${count} already exist and keep${n === 1 ? "s" : ""} the current location and video-call link. ${DEFAULT_KEEPS_NOTE}`,
+				`${count} already exist and ${keep} the current location and video-call link. ${DEFAULT_KEEPS_NOTE}`,
 			);
 		}
 	}
@@ -487,7 +494,10 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 			"the standing schedule's location (location, null clears it), its " +
 			"free-text schedule line (scheduleText), the length new meetings get " +
 			"(defaultMeetingMinutes), and/or the club's default location " +
-			"(defaultLocation) and default video-call link (defaultJoinUrl). Send at least one. Without " +
+			"(defaultLocation) and default video-call link (defaultJoinUrl). Send at least one. " +
+			"The three location fields (location, defaultLocation, defaultJoinUrl) need the club admin role: " +
+			"an officer who is not an admin sending any of them is refused, and may still change " +
+			"timeOfDay, scheduleText and defaultMeetingMinutes. Without " +
 			"planHash this writes nothing: it returns a plan with old to new for " +
 			"each field, the future meetings a time change will delete and " +
 			"recreate at the new time, the touched meetings that keep their old " +
@@ -512,6 +522,20 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 		}
 		const { club, user } = await authorizeToken(ctx, clubIdParsed.data);
 		const clubId = club.clubId;
+
+		// Admin only, like the app's own settings (`requireClubRole(..., ["admin"])`
+		// in clubs.ts and recurrence-rule.ts). Checked on the raw input and on every
+		// call, so the apply re-checks it and never trusts the preview; an officer
+		// who merely sends a field, even with its stored value or null, is refused
+		// before anything is read or validated.
+		if (
+			club.via !== "admin" &&
+			ADMIN_ONLY_FIELDS.some(
+				(f) => (input as Record<string, unknown>)[f] !== undefined,
+			)
+		) {
+			throw new McpError("FORBIDDEN", ADMIN_ONLY_MESSAGE);
+		}
 
 		// safeParse, so a bad length or text is `VALIDATION` here too and not a
 		// bare ZodError the transport has to translate.

@@ -16,6 +16,7 @@ import {
 	guests,
 	meetingGuestRsvps,
 	meetings,
+	officerTerms,
 	roleSlots,
 } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
@@ -885,7 +886,111 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 				preview({ location: "Room 2", defaultLocation: "Library" }),
 				"VALIDATION",
 			);
+			// The apply path reaches the same refusal and writes nothing either.
+			await expectMcpError(
+				apply({ location: "Room 2", defaultLocation: "Library" }, "any-hash"),
+				"VALIDATION",
+			);
 			expect(await snapshot()).toEqual(before);
+		});
+
+		it("a blank location and a blank defaultLocation are stored as null", async () => {
+			await testDb
+				.update(clubs)
+				.set({ defaultLocation: "Library" })
+				.where(eq(clubs.id, seed.clubId));
+			const input = { location: "   ", defaultLocation: "" };
+			const p = await preview(input);
+			expect(p.plan.changes.location).toEqual({
+				from: "Main Hall",
+				to: null,
+			});
+			expect(p.plan.changes.defaultLocation).toEqual({
+				from: "Library",
+				to: null,
+			});
+			await apply(input, p.planHash as string);
+			expect((await getRecurrenceRule(seed.clubId))?.location).toBeNull();
+			expect((await clubRow())?.defaultLocation).toBeNull();
+		});
+
+		it("the location warning says a later time change leaves existing meetings at their old time", async () => {
+			const p = await preview({ location: "Room 2" });
+			const warning = p.plan.warnings.join(" ");
+			expect(warning).toContain("edit_meeting");
+			expect(warning).toContain("later time change");
+		});
+
+		describe("admin role for the location fields", () => {
+			beforeEach(async () => {
+				await testDb
+					.insert(officerTerms)
+					.values({ membershipId: seed.memberId, position: "treasurer" });
+			});
+
+			const adminOnly: [string, Record<string, unknown>][] = [
+				["location", { location: "Room 2" }],
+				["location with its current value", { location: "Main Hall" }],
+				["location null", { location: null }],
+				["defaultLocation", { defaultLocation: "Library" }],
+				["defaultLocation null", { defaultLocation: null }],
+				["defaultJoinUrl", { defaultJoinUrl: "zoom.us/j/123456" }],
+				["defaultJoinUrl null", { defaultJoinUrl: null }],
+				[
+					"an existing field plus a new one",
+					{ timeOfDay: "19:30", defaultLocation: "Library" },
+				],
+			];
+
+			for (const [label, input] of adminOnly) {
+				it(`an officer who is not an admin sending ${label} is FORBIDDEN on preview and apply, and nothing is written`, async () => {
+					const before = await snapshot();
+					const clubBefore = await clubRow();
+					const err = await expectMcpError(
+						call(memberToken, input),
+						"FORBIDDEN",
+					);
+					expect(err.message).toContain("admin");
+					// A real hash from the admin's preview: the officer's apply must be
+					// refused on the role, not on the plan.
+					const p = await preview(input);
+					await expectMcpError(
+						call(memberToken, { ...input, planHash: p.planHash }),
+						"FORBIDDEN",
+					);
+					expect(await snapshot()).toEqual(before);
+					expect(await clubRow()).toEqual(clubBefore);
+				});
+			}
+
+			it("an officer sending only the existing fields still works", async () => {
+				const input = {
+					timeOfDay: "19:30",
+					scheduleText: "Thursdays, 7:30 PM",
+					defaultMeetingMinutes: 60,
+				};
+				const p = (await call(memberToken, input)) as Result;
+				expect(p.applied).toBe(false);
+				const a = (await call(memberToken, {
+					...input,
+					planHash: p.planHash,
+				})) as Result;
+				expect(a.applied).toBe(true);
+				expect((await getRecurrenceRule(seed.clubId))?.timeOfDay).toBe("19:30");
+				expect((await clubRow())?.defaultMeetingMinutes).toBe(60);
+			});
+
+			it("an admin can send all three new fields together", async () => {
+				const input = {
+					location: "Room 2",
+					defaultLocation: "Library",
+					defaultJoinUrl: "zoom.us/j/123456",
+				};
+				const p = await preview(input);
+				await apply(input, p.planHash as string);
+				expect((await getRecurrenceRule(seed.clubId))?.location).toBe("Room 2");
+				expect((await clubRow())?.defaultLocation).toBe("Library");
+			});
 		});
 
 		it("input the browser rejects is rejected: an over-long location, a non-link join URL", async () => {
