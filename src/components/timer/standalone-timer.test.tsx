@@ -379,3 +379,200 @@ describe("remembering", () => {
 		expect(field(/^Green/)).toBe("5:00");
 	});
 });
+
+describe("saved results (#1695)", () => {
+	const KEY = "gavelup:timer:results";
+	const stored = () =>
+		JSON.parse(window.localStorage.getItem(KEY) ?? "null") as
+			| Record<string, unknown>[]
+			| null;
+	const rows = () =>
+		[...document.querySelectorAll("section[aria-labelledby=results] li")].map(
+			(li) => li.textContent ?? "",
+		);
+	const stopAt = async (ms: number) => {
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(ms);
+		await click(screen.getByRole("button", { name: "Stop" }));
+	};
+	const save = (name: string) => type(/^Name$/, name);
+	const seed = (list: unknown[]) =>
+		window.localStorage.setItem(KEY, JSON.stringify(list));
+	const old = (id: string, savedAt: number) => ({
+		id,
+		name: `N${id}`,
+		elapsedSeconds: 330,
+		marks: { green: 5, yellow: 6, red: 7 },
+		presetLabel: "Speech",
+		entered: false,
+		savedAt,
+	});
+
+	// protects=a measured time is stored with its marks, listed with a verdict, and the clock returns to idle;
+	// fails_when=the entry is missing or wrong, the verdict is absent, or the clock stays stopped;
+	// no_claim=the verdict rule itself (timing-verdict's own tests)
+	it("saves a stopped run, lists it with its verdict, and goes idle", async () => {
+		render(<StandaloneTimer />);
+		await stopAt(330 * 1000);
+		await save("Ana");
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(stored()).toMatchObject([
+			{
+				name: "Ana",
+				elapsedSeconds: 330,
+				entered: false,
+				presetLabel: "Speech",
+				marks: { green: 5, yellow: 6, red: 7 },
+			},
+		]);
+		expect(rows()).toHaveLength(1);
+		expect(rows()[0]).toContain("Ana");
+		expect(rows()[0]).toContain("5:30");
+		expect(rows()[0]).toContain("Qualified");
+		expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Save result" })).toBeNull();
+	});
+
+	// protects=a save with no name is refused inline and writes nothing;
+	// fails_when=an unnamed result is stored, or the clock resets and the time is lost;
+	// no_claim=the 80 character limit
+	it("refuses an empty name and keeps the clock stopped", async () => {
+		render(<StandaloneTimer />);
+		await stopAt(330 * 1000);
+		await save("   ");
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(screen.getByRole("alert").textContent).toMatch(/name/i);
+		expect(stored()).toBeNull();
+		expect(screen.getByRole("button", { name: "Save result" })).toBeTruthy();
+	});
+
+	// protects=a typed time is stored as typed, with entered true, using the current marks;
+	// fails_when=entered is false, or the shorthand parses to another number;
+	// no_claim=the typed form while the clock runs
+	it("saves a typed time", async () => {
+		render(<StandaloneTimer />);
+		await type(/^Speaker name/, "Ben");
+		await type(/^Time$/, "2:10");
+		await click(screen.getByRole("button", { name: "Save time" }));
+		expect(stored()).toMatchObject([
+			{ name: "Ben", elapsedSeconds: 130, entered: true },
+		]);
+		expect(rows()[0]).toContain("typed");
+		expect(rows()[0]).toContain("Under time");
+	});
+
+	// protects=a bad time or an empty name saves nothing and says why;
+	// fails_when=either is stored, or no inline error appears;
+	// no_claim=which message wording is shown
+	it.each([
+		["Ben", "75"],
+		["Ben", "abc"],
+		["", "2:10"],
+	])("refuses typed %j / %j", async (name, time) => {
+		render(<StandaloneTimer />);
+		await type(/^Speaker name/, name);
+		await type(/^Time$/, time);
+		await click(screen.getByRole("button", { name: "Save time" }));
+		expect(screen.getByRole("alert")).toBeTruthy();
+		expect(stored()).toBeNull();
+	});
+
+	// protects=the typed form is off while the marks are invalid;
+	// fails_when=Save time stays enabled with unusable marks;
+	// no_claim=the clock card, covered under validation
+	it("disables Save time while the marks are invalid", async () => {
+		render(<StandaloneTimer />);
+		await type(/^Green/, "abc");
+		expect(
+			(screen.getByRole("button", { name: "Save time" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+	});
+
+	// protects=a reload shows what was saved, newest first;
+	// fails_when=results are not read after mount, or order follows storage order;
+	// no_claim=server-render parity (the hydration gate)
+	it("shows stored results after mount, newest first", () => {
+		seed([old("1", 100), old("2", 300), old("3", 200)]);
+		render(<StandaloneTimer />);
+		expect(rows().map((r) => r.slice(0, 2))).toEqual(["N2", "N3", "N1"]);
+	});
+
+	// protects=Delete removes exactly one entry, in the list and in storage;
+	// fails_when=the wrong or every entry goes;
+	// no_claim=Clear all
+	it("deletes one result", async () => {
+		seed([old("1", 100), old("2", 300)]);
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Delete N1" }));
+		expect(rows()).toHaveLength(1);
+		expect(stored()?.map((r) => r.id)).toEqual(["2"]);
+	});
+
+	// protects=Clear all needs a second tap, then removes the key;
+	// fails_when=one tap clears, the second does not remove the key, or Cancel still clears;
+	// no_claim=window.confirm is not used
+	it("clears all only on the second tap", async () => {
+		seed([old("1", 100), old("2", 300)]);
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Clear all" }));
+		expect(stored()).toHaveLength(2);
+		await click(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.getByRole("button", { name: "Clear all" })).toBeTruthy();
+		await click(screen.getByRole("button", { name: "Clear all" }));
+		await click(screen.getByRole("button", { name: "Tap again to clear all" }));
+		expect(window.localStorage.getItem(KEY)).toBeNull();
+		expect(rows()).toHaveLength(0);
+	});
+
+	// protects=a refused write keeps the time on a stopped clock and says so;
+	// fails_when=the clock resets, the entry shows in the list, or no message appears;
+	// no_claim=recovery once storage works again
+	it("keeps the clock stopped when storage refuses the write", async () => {
+		render(<StandaloneTimer />);
+		await stopAt(330 * 1000);
+		await save("Ana");
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("full");
+		});
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Couldn't save on this device",
+		);
+		expect(rows()).toHaveLength(0);
+		expect(screen.getByRole("button", { name: "Save result" })).toBeTruthy();
+	});
+
+	// protects=the 201st result drops the oldest and the page says so;
+	// fails_when=the list grows past 200, the newest is dropped, or no notice appears;
+	// no_claim=cap behaviour for typed entries differs from measured ones
+	it("evicts the oldest at 200 and says so", async () => {
+		seed(Array.from({ length: 200 }, (_, i) => old(String(i), 1000 + i)));
+		render(<StandaloneTimer />);
+		await type(/^Speaker name/, "Newest");
+		await type(/^Time$/, "5:00");
+		await click(screen.getByRole("button", { name: "Save time" }));
+		expect(stored()).toHaveLength(200);
+		expect(stored()?.some((r) => r.id === "0")).toBe(false);
+		expect(stored()?.some((r) => r.name === "Newest")).toBe(true);
+		expect(screen.getByText("Oldest result removed (200 max).")).toBeTruthy();
+	});
+
+	// protects=Stop brings the Name field and Save into view, since the full-screen clock puts them a screen below (found at 375x812: Save at y=1384);
+	// fails_when=Stop scrolls nothing, or scrolls smoothly (a hidden tab never finishes it);
+	// no_claim=real layout: jsdom has none, the 375px position was measured in the built-in browser
+	it("scrolls the save card into view, instantly, on Stop", async () => {
+		const scroll = vi.fn();
+		Element.prototype.scrollIntoView = scroll;
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Start" }));
+		scroll.mockClear();
+		await at(1000);
+		await click(screen.getByRole("button", { name: "Stop" }));
+		expect(scroll).toHaveBeenCalledTimes(1);
+		expect(scroll.mock.contexts[0]).toBe(
+			screen.getByRole("button", { name: "Save result" }).closest("div"),
+		);
+		expect(scroll.mock.calls[0][0]).toEqual({ block: "center" });
+	});
+});

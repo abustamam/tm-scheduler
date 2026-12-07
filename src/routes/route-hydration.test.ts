@@ -735,6 +735,14 @@ describe("route hydration gate (#1000)", () => {
 					const mine = entries.filter((_, i) => i % BROWSERS === index);
 					for (const [fullPath, route] of mine) {
 						if (route.who !== "signed-out") continue;
+						// /timer reads its saved results after mount (#1695): seed one
+						// on this origin first, so the sweep covers a populated list.
+						if (fullPath === "/timer") {
+							await b.load(`${base}/about`);
+							await b.evaluate(
+								`localStorage.setItem("gavelup:timer:results", JSON.stringify([{id:"seed-1",name:"Seeded Sam",elapsedSeconds:330,marks:{green:5,yellow:6,red:7},presetLabel:"Speech",entered:false,savedAt:1}])), true`,
+							);
+						}
 						results.set(fullPath, await b.sweep(base, route.url(fixture)));
 					}
 					const signedIn = signIns.then(() =>
@@ -912,6 +920,21 @@ describe("route hydration gate (#1000)", () => {
 			expect(r.mismatches.map((m) => describeMismatch(r.path, m))).toEqual([]);
 			expect(tabPanelsVisible.minutes, "minutes panel hidden").toBe(true);
 			expect(tabPanelsVisible.roles, "roles panel still visible").toBe(false);
+		});
+
+		// protects=/timer's saved list is read after mount, so a populated
+		//   localStorage cannot make the server render and the first client render differ;
+		// fails_when=results are read during render (the list is in the server HTML
+		//   or the first client render and hydration reports a mismatch), or are not read at all;
+		// no_claim=the list's content or order (standalone-timer.test.tsx)
+		it("/timer shows its saved results after hydrating, with no mismatch (#1695)", () => {
+			const r = results.get("/timer");
+			if (ONLY.length && !r) return;
+			expect(r?.hydrated, "never hydrated").toBe(true);
+			expect(r?.text).toContain("Seeded Sam");
+			expect(
+				(r?.mismatches ?? []).map((m) => describeMismatch("/timer", m)),
+			).toEqual([]);
 		});
 
 		it("hydrates every route without a mismatch", () => {

@@ -14,24 +14,42 @@ import {
 	useWakeLock,
 } from "#/components/timer/timer-clock";
 import {
+	appendResult,
 	disqualifiedAfter,
 	fieldsForMarks,
 	loadRemembered,
+	loadResults,
+	MAX_NAME_LENGTH,
+	MAX_RESULTS,
 	type MarkFields,
+	newResultId,
 	PRESETS,
+	parseMark,
 	presetById,
 	type Selection,
 	saveRemembered,
+	saveResults,
+	type TimerResult,
 	validateMarks,
 } from "#/components/timer/timer-presets";
+import { Button } from "#/components/ui/button";
 import {
+	elapsedSeconds,
+	formatElapsedSeconds,
 	IDLE_TIMER,
 	type TimerAction,
 	type TimerState,
 	timerReducer,
 } from "#/lib/timer-state";
+import { TIMING_VERDICT_LABEL, timingVerdict } from "#/lib/timing-verdict";
 
 const DEFAULT_PRESET = presetById("speech");
+
+const SAVE_FAILED = "Couldn't save on this device";
+const EVICTED = "Oldest result removed (200 max).";
+
+const inputClass =
+	"block min-h-11 w-full rounded-md border border-border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive";
 
 const FIELD_LABELS: { key: keyof MarkFields; label: string; dot: string }[] = [
 	{ key: "green", label: "Green", dot: "bg-timer-green" },
@@ -51,8 +69,20 @@ export function StandaloneTimer() {
 	const stateRef = useRef<TimerState>(IDLE_TIMER);
 	const [now, setNow] = useState(() => Date.now());
 	const [loaded, setLoaded] = useState(false);
+	// Saved results (#1695): none on the server and on first client render, read
+	// after mount like the settings above.
+	const [results, setResults] = useState<TimerResult[]>([]);
+	const [saveName, setSaveName] = useState("");
+	const [saveError, setSaveError] = useState<string | null>(null);
+	const [typedName, setTypedName] = useState("");
+	const [typedTime, setTypedTime] = useState("");
+	const [typedError, setTypedError] = useState<string | null>(null);
+	const [listNotice, setListNotice] = useState<string | null>(null);
+	const [confirmClear, setConfirmClear] = useState(false);
+	const saveCardRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
+		setResults(loadResults());
 		const saved = loadRemembered();
 		if (saved) {
 			setSelection(saved.selection);
@@ -118,6 +148,108 @@ export function StandaloneTimer() {
 			}
 		: null;
 
+	const presetLabel =
+		selection === "custom" ? "Custom" : presetById(selection).label;
+
+	/** Appends, writes, and reports. Nothing changes on screen unless the write
+	 *  took, so a refused write never costs the measured time. */
+	const commit = (entry: TimerResult): string | null => {
+		const { list, evicted } = appendResult(results, entry);
+		if (!saveResults(list)) return SAVE_FAILED;
+		setResults(list);
+		setListNotice(evicted ? EVICTED : null);
+		return null;
+	};
+
+	const cleanName = (raw: string): string | null => {
+		const name = raw.trim();
+		return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
+	};
+
+	const saveMeasured = () => {
+		if (!result.ok) return;
+		const name = cleanName(saveName);
+		if (!name) {
+			setSaveError(`Enter a name, up to ${MAX_NAME_LENGTH} characters.`);
+			return;
+		}
+		const failure = commit({
+			id: newResultId(),
+			name,
+			elapsedSeconds: elapsedSeconds(state, now),
+			marks: result.marks,
+			presetLabel,
+			entered: false,
+			savedAt: Date.now(),
+		});
+		setSaveError(failure);
+		if (failure) return;
+		setSaveName("");
+		dispatch({ type: "reset" });
+	};
+
+	const saveTyped = () => {
+		if (!result.ok) return;
+		const name = cleanName(typedName);
+		if (!name) {
+			setTypedError(`Enter a name, up to ${MAX_NAME_LENGTH} characters.`);
+			return;
+		}
+		const seconds = parseMark(typedTime);
+		if (seconds === null) {
+			setTypedError("Enter the time as minutes and seconds, like 5:30 or 530.");
+			return;
+		}
+		const failure = commit({
+			id: newResultId(),
+			name,
+			elapsedSeconds: seconds,
+			marks: result.marks,
+			presetLabel,
+			entered: true,
+			savedAt: Date.now(),
+		});
+		setTypedError(failure);
+		if (failure) return;
+		setTypedName("");
+		setTypedTime("");
+	};
+
+	const remove = (id: string) => {
+		const next = results.filter((r) => r.id !== id);
+		if (!saveResults(next)) {
+			setListNotice(SAVE_FAILED);
+			return;
+		}
+		setResults(next);
+		setListNotice(null);
+	};
+
+	const clearAll = () => {
+		if (!confirmClear) {
+			setConfirmClear(true);
+			return;
+		}
+		setConfirmClear(false);
+		if (!saveResults([])) {
+			setListNotice(SAVE_FAILED);
+			return;
+		}
+		setResults([]);
+		setListNotice(null);
+	};
+
+	// Stopping puts the Name field in reach: the clock is the whole screen, so
+	// the save card sits a screen below it. Instant, not smooth: a smooth scroll
+	// that never finishes (a hidden tab) would leave Save off screen.
+	useEffect(() => {
+		if (state.phase === "stopped") {
+			saveCardRef.current?.scrollIntoView?.({
+				block: "center",
+			});
+		}
+	}, [state.phase]);
+
 	const pick = (next: Selection) => {
 		setSelection(next);
 		if (next !== "custom") setFields(fieldsForMarks(presetById(next).marks));
@@ -135,8 +267,8 @@ export function StandaloneTimer() {
 						Toastmasters timer
 					</h1>
 					<p className="text-muted-foreground text-sm">
-						Green, yellow and red cards for any speech. Runs on this device;
-						nothing is saved or sent.
+						Green, yellow and red cards for any speech. Runs on this device.
+						Results you save stay on this device; nothing is sent.
 					</p>
 				</header>
 
@@ -231,6 +363,188 @@ export function StandaloneTimer() {
 						Fix the marks above to start the clock.
 					</p>
 				)}
+				{state.phase === "stopped" && segment ? (
+					<div
+						ref={saveCardRef}
+						className="mx-auto w-full max-w-reading space-y-2 px-4 py-4"
+					>
+						<p className="font-semibold text-sm">
+							Stopped at {formatElapsedSeconds(elapsedSeconds(state, now))}
+						</p>
+						<form
+							className="flex flex-wrap items-end gap-2"
+							onSubmit={(e) => {
+								e.preventDefault();
+								saveMeasured();
+							}}
+						>
+							<label className="min-w-40 flex-1 space-y-1.5 text-sm font-semibold">
+								Name
+								<input
+									value={saveName}
+									onChange={(e) => {
+										setSaveName(e.target.value);
+										setSaveError(null);
+									}}
+									maxLength={MAX_NAME_LENGTH}
+									autoComplete="off"
+									aria-invalid={saveError !== null}
+									className={inputClass}
+								/>
+							</label>
+							<Button type="submit" className="min-h-11">
+								Save result
+							</Button>
+						</form>
+						{saveError ? (
+							<p role="alert" className="text-destructive text-sm">
+								{saveError}
+							</p>
+						) : null}
+					</div>
+				) : null}
+			</div>
+
+			<div className="mx-auto w-full max-w-reading space-y-6 px-4 pb-12">
+				<section aria-labelledby="enter-time" className="space-y-2">
+					<h2 id="enter-time" className="font-display text-lg font-semibold">
+						Enter a time
+					</h2>
+					<p className="text-muted-foreground text-sm">
+						Timed it on another stopwatch? Type it in. It uses the marks above.
+					</p>
+					<form
+						className="flex flex-wrap items-end gap-2"
+						onSubmit={(e) => {
+							e.preventDefault();
+							saveTyped();
+						}}
+					>
+						<label className="min-w-40 flex-1 space-y-1.5 text-sm font-semibold">
+							Speaker name
+							<input
+								value={typedName}
+								onChange={(e) => {
+									setTypedName(e.target.value);
+									setTypedError(null);
+								}}
+								maxLength={MAX_NAME_LENGTH}
+								autoComplete="off"
+								className={inputClass}
+							/>
+						</label>
+						<label className="w-28 space-y-1.5 text-sm font-semibold">
+							Time
+							<input
+								value={typedTime}
+								onChange={(e) => {
+									setTypedTime(e.target.value);
+									setTypedError(null);
+								}}
+								inputMode="numeric"
+								autoComplete="off"
+								placeholder="m:ss"
+								className={`${inputClass} tabular-nums`}
+							/>
+						</label>
+						<Button
+							type="submit"
+							variant="outline"
+							className="min-h-11"
+							disabled={!result.ok}
+						>
+							Save time
+						</Button>
+					</form>
+					{typedError ? (
+						<p role="alert" className="text-destructive text-sm">
+							{typedError}
+						</p>
+					) : null}
+				</section>
+
+				<section aria-labelledby="results" className="space-y-2">
+					<div className="flex items-center justify-between gap-2">
+						<h2 id="results" className="font-display text-lg font-semibold">
+							Results
+						</h2>
+						{results.length > 0 ? (
+							<div className="flex items-center gap-1">
+								{confirmClear ? (
+									<Button
+										variant="ghost"
+										className="min-h-11"
+										onClick={() => setConfirmClear(false)}
+									>
+										Cancel
+									</Button>
+								) : null}
+								<Button
+									variant={confirmClear ? "destructive" : "ghost"}
+									className="min-h-11"
+									onClick={clearAll}
+								>
+									{confirmClear ? "Tap again to clear all" : "Clear all"}
+								</Button>
+							</div>
+						) : null}
+					</div>
+					{listNotice ? (
+						<output className="block text-muted-foreground text-sm">
+							{listNotice}
+						</output>
+					) : null}
+					{results.length === 0 ? (
+						<p className="text-muted-foreground text-sm">
+							No results saved yet. Stop the clock and name a time to keep it,
+							up to {MAX_RESULTS}.
+						</p>
+					) : (
+						<ul className="divide-y divide-border rounded-md border border-border">
+							{[...results]
+								.reverse()
+								.sort((a, b) => b.savedAt - a.savedAt)
+								.map((r) => (
+									<li
+										key={r.id}
+										className="flex items-center justify-between gap-2 px-3 py-2"
+									>
+										<div className="min-w-0">
+											<p className="truncate font-semibold">{r.name}</p>
+											<p className="text-muted-foreground text-sm">
+												<span className="tabular-nums">
+													{formatElapsedSeconds(r.elapsedSeconds)}
+												</span>{" "}
+												·{" "}
+												{
+													TIMING_VERDICT_LABEL[
+														timingVerdict(
+															r.elapsedSeconds,
+															{
+																markGreen: r.marks.green,
+																markRed: r.marks.red,
+															},
+															"speech",
+														)
+													]
+												}{" "}
+												· {r.presetLabel}
+												{r.entered ? " · typed" : ""}
+											</p>
+										</div>
+										<Button
+											variant="ghost"
+											className="min-h-11"
+											aria-label={`Delete ${r.name}`}
+											onClick={() => remove(r.id)}
+										>
+											Delete
+										</Button>
+									</li>
+								))}
+						</ul>
+					)}
+				</section>
 			</div>
 		</main>
 	);

@@ -140,3 +140,121 @@ export function saveRemembered(value: Remembered): void {
 		// Not remembering is the whole cost.
 	}
 }
+
+const RESULTS_KEY = "gavelup:timer:results";
+
+/** Saved results kept on this device; the 201st evicts the oldest. */
+export const MAX_RESULTS = 200;
+export const MAX_NAME_LENGTH = 80;
+
+/** One saved time (#1695). `marks` are minutes, as `TimingMarks`. `entered` is
+ *  true when the time was typed rather than measured. */
+export type TimerResult = {
+	id: string;
+	name: string;
+	elapsedSeconds: number;
+	marks: TimingMarks;
+	presetLabel: string;
+	entered: boolean;
+	savedAt: number;
+};
+
+function isPositive(n: unknown): n is number {
+	return typeof n === "number" && Number.isFinite(n) && n > 0;
+}
+
+/** A stored entry, or null when it fails any check. */
+function parseResult(raw: unknown): TimerResult | null {
+	if (typeof raw !== "object" || raw === null) return null;
+	const v = raw as Record<string, unknown>;
+	const m = v.marks as Record<string, unknown> | null | undefined;
+	if (
+		typeof v.id !== "string" ||
+		v.id === "" ||
+		typeof v.name !== "string" ||
+		v.name.length < 1 ||
+		v.name.length > MAX_NAME_LENGTH ||
+		typeof v.elapsedSeconds !== "number" ||
+		!Number.isInteger(v.elapsedSeconds) ||
+		v.elapsedSeconds < 0 ||
+		typeof m !== "object" ||
+		m === null ||
+		!isPositive(m.green) ||
+		!isPositive(m.yellow) ||
+		!isPositive(m.red) ||
+		!(m.green < m.yellow && m.yellow < m.red) ||
+		typeof v.presetLabel !== "string" ||
+		v.presetLabel === "" ||
+		typeof v.entered !== "boolean" ||
+		typeof v.savedAt !== "number" ||
+		!Number.isFinite(v.savedAt)
+	) {
+		return null;
+	}
+	return {
+		id: v.id,
+		name: v.name,
+		elapsedSeconds: v.elapsedSeconds,
+		marks: { green: m.green, yellow: m.yellow, red: m.red },
+		presetLabel: v.presetLabel,
+		entered: v.entered,
+		savedAt: v.savedAt,
+	};
+}
+
+/** Best-effort, like `loadRemembered`: storage that is absent, blocked or not
+ *  JSON reads as an empty list. A bad entry is dropped on its own, a repeated
+ *  id keeps its first, and the list is capped at `MAX_RESULTS`. */
+export function loadResults(): TimerResult[] {
+	try {
+		const raw = window.localStorage.getItem(RESULTS_KEY);
+		if (!raw) return [];
+		const parsed: unknown = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const seen = new Set<string>();
+		const out: TimerResult[] = [];
+		for (const entry of parsed) {
+			const r = parseResult(entry);
+			if (!r || seen.has(r.id)) continue;
+			seen.add(r.id);
+			out.push(r);
+		}
+		return out.slice(0, MAX_RESULTS);
+	} catch {
+		return [];
+	}
+}
+
+/** Writes the list, or removes the key for an empty one. False when storage
+ *  refused, so the caller can keep the time on screen. */
+export function saveResults(list: readonly TimerResult[]): boolean {
+	try {
+		if (list.length === 0) window.localStorage.removeItem(RESULTS_KEY);
+		else window.localStorage.setItem(RESULTS_KEY, JSON.stringify(list));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** `list` plus `next`; past `MAX_RESULTS` the entry with the smallest
+ *  `savedAt` is dropped (the first such one on a tie). */
+export function appendResult(
+	list: readonly TimerResult[],
+	next: TimerResult,
+): { list: TimerResult[]; evicted: boolean } {
+	const out = [...list, next];
+	if (out.length <= MAX_RESULTS) return { list: out, evicted: false };
+	let oldest = 0;
+	for (let i = 1; i < out.length; i++) {
+		if (out[i].savedAt < out[oldest].savedAt) oldest = i;
+	}
+	out.splice(oldest, 1);
+	return { list: out, evicted: true };
+}
+
+export function newResultId(): string {
+	return typeof crypto !== "undefined" && "randomUUID" in crypto
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
