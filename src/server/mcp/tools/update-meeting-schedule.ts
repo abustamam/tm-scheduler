@@ -45,6 +45,16 @@
  * BEFORE the rule, so meetings recreated by the time change take the new default
  * length.
  *
+ * ## Location, default location, default link (#1699)
+ *
+ * `location` is the standing rule's location, written through
+ * `saveRecurrenceRuleIn` with the stored rule read back and only that field
+ * changed. It changes no dates, so no meeting is deleted: meetings already on
+ * the calendar keep their location (as in the browser), the plan counts them and
+ * names `edit_meeting`. `defaultLocation` and `defaultJoinUrl` are the club's
+ * defaults, validated by `clubProfileSchema`'s own fields and written sparsely
+ * in the same transaction. All three: sent means change, omitted leaves alone.
+ *
  * ## Refusals
  *
  * `FORBIDDEN` for a plain member, `ARCHIVED` for an archived club (both from
@@ -52,7 +62,7 @@
  * never learns them), `VALIDATION` for no field, a bad time or length, or a
  * time change on a club with no standing rule or with its schedule switched off.
  */
-import { eq } from "drizzle-orm";
+import { and, eq, gte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
 import { clubs, meetings } from "#/db/schema";
@@ -63,7 +73,11 @@ import {
 } from "#/lib/club-schedule-settings";
 import { utcToZonedWallTime } from "#/lib/datetime";
 import { planHash } from "#/lib/mcp-plan";
-import { applyClubScheduleSettingsUpdate } from "#/server/clubs-logic";
+import { MEETING_FIELDS } from "#/lib/meeting-limits";
+import {
+	applyClubScheduleSettingsUpdate,
+	clubProfileSchema,
+} from "#/server/clubs-logic";
 import {
 	getRecurrenceRule,
 	lockRecurrenceRule,
@@ -83,7 +97,13 @@ export const UPDATE_MEETING_SCHEDULE_TOOL = "update_meeting_schedule";
 export const NO_STANDING_RULE_MESSAGE =
 	"This club has no standing meeting schedule yet. Set up a meeting schedule in the app first.";
 export const NOTHING_TO_CHANGE_MESSAGE =
-	"Send at least one of timeOfDay, scheduleText or defaultMeetingMinutes.";
+	"Send at least one of timeOfDay, location, scheduleText, defaultMeetingMinutes, defaultLocation or defaultJoinUrl.";
+export const NO_RULE_FOR_LOCATION_MESSAGE =
+	"This club has no standing meeting schedule yet, so there is no schedule location to change. Set up a meeting schedule in the app first, or send defaultLocation to set the club's default location.";
+export const LOCATION_KEEPS_NOTE =
+	"Meetings already on the calendar keep their current location. Use edit_meeting to move them.";
+export const DEFAULT_KEEPS_NOTE =
+	"Meetings that already exist keep their current location and video-call link. Use edit_meeting to change them.";
 export const BAD_TIME_MESSAGE =
 	"timeOfDay must be a club-local 24-hour time like 18:45.";
 export const SWITCHED_OFF_MESSAGE =
@@ -94,6 +114,14 @@ export const DEFAULTS_DIFFER_NOTE =
 	"This meeting's length, venue or video-call link differs from the club's current default length, venue or video-call link. The club's default was probably changed after the meeting was created, so it stays at its old time. Move it on its own in the app.";
 const STALE_PLAN_MESSAGE =
 	"The club's schedule or its meetings changed since that preview. Show the user the fresh plan and ask again.";
+
+const MAX_LOCATION_INPUT_CHARS = 10_000;
+
+/** A meeting's location, as the browser validates it; blank is null. */
+const LOCATION_FIELD = MEETING_FIELDS.location
+	.transform((v) => (v.length === 0 ? null : v))
+	.nullable()
+	.optional();
 
 const inputSchema = {
 	clubId: z.string().uuid(),
@@ -116,6 +144,30 @@ const inputSchema = {
 		.max(MAX_DEFAULT_MEETING_MINUTES)
 		.optional()
 		.describe("The length new meetings get. Existing meetings keep theirs."),
+	location: z
+		.string()
+		.max(MAX_LOCATION_INPUT_CHARS)
+		.nullable()
+		.optional()
+		.describe(
+			"The standing schedule's meeting location, free text. null clears it (new meetings then use the club's default location). Needs an existing standing schedule. Meetings already on the calendar keep their location.",
+		),
+	defaultLocation: z
+		.string()
+		.max(MAX_LOCATION_INPUT_CHARS)
+		.nullable()
+		.optional()
+		.describe(
+			"The club's default meeting location. null clears it. Meetings that already exist keep theirs.",
+		),
+	defaultJoinUrl: z
+		.string()
+		.max(MAX_LOCATION_INPUT_CHARS)
+		.nullable()
+		.optional()
+		.describe(
+			"The club's default video-call link, validated like the club settings page. null clears it. Meetings that already exist keep theirs.",
+		),
 	planHash: z
 		.string()
 		.min(1)
@@ -146,6 +198,16 @@ type SchedulePlan = {
 		timeOfDay?: Change<string>;
 		scheduleText?: Change<string | null>;
 		defaultMeetingMinutes?: Change<number>;
+		location?: Change<string | null>;
+		defaultLocation?: Change<string | null>;
+		defaultJoinUrl?: Change<string | null>;
+	};
+	/** Future `scheduled` meetings that keep their current location and link; 0 when no location field changes. */
+	futureMeetingsKeepingLocation: number;
+	/** Stored club defaults, so a browser edit to them between preview and apply is `PLAN_STALE`. */
+	storedClubDefaults: {
+		defaultLocation: string | null;
+		defaultJoinUrl: string | null;
 	};
 	noop: boolean;
 	/** What a meeting made from now on gets: the sent default length, else the stored one. */
@@ -174,6 +236,9 @@ type Args = {
 	timeOfDay?: string;
 	scheduleText?: string | null;
 	defaultMeetingMinutes?: number;
+	location?: string | null;
+	defaultLocation?: string | null;
+	defaultJoinUrl?: string | null;
 };
 
 /** Build the plan from what is stored now. Read-only. */
@@ -188,6 +253,8 @@ async function buildPlan(
 			timezone: clubs.timezone,
 			meetingSchedule: clubs.meetingSchedule,
 			defaultMeetingMinutes: clubs.defaultMeetingMinutes,
+			defaultLocation: clubs.defaultLocation,
+			defaultJoinUrl: clubs.defaultJoinUrl,
 		})
 		.from(clubs)
 		.where(eq(clubs.id, clubId))
@@ -198,6 +265,9 @@ async function buildPlan(
 	const rule = await getRecurrenceRule(clubId, conn);
 	if (args.timeOfDay !== undefined && !rule) {
 		throw new McpError("VALIDATION", NO_STANDING_RULE_MESSAGE);
+	}
+	if (args.location !== undefined && !rule) {
+		throw new McpError("VALIDATION", NO_RULE_FOR_LOCATION_MESSAGE);
 	}
 
 	const changes: SchedulePlan["changes"] = {};
@@ -291,6 +361,61 @@ async function buildPlan(
 		};
 	}
 
+	if (rule && args.location !== undefined && args.location !== rule.location) {
+		changes.location = { from: rule.location, to: args.location };
+	}
+	if (
+		args.defaultLocation !== undefined &&
+		args.defaultLocation !== club.defaultLocation
+	) {
+		changes.defaultLocation = {
+			from: club.defaultLocation,
+			to: args.defaultLocation,
+		};
+	}
+	if (
+		args.defaultJoinUrl !== undefined &&
+		args.defaultJoinUrl !== club.defaultJoinUrl
+	) {
+		changes.defaultJoinUrl = {
+			from: club.defaultJoinUrl,
+			to: args.defaultJoinUrl,
+		};
+	}
+
+	// Meetings already on the calendar are not touched by a location change; a
+	// time change deletes and recreates its own set, and those take the new one.
+	let futureMeetingsKeepingLocation = 0;
+	if (changes.location || changes.defaultLocation || changes.defaultJoinUrl) {
+		const gone = new Set([
+			...recreated.map((m) => m.meetingId),
+			...removedWithoutReplacement.map((m) => m.meetingId),
+		]);
+		const rows = await conn
+			.select({ id: meetings.id })
+			.from(meetings)
+			.where(
+				and(
+					eq(meetings.clubId, clubId),
+					eq(meetings.status, "scheduled"),
+					gte(meetings.scheduledAt, now),
+				),
+			);
+		futureMeetingsKeepingLocation = rows.filter((m) => !gone.has(m.id)).length;
+		const n = futureMeetingsKeepingLocation;
+		const count = `${n} future scheduled meeting${n === 1 ? "" : "s"}`;
+		if (changes.location) {
+			warnings.push(
+				`${count} already on the calendar keep${n === 1 ? "s" : ""} the current location. ${LOCATION_KEEPS_NOTE}`,
+			);
+		}
+		if (changes.defaultLocation || changes.defaultJoinUrl) {
+			warnings.push(
+				`${count} already exist and keep${n === 1 ? "s" : ""} the current location and video-call link. ${DEFAULT_KEEPS_NOTE}`,
+			);
+		}
+	}
+
 	if (changes.timeOfDay && args.scheduleText === undefined) {
 		warnings.push(
 			club.meetingSchedule
@@ -306,6 +431,11 @@ async function buildPlan(
 			clubId,
 			timezone: club.timezone,
 			changes,
+			futureMeetingsKeepingLocation,
+			storedClubDefaults: {
+				defaultLocation: club.defaultLocation,
+				defaultJoinUrl: club.defaultJoinUrl,
+			},
 			noop,
 			lengthForNewMeetings:
 				args.defaultMeetingMinutes ?? club.defaultMeetingMinutes,
@@ -335,6 +465,9 @@ function summarize(plan: SchedulePlan): string {
 			`default length ${c.defaultMeetingMinutes.from} to ${c.defaultMeetingMinutes.to} min`,
 		);
 	}
+	if (c.location) parts.push("schedule location");
+	if (c.defaultLocation) parts.push("club default location");
+	if (c.defaultJoinUrl) parts.push("club default video-call link");
 	return `Will change: ${parts.join("; ")}.`;
 }
 
@@ -351,16 +484,20 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 		title: "Update meeting schedule",
 		description:
 			"Change the club's standing meeting time (timeOfDay, club-local HH:mm), " +
-			"its free-text schedule line (scheduleText) and/or the length new " +
-			"meetings get (defaultMeetingMinutes). Send at least one. Without " +
+			"the standing schedule's location (location, null clears it), its " +
+			"free-text schedule line (scheduleText), the length new meetings get " +
+			"(defaultMeetingMinutes), and/or the club's default location " +
+			"(defaultLocation) and default video-call link (defaultJoinUrl). Send at least one. Without " +
 			"planHash this writes nothing: it returns a plan with old to new for " +
 			"each field, the future meetings a time change will delete and " +
 			"recreate at the new time, the touched meetings that keep their old " +
 			"time, any warnings, and a planHash. Show the plan to the user; call " +
 			"again with the same input plus that planHash to apply it. The " +
 			"schedule line is never rewritten unless sent. Needs an existing " +
-			"standing schedule for a time change. It does not change the weekday " +
-			"or pattern.",
+			"standing schedule for a time or location change. Meetings already on the " +
+			"calendar keep their location and link when a location or default " +
+			"changes (the plan counts them); use edit_meeting to move them. It " +
+			"does not change the weekday or pattern.",
 		inputSchema,
 	},
 	handler: async (input, ctx) => {
@@ -387,12 +524,44 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 					.join("; "),
 			);
 		}
-		const args = parsed.data;
+		// The location fields go through the browser's own validators, so input
+		// the web refuses is refused here; blank collapses to null like there.
+		const fieldIssues: string[] = [];
+		const checked = (
+			name: string,
+			schema: z.ZodType<string | null | undefined>,
+			value: string | null | undefined,
+		) => {
+			const r = schema.safeParse(value);
+			if (r.success) return r.data;
+			fieldIssues.push(`${name}: ${r.error.issues[0]?.message ?? "invalid"}`);
+			return undefined;
+		};
+		const args = {
+			...parsed.data,
+			location: checked("location", LOCATION_FIELD, parsed.data.location),
+			defaultLocation: checked(
+				"defaultLocation",
+				clubProfileSchema.shape.defaultLocation,
+				parsed.data.defaultLocation,
+			),
+			defaultJoinUrl: checked(
+				"defaultJoinUrl",
+				clubProfileSchema.shape.defaultJoinUrl,
+				parsed.data.defaultJoinUrl,
+			),
+		};
+		if (fieldIssues.length > 0) {
+			throw new McpError("VALIDATION", fieldIssues.join("; "));
+		}
 
 		if (
 			args.timeOfDay === undefined &&
 			args.scheduleText === undefined &&
-			args.defaultMeetingMinutes === undefined
+			args.defaultMeetingMinutes === undefined &&
+			args.location === undefined &&
+			args.defaultLocation === undefined &&
+			args.defaultJoinUrl === undefined
 		) {
 			throw new McpError("VALIDATION", NOTHING_TO_CHANGE_MESSAGE);
 		}
@@ -445,8 +614,8 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 				// take the new default length; but AFTER the delete selection, which
 				// compares each meeting with the old default. A time change writes them
 				// through `saveRecurrenceRuleIn`'s hook; otherwise right here.
-				const writeClubColumns = () =>
-					applyClubScheduleSettingsUpdate(
+				const writeClubColumns = async () => {
+					await applyClubScheduleSettingsUpdate(
 						{
 							clubId,
 							...(plan.changes.scheduleText && {
@@ -457,14 +626,35 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 							}),
 						},
 						tx,
-					).then(() => undefined);
+					);
+					// Sparse: only a field that was sent and changed is in the SET.
+					const defaults = {
+						...(plan.changes.defaultLocation && {
+							defaultLocation: plan.changes.defaultLocation.to,
+						}),
+						...(plan.changes.defaultJoinUrl && {
+							defaultJoinUrl: plan.changes.defaultJoinUrl.to,
+						}),
+					};
+					if (Object.keys(defaults).length > 0) {
+						await tx.update(clubs).set(defaults).where(eq(clubs.id, clubId));
+					}
+				};
 
 				let created = 0;
-				if (plan.changes.timeOfDay && rule) {
+				if ((plan.changes.timeOfDay || plan.changes.location) && rule) {
 					const saved = await saveRecurrenceRuleIn(
 						tx,
 						clubId,
-						{ ...ruleToInput(rule), timeOfDay: plan.changes.timeOfDay.to },
+						{
+							...ruleToInput(rule),
+							...(plan.changes.timeOfDay && {
+								timeOfDay: plan.changes.timeOfDay.to,
+							}),
+							...(plan.changes.location && {
+								location: plan.changes.location.to,
+							}),
+						},
 						now,
 						writeClubColumns,
 					);

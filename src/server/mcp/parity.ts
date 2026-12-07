@@ -188,6 +188,9 @@ export const PARITY_ROWS: ParityRow[] = [
 		},
 	}),
 	row("clubs", "resetDemoClubFromClub", "admin", { gap: true }),
+	// A gap: name, district, mission and the other profile fields are not on the
+	// connector. Only `defaultLocation` and `defaultJoinUrl` are, through
+	// `update_meeting_schedule` (#1699).
 	row("clubs", "updateClubProfile", "admin", { gap: true }),
 	row("clubs", "updateClubAgendaSettings", "admin", { gap: true }),
 	row("clubs", "updateClubTimezone", "admin", { gap: true }),
@@ -588,6 +591,8 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("dcp", "applyEducationSuggestions", "admin", { gap: true }),
 	row("dcp", "applyTrainingSuggestion", "admin", { gap: true }),
 	row("dcp", "updateBaseMemberCount", "admin", { gap: true }),
+	// Covers the rule's time of day and location only (#1514, #1699); weekday,
+	// pattern, keep-ahead and enabled stay in the app.
 	row("recurrence-rule", "saveClubRecurrenceRule", "admin", {
 		tool: "update_meeting_schedule",
 	}),
