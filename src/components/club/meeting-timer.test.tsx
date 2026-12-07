@@ -673,6 +673,168 @@ describe("recording on stop (#730)", () => {
 	});
 });
 
+describe("Enter time (#1694)", () => {
+	const OVERWRITE = "Someone else already recorded a time for this segment.";
+
+	async function typeAndSave(text: string) {
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await act(async () => {
+			fireEvent.change(screen.getByRole("textbox", { name: /Time/ }), {
+				target: { value: text },
+			});
+		});
+		await tap(screen.getByRole("button", { name: "Save" }));
+		await act(async () => {});
+	}
+
+	async function mountRecordable() {
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+	}
+
+	it("records a typed time from idle with the segment's marks and shows the receipt", async () => {
+		// protects=a missed Start still yields a stored record; fails_when=Save does not call recordTiming once with 330 and the marks, or the receipt/clock reset is missing; no_claim=server permission floor (timings.integration.test.ts)
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 330 }));
+		await mountRecordable();
+		await typeAndSave("5:30");
+		expect(recordTiming).toHaveBeenCalledTimes(1);
+		expect(recordTiming).toHaveBeenCalledWith({
+			data: {
+				meetingId: RECORDING.meetingId,
+				slotId: "slot-1",
+				elapsedSeconds: 330,
+				marks: { green: 5, yellow: 6, red: 7 },
+				actorMemberId: "member-1",
+			},
+		});
+		expect(screen.getByText(/^Recorded 5:30/)).toBeTruthy();
+		expect(screen.queryByRole("textbox", { name: /Time/ })).toBeNull();
+		expect(screen.getByText("0:00")).toBeTruthy();
+	});
+
+	it("records a typed time over a stopped clock's measured one", async () => {
+		// protects=a Timer can correct a measured time by typing; fails_when=the control is hidden once the clock is stopped, or the typed value is not what is stored; no_claim=who may overwrite
+		await mountRecordable();
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		vi.mocked(recordTiming).mockClear();
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 330 }));
+		await typeAndSave("5:30");
+		expect(recordTiming).toHaveBeenCalledTimes(1);
+		expect(recordTiming).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({ elapsedSeconds: 330 }),
+			}),
+		);
+		expect(screen.getByText(/^Recorded 5:30/)).toBeTruthy();
+	});
+
+	it.each([
+		"75",
+		"abc",
+		"",
+		"0:00",
+	])("refuses %j with an inline error and sends nothing", async (text) => {
+		// protects=no junk or zero time reaches the stored record; fails_when=any call to recordTiming, or no inline hint; no_claim=server-side validation
+		await mountRecordable();
+		await typeAndSave(text);
+		expect(recordTiming).not.toHaveBeenCalled();
+		expect(screen.getByText("Type a time like 5:30")).toBeTruthy();
+	});
+
+	it("renders no Enter time control on a row that is not recordable", async () => {
+		// protects=the affordance never outruns what the server would accept; fails_when=a control shows on a Table Topics or slot-less row; no_claim=the explanatory copy for those rows
+		await mount(
+			[
+				row(),
+				row({
+					slotId: "ttm",
+					roleKey: "table_topics_master",
+					roleLabel: "Table Topics",
+				}),
+				row({ slotId: null, roleLabel: "Speakers" }),
+			],
+			LIMITS,
+			{
+				slots: [
+					slot(),
+					slot({ id: "ttm", isSpeakerRole: false, category: "leadership" }),
+				],
+				recording: RECORDING,
+			},
+		);
+		// Only the first row is recordable: exactly one control of three.
+		expect(screen.getAllByRole("button", { name: "Enter time" })).toHaveLength(
+			1,
+		);
+	});
+
+	it("renders no Enter time control when the viewer may not record", async () => {
+		// protects=a read-only viewer is offered nothing to write; fails_when=a control shows with canRecord false; no_claim=silence copy for such a viewer
+		await mount([row()], LIMITS, {
+			slots: [slot()],
+			recording: { ...RECORDING, canRecord: false },
+		});
+		expect(screen.queryByRole("button", { name: "Enter time" })).toBeNull();
+	});
+
+	it("hides the control while the clock is running or paused", async () => {
+		// protects=a typed time cannot race a live measurement; fails_when=the control shows in running or paused; no_claim=what happens on Stop
+		await mountRecordable();
+		expect(screen.getByRole("button", { name: "Enter time" })).toBeTruthy();
+		await tap(screen.getByRole("button", { name: "Start" }));
+		expect(screen.queryByRole("button", { name: "Enter time" })).toBeNull();
+		await tap(screen.getByRole("button", { name: "Pause" }));
+		expect(screen.queryByRole("button", { name: "Enter time" })).toBeNull();
+	});
+
+	it("Cancel closes the editor and sends nothing; Start closes it too", async () => {
+		// protects=backing out never writes; fails_when=Cancel or Start leaves the editor open or calls recordTiming; no_claim=the typed text is remembered
+		await mountRecordable();
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await tap(screen.getByRole("button", { name: "Cancel" }));
+		expect(screen.queryByRole("textbox", { name: /Time/ })).toBeNull();
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await tap(screen.getByRole("button", { name: "Start" }));
+		expect(screen.queryByRole("textbox", { name: /Time/ })).toBeNull();
+		expect(recordTiming).not.toHaveBeenCalled();
+	});
+
+	it("keeps the editor open under the server's refusal, and a double tap sends one call", async () => {
+		// protects=a refusal is shown verbatim without losing the typed time, and one tap is one POST; fails_when=the editor closes, the message is missing, or Save is enabled while the first call is pending; no_claim=the refusal rule itself
+		let reject: (e: Error) => void = () => {};
+		vi.mocked(recordTiming).mockImplementation(
+			() =>
+				new Promise((_, r) => {
+					reject = r;
+				}),
+		);
+		await mountRecordable();
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await act(async () => {
+			fireEvent.change(screen.getByRole("textbox", { name: /Time/ }), {
+				target: { value: "5:30" },
+			});
+		});
+		const save = screen.getByRole("button", { name: "Save" });
+		await tap(save);
+		expect((save as HTMLButtonElement).disabled).toBe(true);
+		await tap(save);
+		expect(recordTiming).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			reject(new Error(OVERWRITE));
+		});
+		expect(screen.getByText(OVERWRITE)).toBeTruthy();
+		expect(screen.getByRole("textbox", { name: /Time/ })).toBeTruthy();
+		expect(
+			(screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+		expect(screen.queryByText(/^Recorded /)).toBeNull();
+	});
+});
+
 describe("StrictMode", () => {
 	it("sends ONE POST per Stop, even when React double-invokes", async () => {
 		// THE BUG THIS EXISTS FOR. The record used to be fired from inside

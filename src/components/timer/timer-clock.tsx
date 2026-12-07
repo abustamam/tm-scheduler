@@ -10,7 +10,9 @@
 // write, and `timer-route.guard.test.ts` asserts the route's import graph
 // reaches neither. The band comes from `timerSignal` and the state from
 // `timer-state`, never re-implemented here.
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { inputClass } from "#/components/timer/enter-time-form";
+import { parseMark } from "#/components/timer/timer-presets";
 import { Button } from "#/components/ui/button";
 import type { TimingMarks } from "#/lib/agenda-runsheet";
 import type { TableTopicsLimits } from "#/lib/table-topics-limits";
@@ -223,6 +225,81 @@ export type RecordOutcome =
 	| { status: "saved"; elapsedSeconds: number; verdict: string }
 	| { status: "error"; message: string };
 
+const ENTER_TIME_HINT = "Type a time like 5:30";
+
+/**
+ * Type `m:ss` instead of running the clock (#1694): a missed Start, or a speech
+ * timed on a separate stopwatch. `onSave` resolves to the server's refusal or
+ * null once the time is stored, so the editor can stay open under a refusal.
+ */
+function EnterTimeEditor({
+	onSave,
+	onCancel,
+}: {
+	onSave: (seconds: number) => Promise<string | null>;
+	onCancel: () => void;
+}) {
+	const [text, setText] = useState("");
+	const [error, setError] = useState<string | null>(null);
+	const [pending, setPending] = useState(false);
+	const errorId = useId();
+	return (
+		<form
+			aria-label="Enter time"
+			className="space-y-2"
+			onSubmit={async (e) => {
+				e.preventDefault();
+				if (pending) return;
+				const seconds = parseMark(text);
+				if (seconds === null || seconds === 0) {
+					setError(ENTER_TIME_HINT);
+					return;
+				}
+				setError(null);
+				setPending(true);
+				const refusal = await onSave(seconds);
+				setPending(false);
+				if (refusal) setError(refusal);
+			}}
+		>
+			<div className="flex flex-wrap items-end gap-2">
+				<label className="w-28 space-y-1.5 text-sm font-semibold">
+					Time
+					<input
+						value={text}
+						onChange={(e) => {
+							setText(e.target.value);
+							setError(null);
+						}}
+						inputMode="numeric"
+						autoComplete="off"
+						placeholder="m:ss"
+						aria-invalid={error !== null}
+						aria-describedby={error ? errorId : undefined}
+						className={`${inputClass} tabular-nums`}
+					/>
+				</label>
+				<Button type="submit" className="min-h-11" disabled={pending}>
+					Save
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					className="min-h-11"
+					onClick={onCancel}
+				>
+					Cancel
+				</Button>
+			</div>
+			{error ? (
+				<p id={errorId} role="alert" className="text-destructive text-xs">
+					{error}
+				</p>
+			) : null}
+		</form>
+	);
+}
+
 export function SegmentClock({
 	segment,
 	state,
@@ -231,6 +308,7 @@ export function SegmentClock({
 	outcome,
 	canRecord,
 	onAction,
+	onEnterTime,
 	variant = "card",
 	showClock = true,
 	startDisabled = false,
@@ -254,7 +332,12 @@ export function SegmentClock({
 	 *  visitor who may record nothing needs to be told nothing. */
 	canRecord: boolean;
 	onAction: (action: TimerAction) => void;
+	/** Record a typed time instead of a measured one (#1694). Resolves to the
+	 *  server's refusal, or null once stored. Offered only where Stop's own
+	 *  record would be: `canRecord` and `segment.recordable`. */
+	onEnterTime?: (seconds: number) => Promise<string | null>;
 }) {
+	const [entering, setEntering] = useState(false);
 	const elapsed = elapsedMs(state, now);
 	const band = timerSignal(elapsed, segment.marks, segment.kind, limits);
 	const window = qualifyingWindowForMarks(segment.marks);
@@ -395,7 +478,10 @@ export function SegmentClock({
 					<Button
 						className={solid}
 						disabled={startDisabled}
-						onClick={() => onAction({ type: "start", now: Date.now() })}
+						onClick={() => {
+							setEntering(false);
+							onAction({ type: "start", now: Date.now() });
+						}}
 					>
 						Start
 					</Button>
@@ -465,6 +551,29 @@ export function SegmentClock({
 						? timingNotRecordableMessage(segment.roleLabel)
 						: NO_SINGLE_SLOT_MESSAGE}
 				</p>
+			) : null}
+			{canRecord &&
+			segment.recordable &&
+			onEnterTime &&
+			(state.phase === "idle" || state.phase === "stopped") ? (
+				entering ? (
+					<EnterTimeEditor
+						onCancel={() => setEntering(false)}
+						onSave={async (seconds) => {
+							const refusal = await onEnterTime(seconds);
+							if (!refusal) setEntering(false);
+							return refusal;
+						}}
+					/>
+				) : (
+					<button
+						type="button"
+						className="min-h-11 text-primary text-sm hover:underline"
+						onClick={() => setEntering(true)}
+					>
+						Enter time
+					</button>
+				)
 			) : null}
 			{outcome?.status === "saving" ? (
 				<p className="text-muted-foreground text-xs">Saving…</p>
