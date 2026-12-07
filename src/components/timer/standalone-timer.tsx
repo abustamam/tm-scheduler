@@ -8,23 +8,33 @@
 // whose `over` begins strictly after red + 0:30. Table Topics is a "speech" here
 // too: the "tableTopics" kind reads a club's cap, and this page has no club.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EnterTimeForm, inputClass } from "#/components/timer/enter-time-form";
+import { ResultsList } from "#/components/timer/results-list";
 import {
 	SegmentClock,
 	type TimerSegment,
 	useWakeLock,
 } from "#/components/timer/timer-clock";
 import {
+	buildResult,
+	cleanName,
 	disqualifiedAfter,
 	fieldsForMarks,
 	loadRemembered,
+	MAX_NAME_LENGTH,
 	type MarkFields,
 	PRESETS,
+	parseMark,
 	presetById,
 	type Selection,
 	saveRemembered,
 	validateMarks,
 } from "#/components/timer/timer-presets";
+import { useTimerResults } from "#/components/timer/use-timer-results";
+import { Button } from "#/components/ui/button";
 import {
+	elapsedSeconds,
+	formatElapsedSeconds,
 	IDLE_TIMER,
 	type TimerAction,
 	type TimerState,
@@ -51,6 +61,11 @@ export function StandaloneTimer() {
 	const stateRef = useRef<TimerState>(IDLE_TIMER);
 	const [now, setNow] = useState(() => Date.now());
 	const [loaded, setLoaded] = useState(false);
+	// Saved results (#1695): read after mount, like the settings above.
+	const saved = useTimerResults();
+	const [saveName, setSaveName] = useState("");
+	const [saveError, setSaveError] = useState<string | null>(null);
+	const saveCardRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
 		const saved = loadRemembered();
@@ -118,6 +133,57 @@ export function StandaloneTimer() {
 			}
 		: null;
 
+	// What Save will store: `elapsedSeconds` rounds to the nearest second, while
+	// the big clock floors, so a stop at 5:29.6 reads 5:29 above and saves 5:30.
+	const savedSeconds = elapsedSeconds(state, now);
+
+	const presetLabel =
+		selection === "custom" ? "Custom" : presetById(selection).label;
+
+	/** Saves a measured time. Nothing changes unless the write took, so a
+	 *  refused write never costs the measured time. */
+	const saveMeasured = () => {
+		if (!result.ok) return;
+		const built = buildResult({
+			name: saveName,
+			seconds: savedSeconds,
+			marks: result.marks,
+			presetLabel,
+			entered: false,
+		});
+		const failure = built.error ?? saved.add(built.entry);
+		setSaveError(failure);
+		if (failure) return;
+		setSaveName("");
+		dispatch({ type: "reset" });
+	};
+
+	/** The typed form's save: the error to show, or null once saved. */
+	const saveTyped = (name: string, time: string): string | null => {
+		if (!result.ok) return null;
+		const built = buildResult({
+			name,
+			seconds: parseMark(time),
+			marks: result.marks,
+			presetLabel,
+			entered: true,
+		});
+		return built.error ?? saved.add(built.entry);
+	};
+
+	// Stopping puts the Name field in reach: the clock is the whole screen, so
+	// the save card sits a screen below it. Instant here: the card has to be in
+	// view the moment the clock stops (a smooth scroll that a hidden tab never
+	// finishes would leave Save off screen). Start's scroll above is smooth
+	// because it only tidies the clock's position; nothing waits on it.
+	useEffect(() => {
+		if (state.phase === "stopped") {
+			saveCardRef.current?.scrollIntoView?.({
+				block: "center",
+			});
+		}
+	}, [state.phase]);
+
 	const pick = (next: Selection) => {
 		setSelection(next);
 		if (next !== "custom") setFields(fieldsForMarks(presetById(next).marks));
@@ -135,8 +201,8 @@ export function StandaloneTimer() {
 						Toastmasters timer
 					</h1>
 					<p className="text-muted-foreground text-sm">
-						Green, yellow and red cards for any speech. Runs on this device;
-						nothing is saved or sent.
+						Green, yellow and red cards for any speech. Runs on this device.
+						Results you save stay on this device; nothing is sent.
 					</p>
 				</header>
 
@@ -231,6 +297,65 @@ export function StandaloneTimer() {
 						Fix the marks above to start the clock.
 					</p>
 				)}
+				{state.phase === "stopped" && segment ? (
+					<div
+						ref={saveCardRef}
+						className="mx-auto w-full max-w-reading space-y-2 px-4 py-4"
+					>
+						<p className="font-semibold text-sm">
+							Saves as {formatElapsedSeconds(savedSeconds)}
+						</p>
+						<form
+							aria-label="Save this run"
+							className="flex flex-wrap items-end gap-2"
+							onSubmit={(e) => {
+								e.preventDefault();
+								saveMeasured();
+							}}
+						>
+							<label className="min-w-40 flex-1 space-y-1.5 text-sm font-semibold">
+								Name
+								<input
+									value={saveName}
+									onChange={(e) => {
+										setSaveName(e.target.value);
+										setSaveError(null);
+									}}
+									maxLength={MAX_NAME_LENGTH}
+									autoComplete="off"
+									aria-invalid={
+										saveError !== null && cleanName(saveName) === null
+									}
+									aria-describedby={saveError ? "save-error" : undefined}
+									className={inputClass}
+								/>
+							</label>
+							<Button type="submit" className="min-h-11">
+								Save result
+							</Button>
+						</form>
+						{saveError ? (
+							<p
+								id="save-error"
+								role="alert"
+								className="text-destructive text-sm"
+							>
+								{saveError}
+							</p>
+						) : null}
+					</div>
+				) : null}
+			</div>
+
+			<div className="mx-auto w-full max-w-reading space-y-6 px-4 pb-12">
+				<EnterTimeForm disabled={!result.ok} onSave={saveTyped} />
+				<ResultsList
+					results={saved.results}
+					status={saved.status}
+					notice={saved.notice}
+					onRemove={saved.remove}
+					onClearAll={saved.clearAll}
+				/>
 			</div>
 		</main>
 	);
