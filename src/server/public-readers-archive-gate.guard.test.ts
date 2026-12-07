@@ -387,6 +387,12 @@ describe("public server fns are wired to their archive-gated seam (#544)", () =>
  * fails the enrollment test below.
  */
 const REVIEWED_UNGATED: Record<string, string> = {
+	// #1712. A reader behind `requireSessionActor`, which the sweep's
+	// `SESSION_GUARDS` regex does not name. It resolves a real session and an
+	// active membership of the slot's club, and refuses an archived club
+	// (`write-actor-logic.ts`), so an anonymous caller never reaches the read.
+	getSavedSpeechesForSlot:
+		"session-gated by requireSessionActor, which also refuses an archived club; reads the slot holder's speech titles (#1712)",
 	// Auth/session plumbing. NOT "returns no club-owned data" — that was this
 	// waiver's reason until #560, and it was false: the payload carries
 	// `clubs[].name` and `clubs[].clubNumber`, the brand identity ADR-0024 leans on
@@ -619,6 +625,13 @@ const WRITE_GATES: { fn: string; file: string; gate: string }[] = [
 	},
 	{
 		fn: "updateSpeakerDetails",
+		file: "src/server/slots.ts",
+		gate: "assertClubNotArchived",
+	},
+	// #1712: links a member's saved speech to the slot they hold. Gated in the
+	// handler, like `updateSpeakerDetails`; the core asserts it again on `tx`.
+	{
+		fn: "linkSavedSpeech",
 		file: "src/server/slots.ts",
 		gate: "assertClubNotArchived",
 	},
@@ -1055,7 +1068,8 @@ describe("session-less writes carry the archive gate (#555)", () => {
 		// rather than being loosened to `toBeGreaterThan`.
 		// #984's `leaveFeedback` is the nineteenth, a genuinely new write.
 		// #982 deleted `joinBallot`, so 18. #1443's `submitGuestRsvp` is the 19th.
-		expect(WRITE_GATES).toHaveLength(20);
+		// #1712's `linkSavedSpeech` is the 20th, so 21.
+		expect(WRITE_GATES).toHaveLength(21);
 	});
 
 	it("does not also waive a write it claims to gate", () => {

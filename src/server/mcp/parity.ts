@@ -555,6 +555,7 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("slots", "updateSpeakerDetails", "member", {
 		tool: "set_my_speech_details",
 	}),
+	row("slots", "linkSavedSpeech", "member", { gap: true }),
 	row("slots", "addSpeakerSlot", "member", { tool: "edit_speaker_slots" }),
 	row("slots", "removeSpeakerSlot", "member", { tool: "edit_speaker_slots" }),
 	row("slots", "moveSpeakerSlot", "member", { tool: "edit_speaker_slots" }),

@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
 import { meetings, members, roleDefinitions, roleSlots } from "#/db/schema";
@@ -36,6 +36,7 @@ import {
 	applyRoleOpExpectingHolder,
 	claimSlotCore,
 	confirmSlotCore,
+	linkSavedSpeechToHeldSlot,
 	reassignSlotCore,
 	releaseSlotCore,
 	saveSpeakerDetailsCore,
@@ -45,6 +46,7 @@ import {
 	speakerDetailsSchema,
 	speakerDetailsUpdateSchema,
 } from "./speaker-details-schema";
+import { listUnscheduledSpeeches } from "./speeches-logic";
 import {
 	requestWriteActorWithProof,
 	requireSessionActor,
@@ -576,6 +578,124 @@ export const updateSpeakerDetails = createServerFn({ method: "POST" })
 		);
 
 		return { ok: true as const };
+	});
+
+const savedSpeechesForSlotSchema = z.object({ slotId: z.string().uuid() });
+
+/** How many saved speeches the Edit speech sheet lists. */
+const SAVED_SPEECHES_LIMIT = 20;
+
+/** A slot's holder's saved speeches, as the Edit speech sheet lists them. */
+export type SavedSpeechOption = {
+	id: string;
+	title: string;
+	pathwayPath: string | null;
+	projectName: string | null;
+	projectLevel: string | null;
+	updatedAt: Date;
+};
+
+/**
+ * The speeches the Edit speech sheet may offer for a slot (#1712): the holder's
+ * unscheduled, unarchived speeches, and only when the slot is a speaker slot
+ * held by a MEMBER with no speech yet. No introduction is returned. A speech a
+ * slot in ANOTHER club still references is left out, since linking it refuses.
+ * AUTHED: it reads a member's speech titles.
+ */
+export const getSavedSpeechesForSlot = createServerFn({ method: "GET" })
+	.validator((input: unknown) => savedSpeechesForSlotSchema.parse(input))
+	.handler(async ({ data }): Promise<SavedSpeechOption[]> => {
+		const [slot] = await db
+			.select({
+				isSpeakerRole: roleDefinitions.isSpeakerRole,
+				clubId: meetings.clubId,
+				speechId: roleSlots.speechId,
+				assignedGuestId: roleSlots.assignedGuestId,
+				personId: members.personId,
+			})
+			.from(roleSlots)
+			.innerJoin(
+				roleDefinitions,
+				eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+			)
+			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+			.leftJoin(members, eq(members.id, roleSlots.assignedMemberId))
+			.where(eq(roleSlots.id, data.slotId))
+			.limit(1);
+		if (!slot) throw new Error("Role not found.");
+		await requireSessionActor({ clubId: slot.clubId });
+		if (
+			!slot.isSpeakerRole ||
+			slot.assignedGuestId ||
+			!slot.personId ||
+			slot.speechId
+		) {
+			return [];
+		}
+		const listed = await listUnscheduledSpeeches(db, {
+			personId: slot.personId,
+		});
+		if (listed.length === 0) return [];
+		const elsewhere = await db
+			.select({ speechId: roleSlots.speechId })
+			.from(roleSlots)
+			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+			.where(
+				and(
+					inArray(
+						roleSlots.speechId,
+						listed.map((speech) => speech.id),
+					),
+					ne(meetings.clubId, slot.clubId),
+				),
+			);
+		const blocked = new Set(elsewhere.map((row) => row.speechId));
+		return listed
+			.filter((speech) => !blocked.has(speech.id))
+			.slice(0, SAVED_SPEECHES_LIMIT)
+			.map((speech) => ({
+				id: speech.id,
+				title: speech.title,
+				pathwayPath: speech.pathwayPath,
+				projectName: speech.projectName,
+				projectLevel: speech.projectLevel,
+				updatedAt: speech.updatedAt,
+			}));
+	});
+
+const linkSavedSpeechSchema = z.object({
+	slotId: z.string().uuid(),
+	speechId: z.string().uuid(),
+});
+
+/** Link one of the slot holder's saved speeches to the slot (#1712). Any
+ *  SIGNED-IN member of the club may, as with `updateSpeakerDetails` (the sheet
+ *  rule); the locked write is `linkSavedSpeechToHeldSlot`. */
+export const linkSavedSpeech = createServerFn({ method: "POST" })
+	.validator((input: unknown) => linkSavedSpeechSchema.parse(input))
+	.handler(async ({ data }) => {
+		const [slot] = await db
+			.select({ clubId: meetings.clubId })
+			.from(roleSlots)
+			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+			.where(eq(roleSlots.id, data.slotId))
+			.limit(1);
+		if (!slot) throw new Error("Role not found.");
+		// The session gate first, as in `updateSpeakerDetails`; it also refuses an
+		// archived club.
+		const { memberId: actorMemberId } = await requireSessionActor({
+			clubId: slot.clubId,
+		});
+		await assertClubNotArchived(slot.clubId);
+		const { title } = await db.transaction((tx) =>
+			linkSavedSpeechToHeldSlot(tx, {
+				slotId: data.slotId,
+				speechId: data.speechId,
+				actorMemberId,
+				proof: "session",
+			}),
+		);
+		return { ok: true as const, title };
 	});
 
 // No `actorMemberId` on the wire (#396): the agenda-editor guard already knows

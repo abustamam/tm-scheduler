@@ -48,6 +48,7 @@ import {
 } from "#/lib/agenda";
 import { opensCoverSheet } from "#/lib/cover-sheet-logic";
 import { evaluatorFormBrief } from "#/lib/evaluator-form";
+import { keptSpeechNote } from "#/lib/kept-speech-note";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingLocked } from "#/lib/meeting-lifecycle";
 import type { MeetingViewer } from "#/lib/meeting-viewer";
@@ -435,10 +436,21 @@ export function MeetingAgenda({
 			onOwnLateRelease(slot);
 			return;
 		}
+		const isSelf =
+			currentMemberId !== null && slot.assigneeId === currentMemberId;
+		// Release unlinks the speech but keeps it with the member (ADR-0009, #1712).
+		const note = keptSpeechNote({
+			isSpeakerRole: slot.isSpeakerRole,
+			assigneeId: slot.assigneeId,
+			assigneeGuestId: slot.assigneeGuestId,
+			assigneeName: slot.assigneeName,
+			speechTitle: slot.speechTitle,
+			isSelf,
+		});
 		await run(slot.id, async () => {
 			await actions.release(slot);
 			// An officer releasing someone else's role keeps the plain line.
-			if (currentMemberId !== null && slot.assigneeId === currentMemberId) {
+			if (isSelf) {
 				// UNDO ONLY FOR YOUR OWN ROLE (#1427). Release already needs a session,
 				// so Undo is a re-claim by that same session. An officer releasing
 				// ANOTHER member's role gets none: a re-claim would make the officer
@@ -449,6 +461,7 @@ export function MeetingAgenda({
 				// "Role back." would not be true.
 				toast.success(roleFreedDutyText(1), {
 					duration: DUTY_TOAST_MS,
+					...(note ? { description: note } : {}),
 					...(slotHasSpeech(slot)
 						? {}
 						: {
@@ -463,7 +476,8 @@ export function MeetingAgenda({
 							}),
 				});
 			} else {
-				toast.success("Role released.");
+				if (note) toast.success("Role released.", { description: note });
+				else toast.success("Role released.");
 			}
 		});
 	}
@@ -1085,6 +1099,7 @@ export function MeetingAgenda({
 								assigneeName: assignSlot.assigneeName,
 								assigneeId: assignSlot.assigneeId,
 								assigneeGuestId: assignSlot.assigneeGuestId,
+								speechTitle: assignSlot.speechTitle,
 							}
 						: null
 				}

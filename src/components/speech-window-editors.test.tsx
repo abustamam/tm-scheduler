@@ -7,6 +7,7 @@
 // to 5-7, the claim sheet carries one slot's window to the next, or opening a
 // speech with a stored window replaces it
 // no_claim=the server-side fill (project-speech-window.integration.test.ts)
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -151,8 +152,13 @@ describe("ClaimSheet window (#1674)", () => {
 });
 
 describe("EditSpeechSheet window (#1674)", () => {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
 	const edit = (slot: ReturnType<typeof editSlot>) => (
-		<EditSpeechSheet slot={slot} onOpenChange={() => {}} onSaved={() => {}} />
+		<QueryClientProvider client={client}>
+			<EditSpeechSheet slot={slot} onOpenChange={() => {}} onSaved={() => {}} />
+		</QueryClientProvider>
 	);
 
 	it("a project pick fills the window; clearing it gives 5-7", async () => {
