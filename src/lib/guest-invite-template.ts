@@ -18,8 +18,13 @@ import {
 	formatMeetingTime,
 	formatShortDate,
 } from "#/lib/format";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import type { InviteKind } from "#/lib/guest-invite";
-import { promoVariable, type TemplateVariable } from "#/lib/promo-template";
+import {
+	promoVariable,
+	type TemplateVariable,
+	withGuestBookSegment,
+} from "#/lib/promo-template";
 
 export const GUEST_INVITE_LIMITS = { body: 1000, subject: 200 } as const;
 
@@ -120,6 +125,12 @@ export const GUEST_INVITE_VARIABLES = [
 		label: sharedJoin(),
 		description:
 			"The video call link. Anyone with it can join, so add it on purpose",
+		group: "links",
+	},
+	{
+		key: "guestBookLink",
+		label: promoVariable("guestBookLink").label,
+		description: promoVariable("guestBookLink").description,
 		group: "links",
 	},
 	{
@@ -231,7 +242,12 @@ type DateInput = Date | string | null | undefined;
 export function guestInviteValues(input: {
 	guestName: string;
 	clubName: string;
-	meeting: { scheduledAt: Date | string; location?: string | null };
+	meeting: {
+		scheduledAt: Date | string;
+		location?: string | null;
+		/** Omitted for the next-meeting summary, which is never cancelled. */
+		status?: string;
+	};
 	shareUrl: string;
 	joinLink: string | null;
 	guest: {
@@ -252,6 +268,15 @@ export function guestInviteValues(input: {
 		location: meeting.location?.trim() ?? "",
 		agendaLink: input.shareUrl,
 		joinLink: input.joinLink?.trim() ?? "",
+		// `shareUrl` is the meeting page's URL; the sign-in page sits under it. Only
+		// when the meeting has a video-call link (#1690).
+		// The next-meeting summary is non-cancelled by construction, so a caller
+		// that passes no status means scheduled.
+		guestBookLink:
+			input.shareUrl &&
+			hasMeetingGuestLink(input.joinLink, meeting.status ?? "scheduled")
+				? withGuestBookSegment(input.shareUrl)
+				: "",
 		firstVisit: day(guest.inviteFirstVisitAt),
 		lastVisit: day(guest.lastVisitAt),
 		visitCount: String(Math.max(0, Math.trunc(guest.inviteVisitCount))),

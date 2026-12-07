@@ -101,6 +101,7 @@ import {
 	formatMeetingTimeRange,
 	meetingHeading,
 } from "#/lib/format";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { buildHeldRoleLabels } from "#/lib/held-role-labels";
 import { rsvpPageUrl } from "#/lib/lineup-blast";
 import { markedAbsentMemberIds } from "#/lib/marked-absent-member-ids";
@@ -144,6 +145,7 @@ import { outstandingDutiesByMember } from "#/lib/nudge";
 import { meetingOgImage, OG_IMAGE_SIZE_META } from "#/lib/og-image-url";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { projectSlots } from "#/lib/project-slots";
+import { promoGuestBookPath } from "#/lib/promo-template";
 import { shareMeta } from "#/lib/share-meta";
 import { footerDate } from "#/lib/slide-layout";
 import { hasWordOfTheDay } from "#/lib/word-poster";
@@ -589,6 +591,13 @@ function MeetingView() {
 	const attendanceOnlineAvailable = availableAttendanceModes({
 		joinUrl,
 	}).includes("online");
+	// #1690. The per-meeting guest-book link an officer pastes into the call chat:
+	// only when the meeting has a link to join (the SAME normalized `joinUrl` the
+	// header and #1680's "online" read) and is not cancelled. Whether the VIEWER
+	// may copy it is each surface's own gate (`canEdit`, `effectiveCanManage`).
+	const guestBookPath = hasMeetingGuestLink(meeting.joinUrl, meeting.status)
+		? promoGuestBookPath(clubId, urlKey)
+		: null;
 	// Its own fact, not a step toward `over`: it drives the "already taken place"
 	// notice, which a manager (still editing) must not see.
 	const datePassed = meetingDatePassed(meeting.scheduledAt, timezone, now);
@@ -1297,6 +1306,7 @@ function MeetingView() {
 					meetingId={urlKey}
 					dbMeetingId={meeting.id}
 					sharePath={`/club/${clubId}/meeting/${urlKey}`}
+					guestBookPath={guestBookPath}
 					deck={deck}
 					clubName={clubName}
 					wordOfTheDay={meeting.wordOfTheDay}
@@ -1641,6 +1651,7 @@ function MeetingView() {
 							onContacted={markAsked}
 							onSetAttendance={writeAttendance}
 							onlineAvailable={attendanceOnlineAvailable}
+							guestBookPath={effectiveCanManage ? guestBookPath : null}
 							onAddGuest={addRollGuest}
 							onRemoveGuest={removeRollGuest}
 							onSetGuestMode={setRollGuestMode}

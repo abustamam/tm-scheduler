@@ -571,7 +571,7 @@ describe("the variables prop (#1547)", () => {
 		const { user, ta } = setup({ variables: GUEST_INVITE_VARIABLES });
 		await user.type(ta, "@");
 		const lb = screen.getByRole("listbox");
-		expect(within(lb).getAllByRole("option")).toHaveLength(10);
+		expect(within(lb).getAllByRole("option")).toHaveLength(11);
 		expect(within(lb).getByText("Guest first name")).toBeTruthy();
 		expect(within(lb).queryByText("Theme")).toBeNull();
 		expect(within(lb).getAllByRole("group")).toHaveLength(4);

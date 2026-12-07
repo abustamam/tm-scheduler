@@ -32,16 +32,20 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
-import { meetings } from "#/db/schema";
+import { clubs, meetings } from "#/db/schema";
 import { agendaRunSheet } from "#/lib/agenda-run-sheet";
+import { appBaseUrl } from "#/lib/app-base-url";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { isMeetingLocked } from "#/lib/meeting-lifecycle";
 import {
 	meetingReadiness,
 	showsMeetingReadiness,
 } from "#/lib/meeting-readiness";
+import { promoGuestBookPath } from "#/lib/promo-template";
 import { readAgendaSnapshot } from "#/server/meeting-agenda-edit-logic";
 import { resolveMeetingNumber } from "#/server/meeting-number-logic";
 import { loadMeetingSlots } from "#/server/meeting-slots-logic";
+import { resolveMeetingUrlKey } from "#/server/meeting-url-key-logic";
 import {
 	AWARD_CATEGORIES,
 	type AwardCategory,
@@ -95,7 +99,8 @@ export const getAgendaTool: McpToolDefinition = {
 			"with the id record_table_topics takes. `readiness` lists what is still " +
 			"missing before an upcoming meeting (open or unconfirmed roles, " +
 			"theme, Word of the Day, Table Topics, speech details); it is null " +
-			"once the meeting is completed, cancelled or past.",
+			"once the meeting is completed, cancelled or past. " +
+			"`guestBookUrl` is the link to paste in the call chat so online guests add themselves to this meeting's guest list.",
 		inputSchema,
 	},
 	handler: async (input, ctx) => {
@@ -115,8 +120,14 @@ export const getAgendaTool: McpToolDefinition = {
 				wodDefinition: meetings.wodDefinition,
 				wodExample: meetings.wodExample,
 				location: meetings.location,
+				// Read ONLY to decide whether the meeting has a call link, through
+				// `normalizePresentationUrl` like the meeting page does; the value is
+				// never returned.
+				joinUrl: meetings.joinUrl,
+				clubSlug: clubs.slug,
 			})
 			.from(meetings)
+			.innerJoin(clubs, eq(clubs.id, meetings.clubId))
 			.where(eq(meetings.id, args.meetingId))
 			.limit(1);
 		// Unreachable: authorization above resolved this meeting's club. Fail
@@ -156,6 +167,19 @@ export const getAgendaTool: McpToolDefinition = {
 			locked: isMeetingLocked(meeting.status),
 			theme: meeting.theme,
 			location: meeting.location,
+			// The page to paste in the call chat (#1690). Null when there is no call
+			// to paste it in, or the meeting is cancelled.
+			guestBookUrl: hasMeetingGuestLink(meeting.joinUrl, meeting.status)
+				? appBaseUrl() +
+					promoGuestBookPath(
+						meeting.clubSlug,
+						await resolveMeetingUrlKey(
+							club.clubId,
+							meeting.scheduledAt,
+							club.timezone,
+						),
+					)
+				: null,
 			wordOfTheDay: meeting.wordOfTheDay,
 			wodDefinition: meeting.wodDefinition,
 			wodExample: meeting.wodExample,

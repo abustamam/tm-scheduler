@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+	formatOpensIn,
 	GUEST_BOOK_GRACE_AFTER_MS,
 	GUEST_BOOK_GRACE_BEFORE_MS,
+	hasMeetingGuestLink,
 	isAtMeetingNow,
+	type MeetingGuestBookPhase,
+	meetingGuestBookOpensAt,
+	meetingGuestBookPhase,
 } from "./guest-book-window";
+import type { MeetingStatus } from "./meeting-lifecycle";
 
 const MIN = 60 * 1000;
 /** A meeting at a fixed instant, so no test depends on the wall clock. */
@@ -97,5 +103,108 @@ describe("isAtMeetingNow", () => {
 		// day become indistinguishable.
 		const widest = GUEST_BOOK_GRACE_BEFORE_MS + GUEST_BOOK_GRACE_AFTER_MS;
 		expect(widest).toBeLessThan(6 * 60 * MIN);
+	});
+});
+
+describe("meetingGuestBookPhase (#1690)", () => {
+	const phaseAt = (
+		offsetMs: number,
+		status: MeetingStatus = "scheduled",
+	): MeetingGuestBookPhase =>
+		meetingGuestBookPhase(
+			{ scheduledAt: START, lengthMinutes: LEN, status },
+			new Date(START.getTime() + offsetMs),
+		);
+	const BEFORE = GUEST_BOOK_GRACE_BEFORE_MS;
+	const END = LEN * MIN;
+	const AFTER = GUEST_BOOK_GRACE_AFTER_MS;
+
+	it("is early one millisecond before the window opens", () => {
+		// protects=a guest 1ms before start-90m is shown the countdown, not the form
+		// fails_when=the lower bound is inclusive of that instant (off by one)
+		// no_claim=says nothing about the server's own re-check; pure function, no DB
+		expect(phaseAt(-BEFORE - 1)).toBe("early");
+	});
+
+	it("is open at exactly start - 90 minutes", () => {
+		// protects=the opening instant is inside the window, like isAtMeetingNow
+		// fails_when=the opening boundary is exclusive
+		// no_claim=pure function; no clock source involved
+		expect(phaseAt(-BEFORE)).toBe("open");
+	});
+
+	it("is open at exactly end + 60 minutes", () => {
+		// protects=the closing instant is still inside the window
+		// fails_when=the closing boundary is exclusive
+		// no_claim=pure function; no clock source involved
+		expect(phaseAt(END + AFTER)).toBe("open");
+	});
+
+	it("is ended one millisecond after end + 60 minutes", () => {
+		// protects=a guest 1ms late reads "ended" and nothing is written
+		// fails_when=the window stays open past its closing bound
+		// no_claim=pure function; no clock source involved
+		expect(phaseAt(END + AFTER + 1)).toBe("ended");
+	});
+
+	it("is cancelled for a cancelled meeting, whatever the clock says", () => {
+		// protects=a cancelled meeting never opens, early, mid-window or after
+		// fails_when=the status check comes after the clock arms, so a cancelled meeting reads open
+		// no_claim=only the "cancelled" status; no other status is varied here
+		for (const offset of [-BEFORE - 1, 0, END + AFTER + 1]) {
+			expect(phaseAt(offset, "cancelled")).toBe("cancelled");
+		}
+	});
+
+	it("is open for a completed meeting inside the window", () => {
+		// protects=a meeting an officer already marked completed still takes late guests until the window closes
+		// fails_when=completed is treated like cancelled or ended
+		// no_claim=says nothing about whether the record write class admits completed (meeting-lifecycle owns that)
+		expect(phaseAt(0, "completed")).toBe("open");
+	});
+
+	it("derives opensAt from the same grace constant the window uses", () => {
+		// protects=the countdown target equals the first instant the phase is open
+		// fails_when=opensAt and the window's lower bound drift apart
+		// no_claim=none beyond protects
+		const opens = meetingGuestBookOpensAt(START);
+		expect(opens.getTime()).toBe(START.getTime() - BEFORE);
+		expect(
+			meetingGuestBookPhase(
+				{ scheduledAt: START, lengthMinutes: LEN, status: "scheduled" },
+				opens,
+			),
+		).toBe("open");
+	});
+});
+
+describe("formatOpensIn (#1690)", () => {
+	it("rounds down so the page never says open before the phase does", () => {
+		// protects=the countdown text for each magnitude, floored
+		// fails_when=a value rounds up (59.9s reads "1m") or a unit is dropped
+		// no_claim=English copy only; no locale handling
+		expect(formatOpensIn(59_999)).toBe("under a minute");
+		expect(formatOpensIn(-5)).toBe("under a minute");
+		expect(formatOpensIn(72 * MIN + 30_000)).toBe("1h 12m");
+		expect(formatOpensIn(12 * MIN)).toBe("12m");
+		expect(formatOpensIn((3 * 24 * 60 + 4 * 60 + 9) * MIN)).toBe("3d 4h");
+	});
+});
+
+describe("hasMeetingGuestLink (#1690)", () => {
+	it("needs a usable video link and a meeting that is not cancelled", () => {
+		// protects=the one rule behind the meeting page, get_agenda, the promo and the invite: link normalised like the meeting page reads it, cancelled excluded
+		// fails_when=a raw non-empty value counts ("tbd"), a bare host does not, or the cancelled term is dropped
+		// no_claim=says nothing about who may copy the link; completed counts as scheduled here (the window, not the predicate, ends it)
+		expect(hasMeetingGuestLink("https://zoom.example/j/1", "scheduled")).toBe(
+			true,
+		);
+		expect(hasMeetingGuestLink("zoom.example/j/1", "completed")).toBe(true);
+		expect(hasMeetingGuestLink("https://zoom.example/j/1", "cancelled")).toBe(
+			false,
+		);
+		for (const bad of [null, undefined, "", "   ", "tbd"]) {
+			expect(hasMeetingGuestLink(bad, "scheduled")).toBe(false);
+		}
 	});
 });

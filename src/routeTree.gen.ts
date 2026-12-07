@@ -84,6 +84,7 @@ import { Route as ClubClubIdMeetingMeetingIdVoteRouteImport } from './routes/clu
 import { Route as ClubClubIdMeetingMeetingIdRsvpRouteImport } from './routes/club.$clubId_.meeting.$meetingId.rsvp'
 import { Route as ClubClubIdMeetingMeetingIdPrintRouteImport } from './routes/club.$clubId_.meeting.$meetingId.print'
 import { Route as ClubClubIdMeetingMeetingIdPresentRouteImport } from './routes/club.$clubId_.meeting.$meetingId.present'
+import { Route as ClubClubIdMeetingMeetingIdGuestBookRouteImport } from './routes/club.$clubId_.meeting.$meetingId.guest-book'
 import { Route as ClubClubIdMeetingMeetingIdFlyerRouteImport } from './routes/club.$clubId_.meeting.$meetingId.flyer'
 import { Route as ClubClubIdMeetingMeetingIdFeedbackRouteImport } from './routes/club.$clubId_.meeting.$meetingId.feedback'
 import { Route as ClubClubIdMeetingMeetingIdAgendaRouteImport } from './routes/club.$clubId_.meeting.$meetingId.agenda'
@@ -487,6 +488,12 @@ const ClubClubIdMeetingMeetingIdPresentRoute =
     path: '/club/$clubId/meeting/$meetingId/present',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ClubClubIdMeetingMeetingIdGuestBookRoute =
+  ClubClubIdMeetingMeetingIdGuestBookRouteImport.update({
+    id: '/club/$clubId_/meeting/$meetingId/guest-book',
+    path: '/club/$clubId/meeting/$meetingId/guest-book',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ClubClubIdMeetingMeetingIdFlyerRoute =
   ClubClubIdMeetingMeetingIdFlyerRouteImport.update({
     id: '/club/$clubId_/meeting/$meetingId/flyer',
@@ -660,6 +667,7 @@ export interface FileRoutesByFullPath {
   '/club/$clubId/meeting/$meetingId/agenda': typeof ClubClubIdMeetingMeetingIdAgendaRoute
   '/club/$clubId/meeting/$meetingId/feedback': typeof ClubClubIdMeetingMeetingIdFeedbackRoute
   '/club/$clubId/meeting/$meetingId/flyer': typeof ClubClubIdMeetingMeetingIdFlyerRoute
+  '/club/$clubId/meeting/$meetingId/guest-book': typeof ClubClubIdMeetingMeetingIdGuestBookRoute
   '/club/$clubId/meeting/$meetingId/present': typeof ClubClubIdMeetingMeetingIdPresentRoute
   '/club/$clubId/meeting/$meetingId/print': typeof ClubClubIdMeetingMeetingIdPrintRoute
   '/club/$clubId/meeting/$meetingId/rsvp': typeof ClubClubIdMeetingMeetingIdRsvpRoute
@@ -750,6 +758,7 @@ export interface FileRoutesByTo {
   '/club/$clubId/meeting/$meetingId/agenda': typeof ClubClubIdMeetingMeetingIdAgendaRoute
   '/club/$clubId/meeting/$meetingId/feedback': typeof ClubClubIdMeetingMeetingIdFeedbackRoute
   '/club/$clubId/meeting/$meetingId/flyer': typeof ClubClubIdMeetingMeetingIdFlyerRoute
+  '/club/$clubId/meeting/$meetingId/guest-book': typeof ClubClubIdMeetingMeetingIdGuestBookRoute
   '/club/$clubId/meeting/$meetingId/present': typeof ClubClubIdMeetingMeetingIdPresentRoute
   '/club/$clubId/meeting/$meetingId/print': typeof ClubClubIdMeetingMeetingIdPrintRoute
   '/club/$clubId/meeting/$meetingId/rsvp': typeof ClubClubIdMeetingMeetingIdRsvpRoute
@@ -844,6 +853,7 @@ export interface FileRoutesById {
   '/club/$clubId_/meeting/$meetingId/agenda': typeof ClubClubIdMeetingMeetingIdAgendaRoute
   '/club/$clubId_/meeting/$meetingId/feedback': typeof ClubClubIdMeetingMeetingIdFeedbackRoute
   '/club/$clubId_/meeting/$meetingId/flyer': typeof ClubClubIdMeetingMeetingIdFlyerRoute
+  '/club/$clubId_/meeting/$meetingId/guest-book': typeof ClubClubIdMeetingMeetingIdGuestBookRoute
   '/club/$clubId_/meeting/$meetingId/present': typeof ClubClubIdMeetingMeetingIdPresentRoute
   '/club/$clubId_/meeting/$meetingId/print': typeof ClubClubIdMeetingMeetingIdPrintRoute
   '/club/$clubId_/meeting/$meetingId/rsvp': typeof ClubClubIdMeetingMeetingIdRsvpRoute
@@ -938,6 +948,7 @@ export interface FileRouteTypes {
     | '/club/$clubId/meeting/$meetingId/agenda'
     | '/club/$clubId/meeting/$meetingId/feedback'
     | '/club/$clubId/meeting/$meetingId/flyer'
+    | '/club/$clubId/meeting/$meetingId/guest-book'
     | '/club/$clubId/meeting/$meetingId/present'
     | '/club/$clubId/meeting/$meetingId/print'
     | '/club/$clubId/meeting/$meetingId/rsvp'
@@ -1028,6 +1039,7 @@ export interface FileRouteTypes {
     | '/club/$clubId/meeting/$meetingId/agenda'
     | '/club/$clubId/meeting/$meetingId/feedback'
     | '/club/$clubId/meeting/$meetingId/flyer'
+    | '/club/$clubId/meeting/$meetingId/guest-book'
     | '/club/$clubId/meeting/$meetingId/present'
     | '/club/$clubId/meeting/$meetingId/print'
     | '/club/$clubId/meeting/$meetingId/rsvp'
@@ -1121,6 +1133,7 @@ export interface FileRouteTypes {
     | '/club/$clubId_/meeting/$meetingId/agenda'
     | '/club/$clubId_/meeting/$meetingId/feedback'
     | '/club/$clubId_/meeting/$meetingId/flyer'
+    | '/club/$clubId_/meeting/$meetingId/guest-book'
     | '/club/$clubId_/meeting/$meetingId/present'
     | '/club/$clubId_/meeting/$meetingId/print'
     | '/club/$clubId_/meeting/$meetingId/rsvp'
@@ -1173,6 +1186,7 @@ export interface RootRouteChildren {
   ClubClubIdMeetingMeetingIdAgendaRoute: typeof ClubClubIdMeetingMeetingIdAgendaRoute
   ClubClubIdMeetingMeetingIdFeedbackRoute: typeof ClubClubIdMeetingMeetingIdFeedbackRoute
   ClubClubIdMeetingMeetingIdFlyerRoute: typeof ClubClubIdMeetingMeetingIdFlyerRoute
+  ClubClubIdMeetingMeetingIdGuestBookRoute: typeof ClubClubIdMeetingMeetingIdGuestBookRoute
   ClubClubIdMeetingMeetingIdPresentRoute: typeof ClubClubIdMeetingMeetingIdPresentRoute
   ClubClubIdMeetingMeetingIdPrintRoute: typeof ClubClubIdMeetingMeetingIdPrintRoute
   ClubClubIdMeetingMeetingIdRsvpRoute: typeof ClubClubIdMeetingMeetingIdRsvpRoute
@@ -1708,6 +1722,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ClubClubIdMeetingMeetingIdPresentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/club/$clubId_/meeting/$meetingId/guest-book': {
+      id: '/club/$clubId_/meeting/$meetingId/guest-book'
+      path: '/club/$clubId/meeting/$meetingId/guest-book'
+      fullPath: '/club/$clubId/meeting/$meetingId/guest-book'
+      preLoaderRoute: typeof ClubClubIdMeetingMeetingIdGuestBookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/club/$clubId_/meeting/$meetingId/flyer': {
       id: '/club/$clubId_/meeting/$meetingId/flyer'
       path: '/club/$clubId/meeting/$meetingId/flyer'
@@ -1992,6 +2013,8 @@ const rootRouteChildren: RootRouteChildren = {
   ClubClubIdMeetingMeetingIdFeedbackRoute:
     ClubClubIdMeetingMeetingIdFeedbackRoute,
   ClubClubIdMeetingMeetingIdFlyerRoute: ClubClubIdMeetingMeetingIdFlyerRoute,
+  ClubClubIdMeetingMeetingIdGuestBookRoute:
+    ClubClubIdMeetingMeetingIdGuestBookRoute,
   ClubClubIdMeetingMeetingIdPresentRoute:
     ClubClubIdMeetingMeetingIdPresentRoute,
   ClubClubIdMeetingMeetingIdPrintRoute: ClubClubIdMeetingMeetingIdPrintRoute,

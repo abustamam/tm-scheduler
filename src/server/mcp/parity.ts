@@ -336,6 +336,13 @@ export const PARITY_ROWS: ParityRow[] = [
 			reason: "a visitor registers themselves at the meeting",
 		},
 	}),
+	row("guest-pipeline", "submitMeetingGuestBook", "public", {
+		notOnConnector: {
+			category: "public path",
+			reason:
+				"an online guest adds themselves to one meeting's guest list; the officer's equivalent is record_guest_book",
+		},
+	}),
 	row("guest-pipeline", "recordGuestInvite", "admin", { gap: true }),
 	row("guest-pipeline", "setGuestStage", "admin", { gap: true }),
 	row("guest-pipeline", "updateGuest", "admin", { gap: true }),

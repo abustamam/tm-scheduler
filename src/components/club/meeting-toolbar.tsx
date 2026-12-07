@@ -7,6 +7,7 @@ import {
 	FilePenLine,
 	FileText,
 	LayoutTemplate,
+	Link2,
 	ListChecks,
 	Loader2,
 	LockOpen,
@@ -19,7 +20,7 @@ import {
 import { lazy, Suspense, useState } from "react";
 import type { AgendaLayout } from "#/components/agenda/meeting-agenda-print";
 import { MeetingExportMenu } from "#/components/club/meeting-export-menu";
-import { ShareLinkButton } from "#/components/share-link-button";
+import { copyShareLink, ShareLinkButton } from "#/components/share-link-button";
 import { Button } from "#/components/ui/button";
 import {
 	DropdownMenu,
@@ -29,6 +30,7 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import type { Slide } from "#/lib/agenda-slides";
+import { GUEST_LINK_COPIED_MESSAGE } from "#/lib/guest-book-window";
 import { MINUTES_ANCHOR_ID, showsMinutesPrimary } from "#/lib/meeting-anchors";
 import type { MeetingPhase } from "#/lib/meeting-lifecycle";
 
@@ -126,6 +128,11 @@ export type MeetingToolbarProps = {
 	 *  be a dead end. The ids are the meeting row's own, as the link has
 	 *  always used. */
 	editAgendaParams?: { clubId: string; meetingId: string } | null;
+	/** The app-relative per-meeting guest-book path (`promoGuestBookPath`, #1690)
+	 *  for the Manage menu's "Copy guest link", as the attendance panel gets it.
+	 *  The ROUTE decides there is one (a video link, not cancelled); null or
+	 *  absent hides the item, so a dropped prop fails closed. */
+	guestBookPath?: string | null;
 };
 
 /**
@@ -200,6 +207,7 @@ export function MeetingToolbar({
 	canChangeType = false,
 	onChangeType,
 	editAgendaParams = null,
+	guestBookPath = null,
 }: MeetingToolbarProps) {
 	// Spec D2 primary matrix: guests never get a primary; members get Present
 	// on meeting day; only officers get the completed-phase Minutes primary.
@@ -372,6 +380,18 @@ export function MeetingToolbar({
 							<DropdownMenuItem onSelect={() => setPromoteOpen(true)}>
 								<Megaphone />
 								Promote
+							</DropdownMenuItem>
+						) : null}
+						{/* The link an officer pastes into the call chat so online guests
+						    add themselves to THIS meeting's guest list (#1690). */}
+						{canEdit && guestBookPath ? (
+							<DropdownMenuItem
+								onSelect={() =>
+									void copyShareLink(guestBookPath, GUEST_LINK_COPIED_MESSAGE)
+								}
+							>
+								<Link2 />
+								Copy guest link
 							</DropdownMenuItem>
 						) : null}
 						{canEdit && !locked && hasAddableRoles ? (

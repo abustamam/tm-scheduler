@@ -49,6 +49,7 @@ import { z } from "zod";
 import type { meetingStatusEnum } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import { APP_LOCALE } from "#/lib/format";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { escapeHtml } from "#/lib/html-escape";
 
 export type PromoVariableGroup = "meeting" | "links" | "club" | "extras";
@@ -129,6 +130,13 @@ export const PROMO_VARIABLES = [
 		key: "agendaLink",
 		label: "Agenda link",
 		description: "The public agenda page for this meeting",
+		group: "links",
+	},
+	{
+		key: "guestBookLink",
+		label: "Online guest sign-in",
+		description:
+			"Link online guests open during the meeting to add themselves to the guest list",
 		group: "links",
 	},
 	{
@@ -509,6 +517,9 @@ export interface PromoMeeting {
 	 * `FLYER_MEETING_FIELDS`, so it cannot ride that payload either.
 	 */
 	joinLink?: string | null;
+	/** Set by the Promote sheet's reader, so `{guestBookLink}` can skip a
+	 *  cancelled meeting. Absent means scheduled. */
+	status?: FlyerMeetingStatus;
 	theme: string | null;
 	wordOfTheDay: string | null;
 	/** Stored or derived (#358); null when the club has never numbered one. */
@@ -540,6 +551,19 @@ export function promoRsvpPath(clubSlug: string, urlKey: string): string {
 /** The public agenda page's path (`club.$clubId_.meeting.$meetingId.agenda.tsx`). */
 export function promoAgendaPath(clubSlug: string, urlKey: string): string {
 	return `${promoMeetingPath(clubSlug, urlKey)}/agenda`;
+}
+
+/** The per-meeting guest book sits under the meeting's URL or path (#1690).
+ *  The ONLY place `/guest-book` is appended to a meeting's address: both
+ *  `promoGuestBookPath` and the guest invite's link go through it. */
+export function withGuestBookSegment(meetingUrlOrPath: string): string {
+	return `${meetingUrlOrPath}/guest-book`;
+}
+
+/** The per-meeting guest book's path (`club.$clubId_.meeting.$meetingId.guest-book.tsx`,
+ *  #1690). */
+export function promoGuestBookPath(clubSlug: string, urlKey: string): string {
+	return withGuestBookSegment(promoMeetingPath(clubSlug, urlKey));
 }
 
 export function promoDate(scheduledAt: Date | string, timeZone: string) {
@@ -590,6 +614,14 @@ export function promoValues(
 		agendaLink: origin
 			? `${origin}${promoAgendaPath(club.slug, meeting.urlKey)}`
 			: "",
+		// Only for a meeting with a video-call link: the page is for online guests.
+		// A reader that did not select the status (the admin readers exclude
+		// cancelled, or carry the status) is a scheduled meeting.
+		guestBookLink:
+			origin &&
+			hasMeetingGuestLink(meeting.joinLink, meeting.status ?? "scheduled")
+				? `${origin}${promoGuestBookPath(club.slug, meeting.urlKey)}`
+				: "",
 		clubLink: origin ? `${origin}/club/${club.slug}` : "",
 		note: meeting.promoNote?.trim() ?? "",
 	};
@@ -877,8 +909,13 @@ export function buildFlyerBlocks(
 	promoValuesIn: PromoValues,
 ): PromoBlock[] {
 	// The flyer is public and printed: `{joinLink}` is always empty here, so a
-	// line holding it drops (#1534), whatever the caller's values carry.
-	const values: PromoValues = { ...promoValuesIn, joinLink: "" };
+	// line holding it drops (#1534), whatever the caller's values carry. So is
+	// `{guestBookLink}` (#1690): a sign-in link means nothing on paper.
+	const values: PromoValues = {
+		...promoValuesIn,
+		joinLink: "",
+		guestBookLink: "",
+	};
 	return [
 		{ kind: "headline", lines: renderPromoLines(template.headline, values) },
 		...partBlocks(template, template.channels.flyer, values, {

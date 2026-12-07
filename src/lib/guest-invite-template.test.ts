@@ -218,13 +218,14 @@ describe("GUEST_INVITE_VARIABLES", () => {
 	// protects=acceptance 9 (exactly ten) and that shared keys read like Promote;
 	// fails_when=a key is added, dropped, or a shared label drifts;
 	// no_claim=does not render the menu.
-	it("has the ten keys and shares Promote's labels", () => {
+	it("has the eleven keys and shares Promote's labels", () => {
 		expect(GUEST_INVITE_VARIABLES.map((v) => v.key).sort()).toEqual(
 			[
 				"agendaLink",
 				"club",
 				"date",
 				"firstVisit",
+				"guestBookLink",
 				"guestName",
 				"joinLink",
 				"lastVisit",
@@ -253,6 +254,7 @@ describe("guestInviteValues", () => {
 			location: "Room 4",
 			agendaLink: "https://gavelup.app/club/d/meeting/x",
 			joinLink: "",
+			guestBookLink: "",
 			firstVisit: "Sep 4",
 			lastVisit: "Sep 25",
 			visitCount: "2",
@@ -308,5 +310,82 @@ describe("exampleGuestInviteValues + the defaults", () => {
 			exampleGuestInviteValues("repeatRecent", now, "UTC").visitCount,
 		).toBe("3");
 		expect(exampleGuestInviteValues("lapsed", now, "UTC").visitCount).toBe("2");
+	});
+});
+
+describe("{guestBookLink} in a guest invite (#1690)", () => {
+	const ROOM = "https://zoom.example/j/931";
+	const SHARE = "https://gavelup.app/club/d/meeting/x";
+	const make = (joinLink: string | null) =>
+		guestInviteValues({
+			guestName: "Lovelace, Ada",
+			clubName: "Downtown Club",
+			meeting: {
+				scheduledAt: new Date("2026-10-09T23:00:00Z"),
+				location: null,
+			},
+			shareUrl: SHARE,
+			joinLink,
+			guest: {
+				inviteFirstVisitAt: null,
+				lastVisitAt: null,
+				inviteVisitCount: 0,
+			},
+			timeZone: "America/Chicago",
+		});
+
+	it("renders the sign-in URL under the meeting page when there is a video link", () => {
+		// protects=a draft that places the token carries the per-meeting sign-in URL, with a "Last, First" guest name untouched
+		// fails_when=the URL is empty, or points at the club guest book
+		// no_claim=the join URL itself is not put in the value (only joinLink holds it)
+		const v = make(ROOM);
+		expect(v.guestBookLink).toBe(`${SHARE}/guest-book`);
+		expect(renderGuestInviteText("Hi {guestName}: {guestBookLink}", v)).toBe(
+			`Hi Lovelace, Ada: ${SHARE}/guest-book`,
+		);
+	});
+
+	it("is empty on a cancelled meeting even with a video link", () => {
+		// protects=the shared "has a guest link" rule's cancelled term reaches the invite (R/S4)
+		// fails_when=guestInviteValues ignores meeting.status
+		// no_claim=the next-meeting summary is never cancelled, so callers pass no status; this is the guard for one that does
+		const v = guestInviteValues({
+			guestName: "Ada",
+			clubName: "Downtown Club",
+			meeting: {
+				scheduledAt: new Date("2026-10-09T23:00:00Z"),
+				location: null,
+				status: "cancelled",
+			},
+			shareUrl: SHARE,
+			joinLink: ROOM,
+			guest: {
+				inviteFirstVisitAt: null,
+				lastVisitAt: null,
+				inviteVisitCount: 0,
+			},
+			timeZone: "America/Chicago",
+		});
+		expect(v.guestBookLink).toBe("");
+	});
+
+	it("is empty for a missing, blank or unusable video link", () => {
+		// protects=the same "has a link" rule the meeting page applies (normalizePresentationUrl)
+		// fails_when=a whitespace or word-only value ("tbd") yields a link
+		// no_claim=says nothing about a link a club stored before normalisation existed
+		for (const bad of [null, "", "   ", "tbd"]) {
+			expect(make(bad).guestBookLink).toBe("");
+		}
+	});
+
+	it("is not in any default template, so existing drafts render byte-identical", () => {
+		// protects=a club on the defaults sees no new text
+		// fails_when=a default body gains the token
+		// no_claim=does not cover custom templates
+		for (const kind of INVITE_KINDS) {
+			expect(DEFAULT_GUEST_INVITE_TEMPLATES[kind].body).not.toContain(
+				"guestBookLink",
+			);
+		}
 	});
 });

@@ -15,6 +15,7 @@ import { clubs, meetings } from "#/db/schema";
 import { clubLogoUrl } from "#/lib/club-logo-url";
 import {
 	type FlyerMeeting,
+	type FlyerMeetingStatus,
 	type PromoClub,
 	type PromoTemplate,
 	type PromoTemplateState,
@@ -106,7 +107,11 @@ const PROMO_COLUMNS = {
 
 /** The Promote sheet's columns: the blast's, plus the link for `{joinLink}`
  *  (#1534). Used ONLY behind `requireClubAdminView`. */
-const PROMO_ADMIN_COLUMNS = { ...PROMO_COLUMNS, joinLink: meetings.joinUrl };
+const PROMO_ADMIN_COLUMNS = {
+	...PROMO_COLUMNS,
+	joinLink: meetings.joinUrl,
+	status: meetings.status,
+};
 
 type PromoRow = {
 	id: string;
@@ -119,6 +124,8 @@ type PromoRow = {
 	promoNote: string | null;
 	/** Present only on a row read with `PROMO_ADMIN_COLUMNS`. */
 	joinLink?: string | null;
+	/** Present only on a row read with `PROMO_ADMIN_COLUMNS`. */
+	status?: FlyerMeetingStatus;
 };
 
 async function toFlyerMeeting(
@@ -140,6 +147,7 @@ async function toFlyerMeeting(
 		meetingNumber,
 		promoNote: row.promoNote,
 		...(row.joinLink ? { joinLink: row.joinLink } : {}),
+		...(row.status ? { status: row.status } : {}),
 	};
 }
 
