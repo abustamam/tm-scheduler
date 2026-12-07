@@ -203,4 +203,57 @@ describe("the per-meeting guest-book page (#1690)", () => {
 			"/club/downtown/meeting/2026-09-10/rsvp",
 		);
 	});
+
+	it("an 'early' refusal lapses: the form returns without a reload and the guest can try again", async () => {
+		// protects=R2: after the server says "early" (the guest's clock ran ahead) the page does not stay on the early state forever; ~20s later the form is back
+		// fails_when=the refusal is never cleared (the guest needs a manual reload), or it clears at once (the refusal message flashes and is lost)
+		// no_claim=only Date is faked, the real 1s interval re-reads it; the hold length (20s) is the page's own constant, and a reschedule's reload (router.invalidate) is not exercised
+		vi.mocked(submitMeetingGuestBook).mockResolvedValue({
+			ok: false,
+			phase: "early",
+			message: "Sign-in for this meeting opens at 5:30 PM.",
+		});
+		setup("2026-09-10T19:10:00Z");
+		await mount();
+		const user = userEvent.setup();
+		await user.type(await screen.findByLabelText("Your name"), "Hopper, Grace");
+		await user.click(
+			screen.getByRole("button", { name: "Sign the guest book" }),
+		);
+		await screen.findByText("Sign-in for this meeting opens at 5:30 PM.");
+		expect(screen.queryByLabelText("Your name")).toBeNull();
+		vi.setSystemTime(new Date("2026-09-10T19:10:25Z"));
+		expect(
+			await screen.findByLabelText("Your name", {}, { timeout: 3000 }),
+		).toBeTruthy();
+		expect(
+			screen.queryByText("Sign-in for this meeting opens at 5:30 PM."),
+		).toBeNull();
+	});
+
+	it.each([
+		["ended", "This meeting has ended.", /Our next meeting/],
+		["cancelled", "This meeting was cancelled.", /Our next meeting/],
+	] as const)("a refusal to %s shows the server's message in that state", async (phase, message, link) => {
+		// protects=R2: the spec's "switches to that phase's state and shows message" holds for ended and cancelled, not only early
+		// fails_when=the message is dropped in those two states (the guest sees a state change with no explanation), or the form stays
+		// no_claim=the server's decision is mocked; the message copy is the server's (integration-tested), the two strings here are stand-ins
+		vi.mocked(submitMeetingGuestBook).mockResolvedValue({
+			ok: false,
+			phase,
+			message: `${message} (from the server)`,
+		});
+		setup("2026-09-10T19:10:00Z");
+		await mount();
+		const user = userEvent.setup();
+		await user.type(await screen.findByLabelText("Your name"), "Hopper, Grace");
+		await user.click(
+			screen.getByRole("button", { name: "Sign the guest book" }),
+		);
+		expect((await screen.findByTestId("guest-book-refusal")).textContent).toBe(
+			`${message} (from the server)`,
+		);
+		expect(screen.queryByLabelText("Your name")).toBeNull();
+		expect(screen.getByRole("link", { name: link })).toBeTruthy();
+	});
 });

@@ -40,7 +40,12 @@ vi.mock("./guards", async (importOriginal) => ({
 	...(await importOriginal<typeof import("./guards")>()),
 	assertClubNotArchived: m.assertClubNotArchived,
 }));
-vi.mock("./guest-pipeline-logic", () => ({
+vi.mock("./guest-pipeline-logic", async (importOriginal) => ({
+	// The REAL error mapper: the handler's branch is "route through it", and a
+	// stub here would make the leak test below a test of the stub.
+	publicGuestBookError: (
+		await importOriginal<typeof import("./guest-pipeline-logic")>()
+	).publicGuestBookError,
 	GuestBookClosedError: m.GuestBookClosedError,
 	captureMeetingGuestVisit: m.captureMeetingGuestVisit,
 }));
@@ -123,13 +128,32 @@ describe("submitMeetingGuestBook handler (#1690)", () => {
 		});
 	});
 
-	it("rethrows any other refusal", async () => {
-		// protects=not-found, throttle and busy messages reach the caller unchanged
-		// fails_when=the catch swallows everything into {ok:false}
-		// no_claim=none beyond protects
+	it("rethrows the refusals the path throws on purpose, unchanged", async () => {
+		// protects=not-found (and the throttle and busy messages, which share the allow-list) reach the caller as thrown errors with their own text
+		// fails_when=the catch swallows everything into {ok:false}, or the allow-list drops a known message
+		// no_claim=only "Meeting not found." is exercised; the other allow-listed texts are not enumerated here
 		m.captureMeetingGuestVisit.mockRejectedValue(
 			new Error("Meeting not found."),
 		);
 		await expect(call()).rejects.toThrow("Meeting not found.");
+	});
+
+	it("answers an unexpected error generically and logs the real one", async () => {
+		// protects=R3: a driver message that echoes bound values ("Failed query ... params: <name>") never reaches the anonymous caller; the server log keeps it
+		// fails_when=the catch rethrows verbatim (the echoed name reaches the caller) or logs nothing (the real cause is lost)
+		// no_claim=the driver error is a plain Error carrying the shape of Drizzle's message, not a real Postgres failure; the NUL input rejection is the integration suite's
+		const real = new Error(
+			'Failed query: insert into "guests" params: Lovelace\u0000, Ada',
+		);
+		m.captureMeetingGuestVisit.mockRejectedValue(real);
+		const log = vi.spyOn(console, "error").mockImplementation(() => {});
+		const err = await call().then(
+			() => null,
+			(e: unknown) => e as Error,
+		);
+		expect(err?.message).toBe("Something went wrong. Please try again.");
+		expect(err?.message).not.toContain("Lovelace");
+		expect(log).toHaveBeenCalledWith(expect.any(String), real);
+		log.mockRestore();
 	});
 });

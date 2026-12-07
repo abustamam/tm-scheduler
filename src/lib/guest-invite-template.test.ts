@@ -345,6 +345,30 @@ describe("{guestBookLink} in a guest invite (#1690)", () => {
 		);
 	});
 
+	it("is empty on a cancelled meeting even with a video link", () => {
+		// protects=the shared "has a guest link" rule's cancelled term reaches the invite (R/S4)
+		// fails_when=guestInviteValues ignores meeting.status
+		// no_claim=the next-meeting summary is never cancelled, so callers pass no status; this is the guard for one that does
+		const v = guestInviteValues({
+			guestName: "Ada",
+			clubName: "Downtown Club",
+			meeting: {
+				scheduledAt: new Date("2026-10-09T23:00:00Z"),
+				location: null,
+				status: "cancelled",
+			},
+			shareUrl: SHARE,
+			joinLink: ROOM,
+			guest: {
+				inviteFirstVisitAt: null,
+				lastVisitAt: null,
+				inviteVisitCount: 0,
+			},
+			timeZone: "America/Chicago",
+		});
+		expect(v.guestBookLink).toBe("");
+	});
+
 	it("is empty for a missing, blank or unusable video link", () => {
 		// protects=the same "has a link" rule the meeting page applies (normalizePresentationUrl)
 		// fails_when=a whitespace or word-only value ("tbd") yields a link

@@ -5,33 +5,53 @@
 // see the ROUTE hand them the right one. A source check is the weaker tool and is
 // used because mounting the whole meeting route needs its full loader; each
 // assertion names the exact expression so a swap fails here.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+//
+// COMMENT-BLIND (`readSource`): every assertion is "must BE present", so a
+// comment quoting the expression must not satisfy it after the code is gone.
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSource } from "#/test/guard-source";
 
-const src = readFileSync(
-	resolve(__dirname, "club.$clubId.meeting.$meetingId.tsx"),
-	"utf8",
+const ROUTE = resolve(
+	dirname(fileURLToPath(import.meta.url)),
+	"club.$clubId.meeting.$meetingId.tsx",
 );
-const flat = src.replace(/\s+/g, " ");
+
+const flat = readSource(ROUTE).replace(/\s+/g, " ");
+
+/** The props of one JSX element, from its opening tag to the first `/>`. */
+function tagProps(tag: string): string {
+	const at = flat.indexOf(tag);
+	expect(at, `${tag} not found in the meeting route`).toBeGreaterThan(-1);
+	return flat.slice(at, flat.indexOf("/>", at));
+}
 
 describe("meeting route -> guest link gates (#1690)", () => {
-	it("derives the path from the NORMALIZED join URL and a not-cancelled meeting", () => {
-		// protects=one "has a link" rule shared with the header and #1680's online offer, and no link on a cancelled meeting
-		// fails_when=the check reverts to the raw column (meeting.joinUrl / hasJoinLink) or drops the cancelled term
+	it("derives the path from the shared 'has a guest link' predicate", () => {
+		// protects=one "has a guest link" rule (a normalized video link, not cancelled) shared with get_agenda, the promo and the invite
+		// fails_when=the check reverts to a hand-rolled test (raw meeting.joinUrl, a dropped cancelled term) instead of hasMeetingGuestLink
 		// no_claim=a text check: it proves the expression is present, not that the page renders the item
 		expect(flat).toContain(
-			'const guestBookPath = joinUrl !== null && meeting.status !== "cancelled" ? promoGuestBookPath(clubId, urlKey) : null;',
+			"const guestBookPath = hasMeetingGuestLink(meeting.joinUrl, meeting.status) ? promoGuestBookPath(clubId, urlKey) : null;",
 		);
 	});
 
-	it("hands the panel the path only for a viewer who can manage, and the toolbar the same fact", () => {
+	it("hands the panel the path only for a viewer who can manage the roll", () => {
 		// protects=a previewing-as-member officer and a plain member never get the panel button
-		// fails_when=the panel prop loses `effectiveCanManage ?` (bare canManage ignores preview-as-member) or the toolbar prop is fed another source
-		// no_claim=the toolbar adds its own canManage && !cancelled gate (component-tested)
-		expect(flat).toContain(
+		// fails_when=the panel prop loses `effectiveCanManage ?` (bare canManage ignores preview-as-member) or is fed an ungated path
+		// no_claim=the panel renders the button only when given a path (component-tested)
+		expect(tagProps("<MeetingAttendancePanel")).toContain(
 			"guestBookPath={effectiveCanManage ? guestBookPath : null}",
 		);
-		expect(flat).toContain("hasJoinUrl={guestBookPath !== null}");
+	});
+
+	it("hands the toolbar the computed path, which gates itself on canEdit", () => {
+		// protects=the toolbar's menu item reads the same computed path as the panel, so the two cannot disagree about a link
+		// fails_when=the toolbar prop is dropped or fed another source (a recomputed or hand-built path)
+		// no_claim=the toolbar's own `canEdit && guestBookPath` gate is component-tested (guest-link-copy.test.tsx), not asserted here
+		expect(tagProps("<MeetingToolbar")).toContain(
+			"guestBookPath={guestBookPath}",
+		);
 	});
 });

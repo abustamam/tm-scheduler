@@ -9,6 +9,7 @@
 // unassertable. Same rule as `speaker-limits.ts` / `minutes-render-caps.ts`.
 
 import type { MeetingStatus } from "./meeting-lifecycle";
+import { normalizePresentationUrl } from "./presentation-url";
 
 /**
  * How early a signature still counts as "at the meeting".
@@ -65,6 +66,29 @@ export function isAtMeetingNow(
 		t <= end + GUEST_BOOK_GRACE_AFTER_MS
 	);
 }
+
+/**
+ * Does this meeting have a per-meeting guest-book link to hand out (#1690)? ONE
+ * definition, used by the meeting route, `get_agenda`, the promo values and the
+ * guest-invite values: the meeting has a video-call link (as the meeting page
+ * reads it, through `normalizePresentationUrl`, so a junk value counts as none)
+ * and is not cancelled. The link is for guests on the call, so no call, no link.
+ *
+ * Takes the raw stored link and the status, never the link's value onward.
+ */
+export function hasMeetingGuestLink(
+	link: string | null | undefined,
+	status: string,
+): boolean {
+	return normalizePresentationUrl(link) !== null && status !== "cancelled";
+}
+
+/** What a guest is told once the meeting's guest book has closed: the server's
+ *  refusal copy and the page's heading, one string. */
+export const GUEST_BOOK_ENDED_MESSAGE = "This meeting has ended.";
+
+/** The toast both officer surfaces show after copying the link (#1690). */
+export const GUEST_LINK_COPIED_MESSAGE = "Guest link copied";
 
 export type MeetingGuestBookPhase = "early" | "open" | "ended" | "cancelled";
 

@@ -108,9 +108,9 @@ describe("Copy guest link in the meeting toolbar (#1690)", () => {
 	it("an officer on a meeting with a video link sees it and copies the URL", async () => {
 		// protects=AC11 (toolbar): Manage menu item copies <origin>/club/<slug>/meeting/<urlKey>/guest-book
 		// fails_when=the item is missing for a manager with a link, or copies another URL
-		// no_claim=clipboard is stubbed; the route's hasJoinUrl derivation is not run here
+		// no_claim=clipboard is stubbed; the route's derivation of the path (video link, not cancelled) is not run here
 		await renderUnderMemoryRouter(
-			<MeetingToolbar {...toolbar({ hasJoinUrl: true })} />,
+			<MeetingToolbar {...toolbar({ guestBookPath: PATH })} />,
 		);
 		await userEvent.click(screen.getByRole("button", { name: /^manage$/i }));
 		await userEvent.click(
@@ -122,10 +122,10 @@ describe("Copy guest link in the meeting toolbar (#1690)", () => {
 		expect(toastSuccess).toHaveBeenCalledWith("Guest link copied");
 	});
 
-	it("is absent with no video link, for a non-manager, and on a cancelled meeting", async () => {
-		// protects=AC11 (toolbar, negative): each of hasJoinUrl, canManage and !cancelled alone hides the item
-		// fails_when=any one is dropped from the gate (mutation-checked: dropping `canEdit &&` alone is caught here)
-		// no_claim=canEditWod stands in for any other Manage item so the menu renders for a non-manager and on a cancelled meeting; the route's own hasJoinUrl and cancelled derivation is not run
+	it("is absent with no path and for a non-manager", async () => {
+		// protects=AC11 (toolbar, negative): a null path (the route's answer for no video link or a cancelled meeting) and a non-manager each hide the item
+		// fails_when=either is dropped from the gate (mutation-checked: dropping `canEdit &&` alone is caught here)
+		// no_claim=canEditWod stands in for any other Manage item so the menu renders for a non-manager; that the route passes null for no link or a cancelled meeting is the route wiring guard's and hasMeetingGuestLink's tests, not run here
 		const open = async (over: Record<string, unknown>) => {
 			await renderUnderMemoryRouter(
 				<MeetingToolbar {...toolbar({ canEditWod: true, ...over })} />,
@@ -140,8 +140,7 @@ describe("Copy guest link in the meeting toolbar (#1690)", () => {
 			).toBeNull();
 			cleanup();
 		};
-		await open({ hasJoinUrl: false });
-		await open({ hasJoinUrl: true, canManage: false });
-		await open({ hasJoinUrl: true, cancelled: true });
+		await open({ guestBookPath: null });
+		await open({ guestBookPath: PATH, canManage: false });
 	});
 });

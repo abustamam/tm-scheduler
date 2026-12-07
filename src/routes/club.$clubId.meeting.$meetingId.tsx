@@ -101,6 +101,7 @@ import {
 	formatMeetingTimeRange,
 	meetingHeading,
 } from "#/lib/format";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { buildHeldRoleLabels } from "#/lib/held-role-labels";
 import { rsvpPageUrl } from "#/lib/lineup-blast";
 import { markedAbsentMemberIds } from "#/lib/marked-absent-member-ids";
@@ -594,10 +595,9 @@ function MeetingView() {
 	// only when the meeting has a link to join (the SAME normalized `joinUrl` the
 	// header and #1680's "online" read) and is not cancelled. Whether the VIEWER
 	// may copy it is each surface's own gate (`canEdit`, `effectiveCanManage`).
-	const guestBookPath =
-		joinUrl !== null && meeting.status !== "cancelled"
-			? promoGuestBookPath(clubId, urlKey)
-			: null;
+	const guestBookPath = hasMeetingGuestLink(meeting.joinUrl, meeting.status)
+		? promoGuestBookPath(clubId, urlKey)
+		: null;
 	// Its own fact, not a step toward `over`: it drives the "already taken place"
 	// notice, which a manager (still editing) must not see.
 	const datePassed = meetingDatePassed(meeting.scheduledAt, timezone, now);
@@ -1306,7 +1306,7 @@ function MeetingView() {
 					meetingId={urlKey}
 					dbMeetingId={meeting.id}
 					sharePath={`/club/${clubId}/meeting/${urlKey}`}
-					hasJoinUrl={guestBookPath !== null}
+					guestBookPath={guestBookPath}
 					deck={deck}
 					clubName={clubName}
 					wordOfTheDay={meeting.wordOfTheDay}

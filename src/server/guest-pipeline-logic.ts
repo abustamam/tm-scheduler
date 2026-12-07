@@ -58,6 +58,7 @@ import { GUEST_CROSS_CLUB_LINK_CHANGE } from "#/lib/activity-format";
 import { CLUB_ARCHIVED_MESSAGE, isClubArchived } from "#/lib/club-archive";
 import { formatMeetingTime } from "#/lib/format";
 import {
+	GUEST_BOOK_ENDED_MESSAGE,
 	isAtMeetingNow,
 	type MeetingGuestBookPhase,
 	meetingGuestBookOpensAt,
@@ -815,7 +816,39 @@ export class GuestBookClosedError extends Error {
 	}
 }
 
-export const GUEST_BOOK_ENDED_MESSAGE = "This meeting has ended.";
+/** Validation copy for input the per-meeting guest book refuses outright. */
+export const GUEST_BOOK_INVALID_INPUT_MESSAGE =
+	"Please check your details and try again.";
+
+export const GUEST_BOOK_GENERIC_ERROR_MESSAGE =
+	"Something went wrong. Please try again.";
+
+/**
+ * What an anonymous caller of the per-meeting guest book may read of a thrown
+ * error (R3). Only the messages this path throws on purpose pass through; any
+ * other error (a driver's "Failed query ... params" echoes the bound values) is
+ * logged in full on the server and answered generically.
+ */
+export function publicGuestBookError(err: unknown): Error {
+	const known = new Set([
+		"Meeting not found.",
+		"Club not found.",
+		"Please enter your name.",
+		"That name is too long.",
+		GUEST_BOOK_INVALID_INPUT_MESSAGE,
+		CLUB_ARCHIVED_MESSAGE,
+		CLUB_BUSY_MESSAGE,
+		GUEST_BOOK_THROTTLED_MESSAGE,
+	]);
+	if (err instanceof Error && known.has(err.message)) return err;
+	console.error("meeting guest book: unexpected error", err);
+	return new Error(GUEST_BOOK_GENERIC_ERROR_MESSAGE);
+}
+
+/** Is a NUL (U+0000) in any of these? Postgres text cannot hold one. */
+export function hasNul(...values: Array<string | null | undefined>): boolean {
+	return values.some((v) => v?.includes("\u0000"));
+}
 
 /**
  * The per-meeting guest book's write (#1690, the public session-less door for an
@@ -837,13 +870,18 @@ export async function captureMeetingGuestVisit(
 		email?: string | null;
 		phone?: string | null;
 	},
-	now: Date = new Date(),
+	now?: Date,
 ): Promise<CaptureGuestResult> {
 	// FAST archive answer; the authoritative one is `lockOpenClub` in the
 	// transaction (#858).
 	await assertClubNotArchived(input.clubId);
 	const name = input.name.trim();
 	if (!name) throw new Error("Please enter your name.");
+	// A NUL byte aborts the Postgres statement and the driver's message echoes the
+	// bound values, so it never reaches a query (#1690).
+	if (hasNul(name, input.email, input.phone)) {
+		throw new Error(GUEST_BOOK_INVALID_INPUT_MESSAGE);
+	}
 	const email = input.email?.trim() || null;
 	const cc = await loadClubDefaultCountryCode(input.clubId);
 	const phone = toStoredPhone(input.phone, cc);
@@ -863,11 +901,15 @@ export async function captureMeetingGuestVisit(
 		.limit(1);
 	if (!meeting) throw new Error("Meeting not found.");
 
-	const phase = meetingGuestBookPhase(meeting, now);
+	// A pre-check only: it is a plain read, so a reschedule, a cancel or a wait on
+	// the club write lock can still move the window before the insert. The
+	// authoritative check re-runs in the transaction, on the locked row, against a
+	// fresh clock (R1). `now` is a test seam; production passes none.
+	const phase = meetingGuestBookPhase(meeting, now ?? new Date());
 	if (phase !== "open") {
 		throw new GuestBookClosedError(
 			phase,
-			closedMessage(phase, meeting.scheduledAt, meeting.timezone),
+			guestBookClosedMessage(phase, meeting.scheduledAt, meeting.timezone),
 		);
 	}
 
@@ -877,6 +919,7 @@ export async function captureMeetingGuestVisit(
 			input.meetingId,
 			{ name, email, phone },
 			"online",
+			{ clock: () => now ?? new Date(), timezone: meeting.timezone },
 		);
 	} catch (err) {
 		if (isDeadlock(err)) throw new Error(CLUB_BUSY_MESSAGE, { cause: err });
@@ -885,7 +928,7 @@ export async function captureMeetingGuestVisit(
 }
 
 /** The sentence a closed guest book gives, per phase. */
-export function closedMessage(
+export function guestBookClosedMessage(
 	phase: Exclude<MeetingGuestBookPhase, "open">,
 	scheduledAt: Date,
 	timezone: string,
@@ -1087,6 +1130,8 @@ function captureInTransaction(
 	meetingId: string | null,
 	contact: { name: string; email: string | null; phone: string | null },
 	mode: "online" | null,
+	/** The per-meeting guest book only: re-run its window on the locked row. */
+	windowGate?: { clock: () => Date; timezone: string },
 ): Promise<CaptureGuestResult> {
 	const { name, email, phone } = contact;
 	return db.transaction(async (tx) => {
@@ -1129,12 +1174,34 @@ function captureInTransaction(
 			// insert's foreign key already implies. A meeting that is gone is refused
 			// too, rather than left to the foreign key's driver error.
 			const [target] = await tx
-				.select({ status: meetings.status })
+				.select({
+					status: meetings.status,
+					scheduledAt: meetings.scheduledAt,
+					lengthMinutes: meetings.lengthMinutes,
+				})
 				.from(meetings)
 				.where(eq(meetings.id, meetingId))
 				.limit(1)
 				.for("share");
 			if (!target) throw new Error("Meeting not found.");
+			// The per-meeting guest book (#1690): the phase the caller checked before
+			// the transaction can be stale by now (reschedule, shorten, cancel, a
+			// queue on the club lock). Re-run it on the row just locked, with a fresh
+			// clock. A cancel lands here as the cancelled phase, so it answers as a
+			// value like any other closed book, and the throw rolls the guest back.
+			if (windowGate) {
+				const phase = meetingGuestBookPhase(target, windowGate.clock());
+				if (phase !== "open") {
+					throw new GuestBookClosedError(
+						phase,
+						guestBookClosedMessage(
+							phase,
+							target.scheduledAt,
+							windowGate.timezone,
+						),
+					);
+				}
+			}
 			assertMeetingAccepts(target.status, "record");
 			const inserted = await tx
 				.insert(meetingAttendance)

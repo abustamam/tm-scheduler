@@ -9,6 +9,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clubs, guests, meetingAttendance, meetings } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
+import { lockClubForWrite } from "#/server/club-write-lock";
 import {
 	cleanup,
 	hasTestDb,
@@ -19,8 +20,12 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
-const { captureMeetingGuestVisit, GuestBookClosedError, loadMeetingGuestBook } =
-	await import("#/server/guest-pipeline-logic");
+const {
+	captureGuestVisit,
+	captureMeetingGuestVisit,
+	GuestBookClosedError,
+	loadMeetingGuestBook,
+} = await import("#/server/guest-pipeline-logic");
 
 const MIN = 60 * 1000;
 const NOW = new Date("2026-09-10T18:00:00Z");
@@ -246,6 +251,167 @@ describe.skipIf(!hasTestDb)("per-meeting guest book (#1690)", () => {
 				),
 			).rejects.toThrow("Please enter your name.");
 			expect(await guestsOf(seed.clubId)).toHaveLength(0);
+		});
+
+		/**
+		 * Hold the meeting row locked with an uncommitted change, start a sign-in
+		 * whose plain pre-check reads the OLD committed row (open), and release the
+		 * change once the sign-in is provably parked on the locked read inside its
+		 * transaction. Returns that sign-in's outcome.
+		 */
+		async function signInRacingAnEdit(
+			meetingId: string,
+			change: Partial<typeof meetings.$inferInsert>,
+		) {
+			let release!: () => void;
+			const gate = new Promise<void>((r) => {
+				release = r;
+			});
+			let locked!: () => void;
+			const lockedP = new Promise<void>((r) => {
+				locked = r;
+			});
+			const holder = testDb.transaction(async (tx) => {
+				await tx.update(meetings).set(change).where(eq(meetings.id, meetingId));
+				locked();
+				await gate;
+			});
+			await lockedP;
+			let settled = false;
+			const attempt = captureMeetingGuestVisit(
+				{
+					clubId: seed.clubId,
+					meetingId,
+					name: "Racing, Rae",
+					email: "rae@guest.example",
+				},
+				NOW,
+			).then(
+				(v) => ({ value: v, error: null as unknown }),
+				(error: unknown) => ({ value: null, error }),
+			);
+			void attempt.then(() => {
+				settled = true;
+			});
+			await new Promise((r) => setTimeout(r, 600));
+			// Still waiting: the pre-check passed and the write is parked on the lock.
+			expect(settled).toBe(false);
+			release();
+			await holder;
+			return attempt;
+		}
+
+		it("re-checks the window on the locked row: a reschedule after the pre-check writes nothing", async () => {
+			// protects=R1: a meeting moved out of its window between the pre-check and the insert takes no guest and no attendance, and answers {phase: early}
+			// fails_when=the locked read only checks status (the row is written at a time the book is closed), or the in-transaction check reads the stale pre-check row
+			// no_claim=a real lock wait stands in for the race (a 600ms hold, then commit); `now` is injected so the moved time is judged against the same clock
+			const m = await seedMeeting(seed.clubId, -10);
+			const out = await signInRacingAnEdit(m, { scheduledAt: at(300) });
+			expect(out.error).toBeInstanceOf(GuestBookClosedError);
+			expect(
+				(out.error as InstanceType<typeof GuestBookClosedError>).phase,
+			).toBe("early");
+			expect(await attendanceFor(m)).toHaveLength(0);
+			expect(await guestsOf(seed.clubId)).toHaveLength(0);
+		});
+
+		it("answers a closed book without queueing on the club write lock", async () => {
+			// protects=the pre-check: a guest on a closed book gets the phase answer at once even while a busy club's write lock is held, rather than waiting behind it
+			// fails_when=the pre-transaction phase check is removed (the call then parks on the club lock until the holder commits, and the 600ms race below times out)
+			// no_claim=the outcome (nothing written) is also guaranteed by the locked re-check, so this pins only the fail-fast path; the lock is held with the same advisory call the write uses
+			const m = await seedMeeting(seed.clubId, -(60 + 61));
+			let release!: () => void;
+			const gate = new Promise<void>((r) => {
+				release = r;
+			});
+			let locked!: () => void;
+			const lockedP = new Promise<void>((r) => {
+				locked = r;
+			});
+			const holder = testDb.transaction(async (tx) => {
+				await lockClubForWrite(tx, seed.clubId);
+				locked();
+				await gate;
+			});
+			await lockedP;
+			const attempt = captureMeetingGuestVisit(
+				{
+					clubId: seed.clubId,
+					meetingId: m,
+					name: "Late, Lou",
+					email: "lou@guest.example",
+				},
+				NOW,
+			).then(
+				() => null as unknown,
+				(e: unknown) => e,
+			);
+			const outcome = await Promise.race([
+				attempt,
+				new Promise((r) => setTimeout(() => r("still waiting"), 600)),
+			]);
+			release();
+			await holder;
+			await attempt;
+			expect(outcome).toBeInstanceOf(GuestBookClosedError);
+		});
+
+		it("a cancel landing after the pre-check answers as the cancelled phase, not a thrown error", async () => {
+			// protects=R4: the cancel race gives GuestBookClosedError("cancelled") and writes nothing, so the server fn returns {ok:false, phase:"cancelled"}
+			// fails_when=the locked read hands the cancel to assertMeetingAccepts, whose plain Error reaches the page as a failure instead of a state
+			// no_claim=same lock-wait stand-in as the reschedule case
+			const m = await seedMeeting(seed.clubId, -10);
+			const out = await signInRacingAnEdit(m, { status: "cancelled" });
+			expect(out.error).toBeInstanceOf(GuestBookClosedError);
+			expect(
+				(out.error as InstanceType<typeof GuestBookClosedError>).phase,
+			).toBe("cancelled");
+			expect(await attendanceFor(m)).toHaveLength(0);
+			expect(await guestsOf(seed.clubId)).toHaveLength(0);
+		});
+
+		it.each([
+			["name", { name: "Ada\u0000 Lovelace" }],
+			["email", { name: "Ada", email: "ada\u0000@guest.example" }],
+			["phone", { name: "Ada", phone: "555\u00000123" }],
+		] as const)("refuses a NUL in the %s with the validation copy and writes nothing", async (_field, extra) => {
+			// protects=R3: U+0000 never reaches a query (Postgres would abort and the driver message would echo it); the guest sees the normal validation copy
+			// fails_when=the NUL check is removed (the statement fails with a driver error) or is applied after the guest insert
+			// no_claim=the generic mapping of OTHER unexpected errors is the transport suite's
+			const m = await seedMeeting(seed.clubId, -10);
+			await expect(
+				captureMeetingGuestVisit(
+					{ clubId: seed.clubId, meetingId: m, ...extra },
+					NOW,
+				),
+			).rejects.toThrow("Please check your details and try again.");
+			expect(await attendanceFor(m)).toHaveLength(0);
+			expect(await guestsOf(seed.clubId)).toHaveLength(0);
+		});
+
+		it("leaves the club guest book writing mode NULL", async () => {
+			// protects=AC7: captureGuestVisit (the club QR) still records present with the mode UNrecorded, not online
+			// fails_when=the shared insert's mode argument for the club path becomes "online" (or any value), so a QR scan claims how the guest attended
+			// no_claim=meeting resolution (resolveCurrentMeeting) is the club suite's; here the meeting simply starts now
+			const [m] = await testDb
+				.insert(meetings)
+				.values({
+					clubId: seed.clubId,
+					scheduledAt: new Date(),
+					lengthMinutes: 60,
+					status: "scheduled",
+				})
+				.returning({ id: meetings.id });
+			if (!m) throw new Error("seed meeting failed");
+			const res = await captureGuestVisit({
+				clubId: seed.clubId,
+				name: "Scan, Sam",
+				email: "sam@guest.example",
+			});
+			expect(res.attendanceRecorded).toBe(true);
+			const rows = await attendanceFor(m.id);
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toMatchObject({ status: "present", mode: null });
 		});
 	});
 

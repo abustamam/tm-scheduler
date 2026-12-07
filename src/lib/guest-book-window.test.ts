@@ -3,6 +3,7 @@ import {
 	formatOpensIn,
 	GUEST_BOOK_GRACE_AFTER_MS,
 	GUEST_BOOK_GRACE_BEFORE_MS,
+	hasMeetingGuestLink,
 	isAtMeetingNow,
 	type MeetingGuestBookPhase,
 	meetingGuestBookOpensAt,
@@ -187,5 +188,23 @@ describe("formatOpensIn (#1690)", () => {
 		expect(formatOpensIn(72 * MIN + 30_000)).toBe("1h 12m");
 		expect(formatOpensIn(12 * MIN)).toBe("12m");
 		expect(formatOpensIn((3 * 24 * 60 + 4 * 60 + 9) * MIN)).toBe("3d 4h");
+	});
+});
+
+describe("hasMeetingGuestLink (#1690)", () => {
+	it("needs a usable video link and a meeting that is not cancelled", () => {
+		// protects=the one rule behind the meeting page, get_agenda, the promo and the invite: link normalised like the meeting page reads it, cancelled excluded
+		// fails_when=a raw non-empty value counts ("tbd"), a bare host does not, or the cancelled term is dropped
+		// no_claim=says nothing about who may copy the link; completed counts as scheduled here (the window, not the predicate, ends it)
+		expect(hasMeetingGuestLink("https://zoom.example/j/1", "scheduled")).toBe(
+			true,
+		);
+		expect(hasMeetingGuestLink("zoom.example/j/1", "completed")).toBe(true);
+		expect(hasMeetingGuestLink("https://zoom.example/j/1", "cancelled")).toBe(
+			false,
+		);
+		for (const bad of [null, undefined, "", "   ", "tbd"]) {
+			expect(hasMeetingGuestLink(bad, "scheduled")).toBe(false);
+		}
 	});
 });

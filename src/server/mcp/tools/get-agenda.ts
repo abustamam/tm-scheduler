@@ -35,12 +35,12 @@ import { db } from "#/db";
 import { clubs, meetings } from "#/db/schema";
 import { agendaRunSheet } from "#/lib/agenda-run-sheet";
 import { appBaseUrl } from "#/lib/app-base-url";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { isMeetingLocked } from "#/lib/meeting-lifecycle";
 import {
 	meetingReadiness,
 	showsMeetingReadiness,
 } from "#/lib/meeting-readiness";
-import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { promoGuestBookPath } from "#/lib/promo-template";
 import { readAgendaSnapshot } from "#/server/meeting-agenda-edit-logic";
 import { resolveMeetingNumber } from "#/server/meeting-number-logic";
@@ -169,19 +169,17 @@ export const getAgendaTool: McpToolDefinition = {
 			location: meeting.location,
 			// The page to paste in the call chat (#1690). Null when there is no call
 			// to paste it in, or the meeting is cancelled.
-			guestBookUrl:
-				normalizePresentationUrl(meeting.joinUrl) !== null &&
-				meeting.status !== "cancelled"
-					? appBaseUrl() +
-						promoGuestBookPath(
-							meeting.clubSlug,
-							await resolveMeetingUrlKey(
-								club.clubId,
-								meeting.scheduledAt,
-								club.timezone,
-							),
-						)
-					: null,
+			guestBookUrl: hasMeetingGuestLink(meeting.joinUrl, meeting.status)
+				? appBaseUrl() +
+					promoGuestBookPath(
+						meeting.clubSlug,
+						await resolveMeetingUrlKey(
+							club.clubId,
+							meeting.scheduledAt,
+							club.timezone,
+						),
+					)
+				: null,
 			wordOfTheDay: meeting.wordOfTheDay,
 			wodDefinition: meeting.wodDefinition,
 			wodExample: meeting.wodExample,

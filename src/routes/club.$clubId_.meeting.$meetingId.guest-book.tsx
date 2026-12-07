@@ -1,4 +1,9 @@
-import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Link,
+	notFound,
+	useRouter,
+} from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { CancelledMeetingNotice } from "#/components/club/cancelled-meeting-notice";
 import {
@@ -11,6 +16,7 @@ import { Button } from "#/components/ui/button";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import {
 	formatOpensIn,
+	GUEST_BOOK_ENDED_MESSAGE,
 	type MeetingGuestBookPhase,
 	meetingGuestBookOpensAt,
 	meetingGuestBookPhase,
@@ -63,6 +69,9 @@ function GuestBookNotFound() {
 	);
 }
 
+/** How long an "early" refusal holds before the form returns for a retry. */
+const EARLY_REFUSAL_HOLD_MS = 20_000;
+
 const linkClass =
 	"font-semibold text-primary underline underline-offset-2 hover:no-underline";
 
@@ -87,7 +96,12 @@ function MeetingGuestBook() {
 	const [refused, setRefused] = useState<{
 		phase: Exclude<MeetingGuestBookPhase, "open">;
 		message: string;
+		/** What the clock said when the server refused. */
+		clockPhase: MeetingGuestBookPhase;
+		/** When (ms) the server refused. */
+		at: number;
 	} | null>(null);
+	const router = useRouter();
 
 	const clockPhase: MeetingGuestBookPhase = now
 		? meetingGuestBookPhase(
@@ -99,7 +113,28 @@ function MeetingGuestBook() {
 				now,
 			)
 		: book.phase;
-	const phase = refused ? refused.phase : clockPhase;
+	// The refusal holds while the clock still says what it said then: it is the
+	// authority against a skewed clock. It lapses when the clock phase moves on
+	// (a reload of the page data after a reschedule changes it), and an "early"
+	// one also after `EARLY_REFUSAL_HOLD_MS`: the form is how the guest tries
+	// again, and the server says "early" once more if it still is. Without the
+	// lapse a skewed clock would strand the guest until a manual reload.
+	const refusal =
+		refused &&
+		refused.clockPhase === clockPhase &&
+		(refused.phase !== "early" ||
+			(now?.getTime() ?? refused.at) - refused.at < EARLY_REFUSAL_HOLD_MS)
+			? refused
+			: null;
+	const phase = refusal ? refusal.phase : clockPhase;
+	const refusalNote = refusal ? (
+		<p
+			data-testid="guest-book-refusal"
+			className="text-sm text-muted-foreground"
+		>
+			{refusal.message}
+		</p>
+	) : null;
 
 	const agendaLink = (
 		<Link
@@ -138,7 +173,14 @@ function MeetingGuestBook() {
 						},
 					});
 					if (res.ok) return true;
-					setRefused({ phase: res.phase, message: res.message });
+					setRefused({
+						phase: res.phase,
+						message: res.message,
+						clockPhase,
+						at: Date.now(),
+					});
+					// A reschedule or cancel is news the loaded page data lacks.
+					void router.invalidate();
 					return false;
 				}}
 			/>
@@ -151,9 +193,7 @@ function MeetingGuestBook() {
 					<h1 className="font-display text-2xl font-semibold text-foreground">
 						{book.clubName} meets {day} at {time}
 					</h1>
-					{refused ? (
-						<p className="text-sm text-muted-foreground">{refused.message}</p>
-					) : null}
+					{refusalNote}
 					<p
 						data-testid="guest-book-countdown"
 						className="text-sm text-muted-foreground"
@@ -187,8 +227,9 @@ function MeetingGuestBook() {
 		content = (
 			<div className="space-y-4 text-center">
 				<h1 className="font-display text-2xl font-semibold text-foreground">
-					This meeting has ended. Thanks for visiting!
+					{GUEST_BOOK_ENDED_MESSAGE} Thanks for visiting!
 				</h1>
+				{refusalNote}
 				<p className="flex flex-col gap-2 text-sm">
 					{agendaLink}
 					{clubLink}
@@ -203,6 +244,7 @@ function MeetingGuestBook() {
 					meetingId={book.meetingId}
 					detail="There's nothing to sign for a cancelled meeting."
 				/>
+				{refusalNote}
 				<p className="text-center text-sm">{clubLink}</p>
 			</div>
 		);

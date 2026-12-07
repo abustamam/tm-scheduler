@@ -31,6 +31,7 @@ import {
 	loadMeetingGuestBook,
 	loadOtherAdminClubs,
 	previewGuestLink as previewGuestLinkLogic,
+	publicGuestBookError,
 } from "./guest-pipeline-logic";
 import {
 	guestBookSchema,
@@ -107,19 +108,21 @@ export const getMeetingGuestBook = createServerFn({ method: "GET" })
  * The per-meeting guest book's write (#1690). PUBLIC and session-less, like
  * `submitGuestBook`: inside the meeting's window the guest is recorded present
  * and online at THAT meeting. A closed book answers as a value so the page can
- * switch state; every other refusal (not found, archived, throttled) throws.
+ * switch state; an expected refusal (not found, archived, busy, throttled by
+ * `resolveOrCreateBookGuest`) throws its own message and anything else throws a
+ * generic one (the real error is logged).
  */
 export const submitMeetingGuestBook = createServerFn({ method: "POST" })
 	.validator((input: unknown) =>
 		guestBookSchema.extend({ meetingId: uuid }).parse(input),
 	)
 	.handler(async ({ data }) => {
-		await assertClubNotArchived(data.clubId);
-		// The demo club keeps no guest data (#1199): success-shaped, nothing written.
-		if (await isDemoClub(db, data.clubId)) {
-			return { ok: true as const, created: true };
-		}
 		try {
+			await assertClubNotArchived(data.clubId);
+			// The demo club keeps no guest data (#1199): success-shaped, nothing written.
+			if (await isDemoClub(db, data.clubId)) {
+				return { ok: true as const, created: true };
+			}
 			const res = await captureMeetingGuestVisit({
 				clubId: data.clubId,
 				meetingId: data.meetingId,
@@ -136,7 +139,7 @@ export const submitMeetingGuestBook = createServerFn({ method: "POST" })
 					message: err.message,
 				};
 			}
-			throw err;
+			throw publicGuestBookError(err);
 		}
 	});
 

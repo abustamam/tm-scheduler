@@ -49,6 +49,7 @@ import { z } from "zod";
 import type { meetingStatusEnum } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import { APP_LOCALE } from "#/lib/format";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { escapeHtml } from "#/lib/html-escape";
 
 export type PromoVariableGroup = "meeting" | "links" | "club" | "extras";
@@ -516,6 +517,9 @@ export interface PromoMeeting {
 	 * `FLYER_MEETING_FIELDS`, so it cannot ride that payload either.
 	 */
 	joinLink?: string | null;
+	/** Set by the Promote sheet's reader, so `{guestBookLink}` can skip a
+	 *  cancelled meeting. Absent means scheduled. */
+	status?: FlyerMeetingStatus;
 	theme: string | null;
 	wordOfTheDay: string | null;
 	/** Stored or derived (#358); null when the club has never numbered one. */
@@ -549,10 +553,17 @@ export function promoAgendaPath(clubSlug: string, urlKey: string): string {
 	return `${promoMeetingPath(clubSlug, urlKey)}/agenda`;
 }
 
+/** The per-meeting guest book sits under the meeting's URL or path (#1690).
+ *  The ONLY place `/guest-book` is appended to a meeting's address: both
+ *  `promoGuestBookPath` and the guest invite's link go through it. */
+export function withGuestBookSegment(meetingUrlOrPath: string): string {
+	return `${meetingUrlOrPath}/guest-book`;
+}
+
 /** The per-meeting guest book's path (`club.$clubId_.meeting.$meetingId.guest-book.tsx`,
- *  #1690). The ONLY place `/guest-book` is appended for a meeting. */
+ *  #1690). */
 export function promoGuestBookPath(clubSlug: string, urlKey: string): string {
-	return `${promoMeetingPath(clubSlug, urlKey)}/guest-book`;
+	return withGuestBookSegment(promoMeetingPath(clubSlug, urlKey));
 }
 
 export function promoDate(scheduledAt: Date | string, timeZone: string) {
@@ -604,8 +615,11 @@ export function promoValues(
 			? `${origin}${promoAgendaPath(club.slug, meeting.urlKey)}`
 			: "",
 		// Only for a meeting with a video-call link: the page is for online guests.
+		// A reader that did not select the status (the admin readers exclude
+		// cancelled, or carry the status) is a scheduled meeting.
 		guestBookLink:
-			origin && meeting.online
+			origin &&
+			hasMeetingGuestLink(meeting.joinLink, meeting.status ?? "scheduled")
 				? `${origin}${promoGuestBookPath(club.slug, meeting.urlKey)}`
 				: "",
 		clubLink: origin ? `${origin}/club/${club.slug}` : "",

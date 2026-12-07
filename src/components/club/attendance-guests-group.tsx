@@ -26,6 +26,7 @@ import {
 	ATTENDANCE_MODES,
 	type AttendanceMode,
 } from "#/lib/attendance-mode";
+import { GUEST_LINK_COPIED_MESSAGE } from "#/lib/guest-book-window";
 import type { MinutesGuestRow } from "#/server/minutes-logic";
 
 /**
@@ -147,7 +148,7 @@ export function AttendanceGuestsGroup({
 						variant="outline"
 						size="sm"
 						onClick={() =>
-							void copyShareLink(guestBookPath, "Guest link copied")
+							void copyShareLink(guestBookPath, GUEST_LINK_COPIED_MESSAGE)
 						}
 					>
 						<Link2 className="size-4" aria-hidden />

@@ -577,7 +577,7 @@ describe("feedback resolves a date key (#984)", () => {
  * and a cross-club case this loader does not have). `getMeetingGuestBook`
  * resolves the key through `resolvePublicMeetingKey`, scoped to the club, so
  * another club's meeting arrives as "Meeting not found."
- * (`guest-pipeline-logic.meeting-guest-book.integration.test.ts` is the
+ * (`meeting-guest-book.integration.test.ts` is the
  * DB-backed half).
  */
 describe("guest-book resolves a date key (#1690)", () => {
@@ -594,6 +594,9 @@ describe("guest-book resolves a date key (#1690)", () => {
 	});
 
 	it("guest-book: sends the date key to the reader verbatim", async () => {
+		// protects=a pretty date key in the URL reaches getMeetingGuestBook unchanged, scoped to the resolved club uuid
+		// fails_when=the loader rewrites the key or passes the club's slug instead of its uuid
+		// no_claim=the reader is mocked; that it resolves the key to a meeting is the integration suite's
 		mockClub();
 		vi.mocked(getMeetingGuestBook).mockResolvedValue(book());
 		await runLoader(GuestBookRoute, DATE_KEY);
@@ -603,6 +606,9 @@ describe("guest-book resolves a date key (#1690)", () => {
 	});
 
 	it("guest-book: a date with no meeting, or a garbage key, is notFound()", async () => {
+		// protects=the reader's "Meeting not found." becomes the not-found page, for a date key and a garbage key alike
+		// fails_when=the loader lets the error through (a 500 page) or only maps one of the two keys
+		// no_claim=the reader's rejection is mocked, so which keys the server really refuses is not tested here
 		mockClub();
 		vi.mocked(getMeetingGuestBook).mockRejectedValue(NOT_FOUND());
 		for (const key of [DATE_KEY, "not-a-meeting"]) {
@@ -613,6 +619,9 @@ describe("guest-book resolves a date key (#1690)", () => {
 	});
 
 	it("guest-book: any other failure still propagates", async () => {
+		// protects=an unrelated failure is not swallowed as a not-found
+		// fails_when=the loader catches everything and shows "not found" for an outage
+		// no_claim=none beyond protects
 		mockClub();
 		const boom = new Error("connection terminated");
 		vi.mocked(getMeetingGuestBook).mockRejectedValue(boom);

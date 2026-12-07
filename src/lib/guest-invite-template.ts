@@ -18,9 +18,13 @@ import {
 	formatMeetingTime,
 	formatShortDate,
 } from "#/lib/format";
+import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import type { InviteKind } from "#/lib/guest-invite";
-import { normalizePresentationUrl } from "#/lib/presentation-url";
-import { promoVariable, type TemplateVariable } from "#/lib/promo-template";
+import {
+	promoVariable,
+	type TemplateVariable,
+	withGuestBookSegment,
+} from "#/lib/promo-template";
 
 export const GUEST_INVITE_LIMITS = { body: 1000, subject: 200 } as const;
 
@@ -238,7 +242,12 @@ type DateInput = Date | string | null | undefined;
 export function guestInviteValues(input: {
 	guestName: string;
 	clubName: string;
-	meeting: { scheduledAt: Date | string; location?: string | null };
+	meeting: {
+		scheduledAt: Date | string;
+		location?: string | null;
+		/** Omitted for the next-meeting summary, which is never cancelled. */
+		status?: string;
+	};
 	shareUrl: string;
 	joinLink: string | null;
 	guest: {
@@ -261,9 +270,12 @@ export function guestInviteValues(input: {
 		joinLink: input.joinLink?.trim() ?? "",
 		// `shareUrl` is the meeting page's URL; the sign-in page sits under it. Only
 		// when the meeting has a video-call link (#1690).
+		// The next-meeting summary is non-cancelled by construction, so a caller
+		// that passes no status means scheduled.
 		guestBookLink:
-			normalizePresentationUrl(input.joinLink) !== null && input.shareUrl
-				? `${input.shareUrl}/guest-book`
+			input.shareUrl &&
+			hasMeetingGuestLink(input.joinLink, meeting.status ?? "scheduled")
+				? withGuestBookSegment(input.shareUrl)
 				: "",
 		firstVisit: day(guest.inviteFirstVisitAt),
 		lastVisit: day(guest.lastVisitAt),

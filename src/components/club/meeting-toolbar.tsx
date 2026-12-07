@@ -30,9 +30,9 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import type { Slide } from "#/lib/agenda-slides";
+import { GUEST_LINK_COPIED_MESSAGE } from "#/lib/guest-book-window";
 import { MINUTES_ANCHOR_ID, showsMinutesPrimary } from "#/lib/meeting-anchors";
 import type { MeetingPhase } from "#/lib/meeting-lifecycle";
-import { promoGuestBookPath } from "#/lib/promo-template";
 
 // Lazy on purpose (#931): the sheet pulls in the promo server fns and the PNG
 // exporter, which only an officer who opens it needs — and it keeps the
@@ -128,10 +128,11 @@ export type MeetingToolbarProps = {
 	 *  be a dead end. The ids are the meeting row's own, as the link has
 	 *  always used. */
 	editAgendaParams?: { clubId: string; meetingId: string } | null;
-	/** The meeting has a video-call link (#1690). The Manage menu's "Copy guest
-	 *  link" is for online guests, so it needs one. Closed default, like the other
-	 *  optional gates: a dropped prop hides the item. */
-	hasJoinUrl?: boolean;
+	/** The app-relative per-meeting guest-book path (`promoGuestBookPath`, #1690)
+	 *  for the Manage menu's "Copy guest link", as the attendance panel gets it.
+	 *  The ROUTE decides there is one (a video link, not cancelled); null or
+	 *  absent hides the item, so a dropped prop fails closed. */
+	guestBookPath?: string | null;
 };
 
 /**
@@ -206,7 +207,7 @@ export function MeetingToolbar({
 	canChangeType = false,
 	onChangeType,
 	editAgendaParams = null,
-	hasJoinUrl = false,
+	guestBookPath = null,
 }: MeetingToolbarProps) {
 	// Spec D2 primary matrix: guests never get a primary; members get Present
 	// on meeting day; only officers get the completed-phase Minutes primary.
@@ -383,13 +384,10 @@ export function MeetingToolbar({
 						) : null}
 						{/* The link an officer pastes into the call chat so online guests
 						    add themselves to THIS meeting's guest list (#1690). */}
-						{canEdit && hasJoinUrl ? (
+						{canEdit && guestBookPath ? (
 							<DropdownMenuItem
 								onSelect={() =>
-									void copyShareLink(
-										promoGuestBookPath(clubSlug, meetingId),
-										"Guest link copied",
-									)
+									void copyShareLink(guestBookPath, GUEST_LINK_COPIED_MESSAGE)
 								}
 							>
 								<Link2 />

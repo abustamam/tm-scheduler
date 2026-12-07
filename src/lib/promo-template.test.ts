@@ -1141,27 +1141,36 @@ describe("{guestBookLink} and promoGuestBookPath (#1690)", () => {
 	it("renders the absolute URL for a meeting with a video link", () => {
 		// protects=a draft that places the token gets the sign-in URL
 		// fails_when=the value is empty or relative
-		// no_claim=the fixture's online flag stands in for the DB's joinUrl-is-not-null
-		expect(values().guestBookLink).toBe(GUEST_BOOK);
-		expect(buildWhatsAppBlast(optIn, values())).toContain(
+		// no_claim=the admin reader's joinLink stands in for the DB column; the public flyer reader carries none, so it never has this link
+		const withRoom = values({ joinLink: ROOM });
+		expect(withRoom.guestBookLink).toBe(GUEST_BOOK);
+		expect(buildWhatsAppBlast(optIn, withRoom)).toContain(
 			`Online guests: ${GUEST_BOOK}`,
 		);
 	});
 
-	it("is empty, and its line drops, when the meeting has no video link", () => {
-		// protects=an in-person-only meeting never advertises a sign-in page
-		// fails_when=the URL is emitted without a call to paste it in
-		// no_claim=none beyond protects
-		const none = values({ online: false });
-		expect(none.guestBookLink).toBe("");
-		expect(buildWhatsAppBlast(optIn, none)).not.toContain("Online guests:");
+	it("is empty, and its line drops, with no usable video link or on a cancelled meeting", () => {
+		// protects=the shared "has a guest link" rule: an in-person-only meeting, a junk link and a cancelled meeting never advertise a sign-in page
+		// fails_when=the URL is emitted without a call to paste it in, or the cancelled term is dropped
+		// no_claim=status is supplied by the Promote sheet's reader; a reader that omits it is treated as scheduled
+		for (const m of [
+			{ joinLink: null },
+			{ joinLink: "tbd" },
+			{ joinLink: ROOM, status: "cancelled" as const },
+		]) {
+			const none = values(m);
+			expect(none.guestBookLink).toBe("");
+			expect(buildWhatsAppBlast(optIn, none)).not.toContain("Online guests:");
+		}
 	});
 
 	it("is blanked on the printed flyer even when handed values that carry it", () => {
 		// protects=a public flyer never prints a sign-in link
 		// fails_when=buildFlyerBlocks stops overriding guestBookLink
 		// no_claim=email and WhatsApp keep it by design
-		expect(JSON.stringify(buildFlyerContent(optIn, values()))).not.toContain(
+		const carrying = values({ joinLink: ROOM });
+		expect(carrying.guestBookLink).toBe(GUEST_BOOK);
+		expect(JSON.stringify(buildFlyerContent(optIn, carrying))).not.toContain(
 			"guest-book",
 		);
 	});
