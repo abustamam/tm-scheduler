@@ -54,6 +54,27 @@ describe("project speech windows", () => {
 		});
 	});
 
+	// #1674's "Not 5-7" table, as absolute literals: a window changed in the
+	// source, or reset to the default, fails here.
+	it.each([
+		["Ice Breaker", 4, 6],
+		["Deliver Social Speeches", 3, 4],
+		["Write a Compelling Blog", 2, 3],
+		["The Power of Humor in an Impromptu Speech", 2, 3],
+		["Create a Podcast", 2, 3],
+		["Lead in Any Situation", 8, 10],
+		["Reflect on Your Path", 10, 12],
+		["Managing a Difficult Audience", 10, 15],
+		["Question-and-Answer Session", 15, 20],
+		["Deliver Your Message with Humor", 18, 22],
+		["Prepare to Speak Professionally", 18, 22],
+		["Manage Online Meetings", 20, 25],
+		["Ethical Leadership", 20, 40],
+		["Moderate a Panel Discussion", 20, 40],
+	])("pins %s at %i-%i", (name, min, max) => {
+		expect(speechWindowForProject(name)).toEqual({ min, max });
+	});
+
 	it("defaults to 5-7 for no or an unknown project", () => {
 		expect(speechWindowForProject(null)).toEqual(DEFAULT_SPEECH_WINDOW);
 		expect(speechWindowForProject("Nope")).toEqual({ min: 5, max: 7 });

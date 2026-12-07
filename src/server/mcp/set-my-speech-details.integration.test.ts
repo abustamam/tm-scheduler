@@ -69,6 +69,7 @@ async function tokenFor(userId: string): Promise<string> {
 type Preview = {
 	plan: {
 		slotLabel: string | null;
+		speech: "stored" | "unlinked" | "none";
 		changes: { field: string; before: unknown; after: unknown }[];
 	};
 	planHash: string;
@@ -690,6 +691,212 @@ describe.skipIf(!hasTestDb)("set_my_speech_details (#1571)", () => {
 				// An unchanged project keeps the stored window.
 				await set(token, { meetingId: s.meetingId, introduction: "Hello" });
 				expect(win(await speechOf(slotId ?? ""))).toEqual([6, 9]);
+			});
+		});
+
+		// Card: protects=clearing a project over the connector does what the web
+		// sheet's pickProject(null) does (#1683): window back to 5-7, the free-text
+		// name/path/level not carried over, and the preview lists each of them;
+		// fails_when=the old window or the old project text survives the clear.
+		it("clearing the project resets the window to 5-7 and drops the project text", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([8, 10]);
+				const before = await speechOf(slotId ?? "");
+				expect(before?.projectName).toBe("Lead in Any Situation");
+				const p = await preview(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+				});
+				expect(p.plan.speech).toBe("stored");
+				expect(p.plan.changes).toEqual([
+					{ field: "pathwayPath", before: "Presentation Mastery", after: null },
+					{
+						field: "projectName",
+						before: "Lead in Any Situation",
+						after: null,
+					},
+					{ field: "projectLevel", before: before?.projectLevel, after: null },
+					{ field: "projectId", before: lead, after: null },
+					{ field: "minMinutes", before: 8, after: 5 },
+					{ field: "maxMinutes", before: 10, after: 7 },
+				]);
+				await call(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+					planHash: p.planHash,
+				});
+				const after = await speechOf(slotId ?? "");
+				expect(win(after)).toEqual([5, 7]);
+				expect(after?.projectId).toBeNull();
+				expect(after?.projectName).toBeNull();
+				expect(after?.pathwayPath).toBeNull();
+				expect(after?.projectLevel).toBeNull();
+				expect(after?.title).toBe("Window talk");
+			});
+		});
+
+		it("clearing the project with free text sent keeps what was sent", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				await set(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+					projectName: "My own project",
+				});
+				const after = await speechOf(slotId ?? "");
+				expect(after?.projectName).toBe("My own project");
+				expect(after?.pathwayPath).toBeNull();
+				expect(win(after)).toEqual([5, 7]);
+			});
+		});
+
+		it("clearing the project of a project-only speech unlinks it, and the preview says so", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, { meetingId: s.meetingId, projectId: lead });
+				expect((await speechOf(slotId ?? ""))?.projectId).toBe(lead);
+				const p = await preview(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+				});
+				expect(p.blocking).toEqual([]);
+				expect(p.plan.speech).toBe("unlinked");
+				expect(p.plan.changes).toEqual(
+					expect.arrayContaining([
+						{ field: "projectId", before: lead, after: null },
+						{ field: "minMinutes", before: 8, after: null },
+					]),
+				);
+				await call(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+					planHash: p.planHash,
+				});
+				expect(await speechOf(slotId ?? "")).toBeNull();
+			});
+		});
+
+		it("clearing the last content field while keeping minutes unlinks, and the preview says so", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await set(token, {
+				meetingId: s.meetingId,
+				speechTitle: "Window talk",
+				minMinutes: 6,
+				maxMinutes: 9,
+			});
+			const args = { meetingId: s.meetingId, speechTitle: null };
+			const p = await preview(token, args);
+			expect(p.plan.speech).toBe("unlinked");
+			expect(p.plan.changes).toEqual([
+				{ field: "speechTitle", before: "Window talk", after: "TBA" },
+				{ field: "minMinutes", before: 6, after: null },
+				{ field: "maxMinutes", before: 9, after: null },
+			]);
+			// The planHash covers what the preview says.
+			const kept = await preview(token, {
+				...args,
+				speechTitle: "Window talk",
+			});
+			expect(kept.planHash).not.toBe(p.planHash);
+			await call(token, { ...args, planHash: p.planHash });
+			expect(await speechOf(slotId ?? "")).toBeNull();
+		});
+
+		it("a minutes-only call on a slot with no speech stores nothing and is blocked", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			const args = { meetingId: s.meetingId, minMinutes: 6, maxMinutes: 9 };
+			const p = await preview(token, args);
+			expect(p.plan.speech).toBe("none");
+			expect(p.plan.changes).toEqual([]);
+			expect(p.blocking.map((b) => b.code)).toEqual(["NOTHING_TO_STORE"]);
+			await expectMcpError(
+				call(token, { ...args, planHash: p.planHash }),
+				"BLOCKED",
+			);
+			expect(await speechOf(slotId ?? "")).toBeNull();
+		});
+
+		it("projectId: null on a never-linked speech keeps its window", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await set(token, {
+				meetingId: s.meetingId,
+				speechTitle: "Window talk",
+				minMinutes: 3,
+				maxMinutes: 4,
+			});
+			const p = await preview(token, {
+				meetingId: s.meetingId,
+				projectId: null,
+				introduction: "Hi",
+			});
+			expect(p.plan.changes.map((c) => c.field)).toEqual(["introduction"]);
+			await call(token, {
+				meetingId: s.meetingId,
+				projectId: null,
+				introduction: "Hi",
+				planHash: p.planHash,
+			});
+			expect(win(await speechOf(slotId ?? ""))).toEqual([3, 4]);
+		});
+
+		it("naming free text without a projectId unlinks but keeps the window", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				await set(token, { meetingId: s.meetingId, projectName: "Mine" });
+				const after = await speechOf(slotId ?? "");
+				expect(after?.projectId).toBeNull();
+				expect(after?.projectName).toBe("Mine");
+				expect(win(after)).toEqual([8, 10]);
+			});
+		});
+
+		it("clearing the project with a window sent keeps the sent window", async () => {
+			const s = await club();
+			const [slotId] = await addSpeakerSlots(s, [{ memberId: s.memberId }]);
+			const token = await tokenFor(s.memberUserId);
+			await withProjects(async ({ lead }) => {
+				await set(token, {
+					meetingId: s.meetingId,
+					speechTitle: "Window talk",
+					projectId: lead,
+				});
+				await set(token, {
+					meetingId: s.meetingId,
+					projectId: null,
+					minMinutes: 3,
+					maxMinutes: 4,
+				});
+				expect(win(await speechOf(slotId ?? ""))).toEqual([3, 4]);
 			});
 		});
 	});
