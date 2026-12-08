@@ -31,6 +31,7 @@ import {
 	roleDefinitions,
 	roleSlots,
 	tableTopicsSpeakers,
+	venues,
 } from "#/db/schema";
 import { MEETING_CANCELLED_MESSAGE } from "#/lib/meeting-cancellation-notice";
 import {
@@ -237,6 +238,8 @@ const CASES: Case[] = [
 		name: "updateMeeting (self-asserted Toastmaster): location",
 		as: "anonymous",
 		prepare: async (s) => {
+			// A Toastmaster may only pick a venue the club has (#1702).
+			await testDb.insert(venues).values({ clubId: s.clubId, name: "Room 12" });
 			const [def] = await testDb
 				.insert(roleDefinitions)
 				.values({

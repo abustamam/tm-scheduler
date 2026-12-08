@@ -39,6 +39,8 @@ const { recordGuestBookTool } = await import(
 	"#/server/mcp/tools/record-guest-book"
 );
 const { hashApiToken } = await import("#/server/api-tokens-logic");
+const { resolveVenueWrite } = await import("#/server/venue-logic");
+
 const { applyPendingPlan, loadPendingPlan } = await import(
 	"#/server/agenda-plan-pending-logic"
 );
@@ -95,7 +97,13 @@ describe.skipIf(!hasTestDb)("the agenda confirm flow", () => {
 			intervalWeeks: 1,
 			anchorDate: TUESDAY,
 			timeOfDay: "19:00",
-			location: "The usual hall",
+			// The location is a venue pair now (#1702).
+			...(await resolveVenueWrite(
+				testDb,
+				seed.clubId,
+				"The usual hall",
+				"officer",
+			)),
 			// Paused, so `ensureScheduleToppedUp` materialises nothing and these
 			// cases see only the meetings they seed. The rule is still the source
 			// of the default time and the weekday check — see the planner.

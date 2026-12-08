@@ -139,6 +139,7 @@ import {
 } from "#/lib/import-bundle-limit";
 import { type ImportRefKind, importRefKindSchema } from "#/lib/import-refs";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
+import { MEETING_LIMITS } from "#/lib/meeting-limits";
 import { localDateKey } from "#/lib/meeting-url";
 import { monthLabel } from "#/lib/month-label";
 import { OFFICER_POSITION_LABELS } from "#/lib/officers";
@@ -151,6 +152,7 @@ import {
 	clipImportedText,
 	normalizePreferredDates,
 } from "#/lib/speech-requests";
+import { trimVenueText } from "#/lib/venue";
 import {
 	identityIgnoredGuestPerson,
 	normalizedEmail,
@@ -173,6 +175,11 @@ import { loadMeetingShapeDefs } from "./meeting-templates-logic";
 import { insertRosterMember } from "./members-logic";
 import { openOfficerTermIfAbsent } from "./officer-terms-logic";
 import { countOfficialRosterMembers } from "./onboarding-checklist-logic";
+import {
+	resolveVenueWrite,
+	type VenueWrite,
+	venueWriteValues,
+} from "./venue-logic";
 
 export type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
 
@@ -1945,6 +1952,30 @@ interface MeetingOutcome {
 	notes?: string[];
 }
 
+/**
+ * Resolves an imported venue text through the one resolver as an officer
+ * (#1702): the import runs as the club's officer, so an unknown name mints a
+ * venue. Capped at the venue name limit rather than refused, so one long
+ * string cannot fail a whole meeting's transaction. Blank is no venue.
+ */
+export async function importVenueFor(
+	tx: Tx,
+	clubId: string,
+	text: string | null | undefined,
+): Promise<VenueWrite | null> {
+	// Whole code points, never a split surrogate pair (Postgres rejects a lone
+	// surrogate), and no more than the limit's UTF-16 length, which is what the
+	// resolver's own length check counts.
+	let cut = "";
+	for (const ch of trimVenueText(text ?? "")) {
+		if (cut.length + ch.length > MEETING_LIMITS.location) break;
+		cut += ch;
+	}
+	const t = trimVenueText(cut);
+	if (!t) return null;
+	return resolveVenueWrite(tx, clubId, t, "officer");
+}
+
 /** One meeting, in its own transaction: all of it, or none of it. */
 async function applyMeeting(
 	env: MeetingEnv,
@@ -2017,11 +2048,19 @@ async function applyMeeting(
 			// A completed meeting accepts record writes (the guard's `record` class).
 			assertMeetingAccepts(m.status, "record");
 			meetingId = m.id;
-			// Fill a blank, nothing else: the status is not ours to change.
+			// Fill a blank, nothing else: the status is not ours to change. A
+			// meeting that already has a venue keeps it, room included.
+			const venueFill = m.venueId
+				? null
+				: await importVenueFor(tx, clubId, pm.venue);
 			await tx
 				.update(meetings)
 				.set({
-					location: m.location ?? pm.venue,
+					...(venueFill && {
+						location: venueFill.location,
+						venueId: venueFill.venueId,
+						room: venueFill.room,
+					}),
 					joinUrl: m.joinUrl ?? joinUrl,
 					theme: m.theme ?? pm.theme,
 					wordOfTheDay: m.wordOfTheDay ?? pm.wordOfTheDay,
@@ -2030,6 +2069,7 @@ async function applyMeeting(
 		} else {
 			// Created as a completed past meeting from the start: it never passes
 			// through a status a writer would refuse.
+			const venueNew = await importVenueFor(tx, clubId, pm.venue);
 			const [created] = await tx
 				.insert(meetings)
 				.values({
@@ -2037,7 +2077,9 @@ async function applyMeeting(
 					scheduledAt: pm.scheduledAt,
 					lengthMinutes: env.lengthMinutes,
 					status: "completed",
-					location: pm.venue,
+					location: venueNew?.location ?? null,
+					venueId: venueNew?.venueId ?? null,
+					room: venueNew?.room ?? null,
 					joinUrl,
 					theme: pm.theme,
 					wordOfTheDay: pm.wordOfTheDay,
@@ -2432,17 +2474,30 @@ async function applyUpcomingMeeting(
 		}
 		if (!m) {
 			const [club] = await tx
-				.select({ defaultLocation: clubs.defaultLocation })
+				.select({
+					venueId: clubs.defaultVenueId,
+					room: clubs.defaultRoom,
+				})
 				.from(clubs)
 				.where(eq(clubs.id, clubId))
 				.limit(1);
+			// The imported text goes through the resolver; with none, the club
+			// default's pair is inherited as it is, room included (#1702).
+			const venueMatched =
+				(await importVenueFor(tx, clubId, pm.venue)) ??
+				(await venueWriteValues(tx, {
+					venueId: club?.venueId ?? null,
+					room: club?.room ?? null,
+				}));
 			const createdId = await insertMeetingWithSlots(
 				tx,
 				{
 					clubId,
 					scheduledAt: pm.scheduledAt,
 					lengthMinutes: env.lengthMinutes,
-					location: pm.venue ?? club?.defaultLocation ?? null,
+					location: venueMatched.location,
+					venueId: venueMatched.venueId,
+					room: venueMatched.room,
 					meta: {
 						theme: pm.theme,
 						wordOfTheDay: pm.wordOfTheDay,
@@ -2508,10 +2563,18 @@ async function applyUpcomingMeeting(
 		const firstApply = !priorRef;
 		// Fill a blank, nothing else: the status and the time are not ours to
 		// change. `coalesce` in the statement, so the guard does not rest on the lock.
+		// The venue fills only a meeting with none (so its room stays null, as the
+		// CHECK needs), through the resolver as an officer (#1702).
+		const venueFill = m.venueId
+			? null
+			: await importVenueFor(tx, clubId, pm.venue);
 		await tx
 			.update(meetings)
 			.set({
-				location: sql`coalesce(${meetings.location}, ${pm.venue})`,
+				...(venueFill && {
+					location: sql`coalesce(${meetings.location}, ${venueFill.location})`,
+					venueId: sql`coalesce(${meetings.venueId}, ${venueFill.venueId})`,
+				}),
 				joinUrl: sql`coalesce(${meetings.joinUrl}, ${joinUrl})`,
 				theme: sql`coalesce(${meetings.theme}, ${pm.theme})`,
 				wordOfTheDay: sql`coalesce(${meetings.wordOfTheDay}, ${pm.wordOfTheDay})`,

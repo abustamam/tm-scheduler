@@ -38,6 +38,7 @@ import {
 	roleSlots,
 	speeches,
 	user,
+	venues,
 } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import {
@@ -343,6 +344,17 @@ export async function insertFixtureClub(
 		.returning();
 
 	const meetingsOut: SeededClub["meetings"] = [];
+	// One venue per distinct location text (#1702): readers show the venue, so a
+	// meeting with only the old text column would read as having no location.
+	const venueIdByText = new Map<string, string>();
+	for (const text of new Set(opts.meetings.map((m) => m.location))) {
+		if (!text.trim()) continue;
+		const [v] = await tx
+			.insert(venues)
+			.values({ clubId: club.id, name: text })
+			.returning({ id: venues.id });
+		venueIdByText.set(text, v!.id);
+	}
 	for (const ms of opts.meetings) {
 		const [meeting] = await tx
 			.insert(meetings)
@@ -351,6 +363,7 @@ export async function insertFixtureClub(
 				scheduledAt: ms.scheduledAt,
 				theme: ms.theme,
 				location: ms.location,
+				venueId: venueIdByText.get(ms.location) ?? null,
 				wordOfTheDay: ms.wordOfTheDay,
 				wodDefinition: ms.wodDefinition,
 				wodExample: ms.wodExample,

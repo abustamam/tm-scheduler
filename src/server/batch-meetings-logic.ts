@@ -17,6 +17,7 @@ import {
 } from "#/lib/meeting-form-defaults";
 import { insertMeetingWithSlots } from "./meeting-create-logic";
 import { getRecurrenceRule } from "./recurrence-rule-logic";
+import { loadVenueNames, resolveVenueWrite } from "./venue-logic";
 
 type DbOrTx =
 	| typeof db
@@ -101,7 +102,6 @@ export async function applyBatchCreateMeetings(
 	);
 
 	// De-dupe within the batch too, and skip any date already taken.
-	const location = input.location?.trim() || null;
 	const skippedDates: string[] = [];
 	const toCreate: { scheduledAt: Date; date: string }[] = [];
 	const seen = new Set<string>();
@@ -125,6 +125,15 @@ export async function applyBatchCreateMeetings(
 
 	const created: { meetingId: string; date: string }[] = [];
 	const run = async (conn: DbOrTx) => {
+		// Typed text only, no club default applied here (#1702): batch create is
+		// an officer's, so an unknown name mints a venue. Nothing is minted when
+		// every date was skipped (the early return above).
+		const venue = await resolveVenueWrite(
+			conn,
+			input.clubId,
+			input.location,
+			"officer",
+		);
 		for (const { scheduledAt, date } of toCreate) {
 			const id = await insertMeetingWithSlots(
 				conn,
@@ -132,7 +141,9 @@ export async function applyBatchCreateMeetings(
 					clubId: input.clubId,
 					scheduledAt,
 					lengthMinutes: club.defaultMeetingMinutes,
-					location,
+					location: venue.location,
+					venueId: venue.venueId,
+					room: venue.room,
 					joinUrl: club.defaultJoinUrl,
 				},
 				defs,
@@ -191,7 +202,8 @@ export async function getMeetingFormDefaultsLogic(
 		latestMeetingWall: latest
 			? utcToZonedWallTime(latest.scheduledAt, club.timezone)
 			: null,
-		clubDefaultLocation: club.defaultLocation,
+		clubDefaultVenue: { venueId: club.defaultVenueId, room: club.defaultRoom },
+		venues: await loadVenueNames(db, [club.defaultVenueId, rule?.venueId]),
 		today: utcToZonedWallTime(now, club.timezone).slice(0, 10),
 		nowTime: utcToZonedWallTime(now, club.timezone).slice(11, 16),
 	});

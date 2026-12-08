@@ -72,9 +72,9 @@ import {
 	normalizeScheduleText,
 } from "#/lib/club-schedule-settings";
 import { utcToZonedWallTime } from "#/lib/datetime";
-import { effectiveLocation } from "#/lib/effective-location";
 import { planHash } from "#/lib/mcp-plan";
 import { MEETING_FIELDS } from "#/lib/meeting-limits";
+import type { VenueRef } from "#/lib/venue";
 import {
 	applyClubScheduleSettingsUpdate,
 	clubProfileSchema,
@@ -89,6 +89,11 @@ import {
 	selectOldPatternMeetings,
 } from "#/server/recurrence-rule-logic";
 import { type DbOrTx, planTopUpInstants } from "#/server/schedule-topup-logic";
+import {
+	loadVenueShort,
+	previewVenueLabel,
+	resolveVenueWriteKeeping,
+} from "#/server/venue-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";
@@ -253,22 +258,38 @@ async function buildPlan(
 	clubId: string,
 	args: Args,
 	now: Date,
-): Promise<{ plan: SchedulePlan; rule: RecurrenceRuleRow | null }> {
-	const [club] = await conn
+): Promise<{
+	plan: SchedulePlan;
+	rule: RecurrenceRuleRow | null;
+	/** The club default's stored pair, for the write. */
+	current: VenueRef;
+}> {
+	const [clubRow] = await conn
 		.select({
 			timezone: clubs.timezone,
 			meetingSchedule: clubs.meetingSchedule,
 			defaultMeetingMinutes: clubs.defaultMeetingMinutes,
-			defaultLocation: clubs.defaultLocation,
+			defaultVenueId: clubs.defaultVenueId,
+			defaultRoom: clubs.defaultRoom,
 			defaultJoinUrl: clubs.defaultJoinUrl,
 		})
 		.from(clubs)
 		.where(eq(clubs.id, clubId))
 		.limit(1);
 	// Unreachable: authorization just resolved this club.
-	if (!club) throw new McpError("NOT_FOUND", "Club not found.");
+	if (!clubRow) throw new McpError("NOT_FOUND", "Club not found.");
 
 	const rule = await getRecurrenceRule(clubId, conn);
+	// The stored locations the plan compares with and shows (#1702): each
+	// pair's short label, as every reader renders it.
+	const club = {
+		...clubRow,
+		defaultLocation: await loadVenueShort(conn, {
+			venueId: clubRow.defaultVenueId,
+			room: clubRow.defaultRoom,
+		}),
+	};
+	const ruleLocation = rule ? await loadVenueShort(conn, rule) : null;
 	if (args.timeOfDay !== undefined && !rule) {
 		throw new McpError("VALIDATION", NO_STANDING_RULE_MESSAGE);
 	}
@@ -379,7 +400,7 @@ async function buildPlan(
 		sent !== undefined && sent !== stored
 			? { from: stored, to: sent }
 			: undefined;
-	const locationChange = rule && differs(args.location, rule.location);
+	const locationChange = rule && differs(args.location, ruleLocation);
 	if (locationChange) changes.location = locationChange;
 	const defaultLocationChange = differs(
 		args.defaultLocation,
@@ -410,15 +431,18 @@ async function buildPlan(
 			now,
 		});
 	}
+	// What a new meeting will be given: the schedule's location, else the club
+	// default's. A changed text is shown as the label it will have once saved
+	// (a case variant of a known venue reads as that venue).
 	const newRuleLocation = changes.location
-		? changes.location.to
-		: (rule?.location ?? null);
+		? await previewVenueLabel(conn, clubId, changes.location.to)
+		: ruleLocation;
 	const newDefaultLocation = changes.defaultLocation
-		? changes.defaultLocation.to
+		? await previewVenueLabel(conn, clubId, changes.defaultLocation.to)
 		: club.defaultLocation;
 	const created: SchedulePlan["created"] = topUpInstants.map((i) => ({
 		...wallTime(i, club.timezone),
-		location: effectiveLocation(newRuleLocation, newDefaultLocation),
+		location: newRuleLocation ?? newDefaultLocation ?? null,
 	}));
 
 	// Meetings already on the calendar are not touched by a location change; a
@@ -466,6 +490,7 @@ async function buildPlan(
 	const noop = Object.keys(changes).length === 0;
 	return {
 		rule,
+		current: { venueId: club.defaultVenueId, room: club.defaultRoom },
 		plan: {
 			clubId,
 			timezone: club.timezone,
@@ -482,7 +507,9 @@ async function buildPlan(
 			removedWithoutReplacement,
 			created,
 			staying,
-			storedRule: rule ? ruleToInput(rule) : null,
+			storedRule: rule
+				? { ...ruleToInput(rule), location: ruleLocation }
+				: null,
 			currentScheduleText: club.meetingSchedule,
 			warnings,
 		},
@@ -653,7 +680,7 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 					.from(clubs)
 					.where(eq(clubs.id, clubId))
 					.for("update");
-				const { plan, rule } = await buildPlan(tx, clubId, args, now);
+				const { plan, rule, current } = await buildPlan(tx, clubId, args, now);
 				if (hashOf(plan) !== args.planHash) return { stale: plan };
 				if (plan.noop) return { plan, created: 0 };
 
@@ -674,10 +701,23 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 						},
 						tx,
 					);
-					// Sparse: only a field that was sent and changed is in the SET.
+					// Sparse: only a field that was sent and changed is in the SET. The
+					// default location goes through the one resolver as an officer, and
+					// the old text column is written beside the pair (#1702).
+					const venue = plan.changes.defaultLocation
+						? await resolveVenueWriteKeeping(
+								tx,
+								clubId,
+								plan.changes.defaultLocation.to,
+								"officer",
+								current,
+							)
+						: null;
 					const defaults = {
-						...(plan.changes.defaultLocation && {
-							defaultLocation: plan.changes.defaultLocation.to,
+						...(venue && {
+							defaultLocation: venue.location,
+							defaultVenueId: venue.venueId,
+							defaultRoom: venue.room,
 						}),
 						...(plan.changes.defaultJoinUrl && {
 							defaultJoinUrl: plan.changes.defaultJoinUrl.to,

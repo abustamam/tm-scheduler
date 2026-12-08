@@ -36,6 +36,7 @@ import {
 	roleDefinitions,
 	roleSlots,
 	speeches,
+	venues,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -213,6 +214,11 @@ async function attachToClub(
 	// the golden-row assertion pins real columns. Left at their defaults they
 	// were three interchangeable nulls plus a default 90, and a select that
 	// swapped one for another still matched.
+	// The location is a venue now (#1702).
+	const [upcomingVenue] = await testDb
+		.insert(venues)
+		.values({ clubId: club.clubId, name: `Location ${label}` })
+		.returning({ id: venues.id });
 	const [upcomingMeeting] = await testDb
 		.insert(meetings)
 		.values({
@@ -221,6 +227,7 @@ async function attachToClub(
 			status: "scheduled",
 			theme: `Theme ${label}`,
 			location: `Location ${label}`,
+			venueId: upcomingVenue.id,
 			lengthMinutes: 75 + dayOffset,
 		})
 		.returning({ id: meetings.id });

@@ -17,10 +17,11 @@ import {
 	roleDefinitions,
 } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
-import { effectiveLocation } from "#/lib/effective-location";
 import { generateOccurrences } from "#/lib/meeting-recurrence";
 import { buildTopUpRecurrenceInput } from "#/lib/recurrence-rule";
+import { effectiveVenue } from "#/lib/venue";
 import { insertMeetingWithSlots } from "./meeting-create-logic";
+import { venueWriteValues } from "./venue-logic";
 
 export interface TopUpResult {
 	created: number;
@@ -41,21 +42,28 @@ export type DbOrTx =
  * for display until a human types one, or the meeting completes).
  */
 export function newMeetingDefaults(
-	rule: { location: string | null },
+	rule: { venueId: string | null; room: string | null },
 	club: {
 		defaultMeetingMinutes: number;
-		defaultLocation: string | null;
+		defaultVenueId: string | null;
+		defaultRoom: string | null;
 		defaultJoinUrl: string | null;
 	},
 ): {
 	lengthMinutes: number;
-	location: string | null;
+	venueId: string | null;
+	room: string | null;
 	joinUrl: string | null;
 	meetingNumber: null;
 } {
 	return {
 		lengthMinutes: club.defaultMeetingMinutes,
-		location: effectiveLocation(rule.location, club.defaultLocation),
+		// The pair is inherited as it is, room included (#1702): never through
+		// the text resolver, which always yields a null room.
+		...effectiveVenue(rule, {
+			venueId: club.defaultVenueId,
+			room: club.defaultRoom,
+		}),
 		joinUrl: club.defaultJoinUrl,
 		meetingNumber: null,
 	};
@@ -180,6 +188,8 @@ export async function ensureScheduleToppedUp(
 		.orderBy(asc(roleDefinitions.sortOrder));
 
 	const defaults = newMeetingDefaults(rule, club);
+	// The old text column keeps the short label until #1706 drops it.
+	const { location } = await venueWriteValues(conn, defaults);
 	let created = 0;
 	await conn.transaction(async (tx) => {
 		for (const scheduledAt of toCreate) {
@@ -189,7 +199,9 @@ export async function ensureScheduleToppedUp(
 					clubId,
 					scheduledAt,
 					lengthMinutes: defaults.lengthMinutes,
-					location: defaults.location,
+					location,
+					venueId: defaults.venueId,
+					room: defaults.room,
 					joinUrl: defaults.joinUrl,
 					timezone: club.timezone,
 				},

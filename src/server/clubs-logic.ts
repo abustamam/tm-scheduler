@@ -4,7 +4,7 @@
 import { and, eq, gte, isNull, ne, or, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
-import { clubs, meetings, roleDefinitions } from "#/db/schema";
+import { clubs, meetings, roleDefinitions, venues } from "#/db/schema";
 import { AGENDA_LAYOUTS, type AgendaLayout } from "#/lib/agenda-layouts";
 import { GE_LOCKED_MESSAGE } from "#/lib/club-agendas-copy";
 import { isClubArchived } from "#/lib/club-archive";
@@ -25,6 +25,12 @@ import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { duringNotesFor, ROLE_TEMPLATE } from "#/lib/role-template";
 import { refuseTableTopicsSeconds } from "#/lib/table-topics-limits";
 import { isReadableClub } from "./club-readable-logic";
+import {
+	joinedLocation,
+	resolveVenueWriteKeeping,
+	VENUE_JOIN_COLUMNS,
+	type VenueWrite,
+} from "./venue-logic";
 import { closeClubVotesTx } from "./voting-logic";
 
 // Either the pooled client or a caller's transaction, so a read inside someone
@@ -172,14 +178,21 @@ export async function getClubProfile(
 			district: clubs.district,
 			mission: clubs.mission,
 			meetingSchedule: clubs.meetingSchedule,
-			defaultLocation: clubs.defaultLocation,
+			room: clubs.defaultRoom,
+			...VENUE_JOIN_COLUMNS,
 			defaultJoinUrl: clubs.defaultJoinUrl,
 			defaultCountryCode: clubs.defaultCountryCode,
 		})
 		.from(clubs)
+		.leftJoin(venues, eq(venues.id, clubs.defaultVenueId))
 		.where(eq(clubs.id, clubId))
 		.limit(1);
-	return row ?? null;
+	if (!row) return null;
+	const { room, venueName, venueAddress, ...rest } = row;
+	return {
+		...rest,
+		defaultLocation: joinedLocation({ venueName, venueAddress, room }),
+	};
 }
 
 /** The subset of the club profile shown to ANONYMOUS visitors on the public
@@ -285,7 +298,28 @@ export type ClubProfileInput = z.infer<typeof clubProfileSchema>;
 /** Set/clear the club's district, mission, and meeting schedule. Caller is
  *  responsible for the admin authorization check (see `updateClubProfile`). */
 export async function applyClubProfileUpdate(input: ClubProfileInput) {
-	const [updated] = await db
+	return db.transaction((tx) => applyClubProfileUpdateIn(tx, input));
+}
+
+async function applyClubProfileUpdateIn(conn: DbOrTx, input: ClubProfileInput) {
+	// The default venue (#1702). Typed text goes through the resolver as an
+	// officer; the text the form round-trips keeps the stored pair. The old text
+	// column is written beside it until #1706.
+	let venue: VenueWrite | undefined;
+	if (input.defaultLocation !== undefined) {
+		const [current] = await conn
+			.select({ venueId: clubs.defaultVenueId, room: clubs.defaultRoom })
+			.from(clubs)
+			.where(eq(clubs.id, input.clubId));
+		venue = await resolveVenueWriteKeeping(
+			conn,
+			input.clubId,
+			input.defaultLocation,
+			"officer",
+			current ?? null,
+		);
+	}
+	const [updated] = await conn
 		.update(clubs)
 		.set({
 			district: input.district ?? null,
@@ -293,8 +327,10 @@ export async function applyClubProfileUpdate(input: ClubProfileInput) {
 			meetingSchedule: input.meetingSchedule ?? null,
 			// OMITTED leaves the stored value alone (a tab opened before this field
 			// existed saves without it); only an explicit empty or null clears it.
-			...(input.defaultLocation !== undefined && {
-				defaultLocation: input.defaultLocation,
+			...(venue && {
+				defaultLocation: venue.location,
+				defaultVenueId: venue.venueId,
+				defaultRoom: venue.room,
 			}),
 			// Same omitted-leaves-alone rule (#1534): an open tab from before this
 			// field existed must not wipe the link on its next save.

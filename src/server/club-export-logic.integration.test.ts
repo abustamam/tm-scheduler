@@ -33,6 +33,7 @@ import {
 	roleSlots,
 	speeches,
 	tableTopicsSpeakers,
+	venues,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -125,6 +126,11 @@ async function seedExportClub(tag: string): Promise<Seeded> {
 	// earlier still, and the guest was ABSENT from it: it must not count as a
 	// visit, nor become the first one. (`meeting_attendance.status` defaults to
 	// 'absent', so a non-present guest row is reachable.)
+	// The location is a venue pair now (#1702).
+	const [hall] = await testDb
+		.insert(venues)
+		.values({ clubId: club.clubId, name: `${tag} Hall` })
+		.returning({ id: venues.id });
 	const [early, late, prior] = await testDb
 		.insert(meetings)
 		.values([
@@ -135,6 +141,7 @@ async function seedExportClub(tag: string): Promise<Seeded> {
 				theme: `${tag} Morning`,
 				wordOfTheDay: `${tag}word`,
 				location: `${tag} Hall`,
+				venueId: hall!.id,
 			},
 			{
 				clubId: club.clubId,

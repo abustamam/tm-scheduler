@@ -47,6 +47,7 @@ const { saveRecurrenceRule, getRecurrenceRule, findPristineEmptyMeetingIds } =
 	await import("./recurrence-rule-logic");
 const { applyTemplateConversion } = await import("./meeting-templates-logic");
 const { ensureScheduleToppedUp } = await import("./schedule-topup-logic");
+const { resolveVenueWrite } = await import("./venue-logic");
 const { lockRecurrenceRule, saveRecurrenceRuleIn, classifyMeetings } =
 	await import("./recurrence-rule-logic");
 const { claimSlotCore } = await import("./slots-logic");
@@ -476,9 +477,19 @@ describe.skipIf(!hasTestDb)(
 				["meeting number", { meetingNumber: 77 }],
 			])("a per-meeting %s override keeps the meeting", async (_l, patch) => {
 				const { target } = await seedWeek();
+				// A location override is a venue pair now (#1702).
+				const venue =
+					"location" in patch
+						? await resolveVenueWrite(
+								testDb,
+								club.clubId,
+								patch.location,
+								"officer",
+							)
+						: {};
 				await testDb
 					.update(meetings)
-					.set(patch)
+					.set({ ...patch, ...venue })
 					.where(eq(meetings.id, target.id));
 				await saveRecurrenceRule(club.clubId, retimed, NOW);
 				const after = await futureScheduled(club.clubId);

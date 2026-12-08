@@ -77,12 +77,14 @@ import {
 	roleSlots,
 	speeches,
 	tableTopicsSpeakers,
+	venues,
 } from "#/db/schema";
 import { cap } from "#/lib/cap";
 import { type CsvColumn, toCsv } from "#/lib/csv";
 import { utcToZonedWallTime } from "#/lib/datetime";
 import { centsToInput } from "#/lib/dues";
 import { loadGuestVisitSummaries } from "./guest-pipeline-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 /** A cell value before serialisation. */
 export type ExportCell = string | number | null;
@@ -362,9 +364,11 @@ export async function loadClubExport(
 					status: meetings.status,
 					theme: meetings.theme,
 					wordOfTheDay: meetings.wordOfTheDay,
-					location: meetings.location,
+					room: meetings.room,
+					...VENUE_JOIN_COLUMNS,
 				})
 				.from(meetings)
+				.leftJoin(venues, eq(venues.id, meetings.venueId))
 				.where(eq(meetings.clubId, clubId));
 			const slotRows = await tx
 				.select({
@@ -724,7 +728,8 @@ export async function loadClubExport(
 					status: m.status,
 					theme: m.theme,
 					word_of_the_day: m.wordOfTheDay,
-					location: m.location,
+					// The short venue label, in the existing column (#1702).
+					location: joinedLocation(m),
 				})),
 		),
 		file(

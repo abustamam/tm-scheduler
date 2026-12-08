@@ -13,6 +13,7 @@ import {
 	meetings,
 	roleDefinitions,
 	roleSlots,
+	venues,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -70,6 +71,12 @@ describe.skipIf(!hasTestDb)("loadNextMeetingSummary (#932)", () => {
 
 	beforeEach(async () => {
 		seeded = await seedClub();
+		// The location is a venue now (#1702). Inserted padded on purpose: the
+		// rendering trims it.
+		const [venue] = await testDb
+			.insert(venues)
+			.values({ clubId: seeded.clubId, name: "  Library Room B " })
+			.returning({ id: venues.id });
 		// The seeded meeting (with its one open Timer slot) becomes the NEXT
 		// meeting, a week after the one being presented.
 		await testDb
@@ -77,11 +84,19 @@ describe.skipIf(!hasTestDb)("loadNextMeetingSummary (#932)", () => {
 			.set({
 				scheduledAt: new Date(BASE + 7 * DAY),
 				location: "  Library Room B ",
+				venueId: venue!.id,
 				theme: "Momentum",
 				meetingNumber: 57,
 			})
 			.where(eq(meetings.id, seeded.meetingId));
-		presented = await addMeeting(BASE, { location: "Elsewhere" });
+		const [elsewhere] = await testDb
+			.insert(venues)
+			.values({ clubId: seeded.clubId, name: "Elsewhere" })
+			.returning({ id: venues.id });
+		presented = await addMeeting(BASE, {
+			location: "Elsewhere",
+			venueId: elsewhere!.id,
+		});
 	});
 
 	afterEach(async () => {
@@ -147,8 +162,9 @@ describe.skipIf(!hasTestDb)("loadNextMeetingSummary (#932)", () => {
 		const next = await summaryAfter(presented);
 		expect(next).toEqual({
 			scheduledAt: new Date(BASE + 7 * DAY),
-			// Untrimmed: the deck builder owns the display trim.
-			location: "  Library Room B ",
+			// A venue label is trimmed on read (#1702); the old column was handed
+			// over padded and the deck builder trimmed it.
+			location: "Library Room B",
 			theme: "Momentum",
 			meetingNumber: 57,
 			urlKey: "2031-03-17",

@@ -36,9 +36,11 @@ import {
 	roleDefinitions,
 	roleSlots,
 	speeches,
+	venues,
 } from "#/db/schema";
 import { compareSpeechLogRows } from "#/lib/past-speech";
 import { userMemberIds } from "./person-identity-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 /**
  * One HELD evaluator of a speech (#681). Member or guest: an evaluator slot is
@@ -419,70 +421,74 @@ export async function loadMyCommitments(userId: string) {
 	const evaluatedProject = alias(pathwaysProjects, "evaluated_project");
 	const ownProject = alias(pathwaysProjects, "own_project");
 
-	return (
-		db
-			.select({
-				slotId: roleSlots.id,
-				status: roleSlots.status,
-				meetingId: meetings.id,
-				scheduledAt: meetings.scheduledAt,
-				lengthMinutes: meetings.lengthMinutes,
-				theme: meetings.theme,
-				location: meetings.location,
-				clubName: clubs.name,
-				// The cover sheet's link (#1439) is built from the slug; a column of a
-				// table this statement already joins, so it stays ONE statement.
-				clubSlug: clubs.slug,
-				timezone: clubs.timezone,
-				roleName: roleDefinitions.name,
-				isSpeakerRole: roleDefinitions.isSpeakerRole,
-				// Who the evaluation resource is FOR. The card shows it only to a
-				// speaker or an evaluator: every other row is a functionary (Timer,
-				// Ah-Counter, Grammarian…), which is most of an agenda, and none of
-				// them fills in an evaluation form. Both columns come off tables this
-				// statement ALREADY joins — no new join, so `loadMyCommitments` stays
-				// one statement and `my-commitments-query.integration.test.ts` still
-				// holds. `evaluatesSlotId` is the identity of the evaluator arm (a
-				// club may name the role anything); `category` catches an evaluator
-				// slot not yet pointed at a speaker.
-				evaluatesSlotId: roleSlots.evaluatesSlotId,
-				roleCategory: roleDefinitions.category,
-				speechTitle: speeches.title,
-				// The evaluator's target: this slot evaluates `speakerSlot`, whose
-				// speech carries the project. `projectId` (catalog) wins over the
-				// free-text `projectName`, which predates the catalog.
-				evaluatedProjectName: sql<string | null>`
+	const rows = await db
+		.select({
+			slotId: roleSlots.id,
+			status: roleSlots.status,
+			meetingId: meetings.id,
+			scheduledAt: meetings.scheduledAt,
+			lengthMinutes: meetings.lengthMinutes,
+			theme: meetings.theme,
+			room: meetings.room,
+			...VENUE_JOIN_COLUMNS,
+			clubName: clubs.name,
+			// The cover sheet's link (#1439) is built from the slug; a column of a
+			// table this statement already joins, so it stays ONE statement.
+			clubSlug: clubs.slug,
+			timezone: clubs.timezone,
+			roleName: roleDefinitions.name,
+			isSpeakerRole: roleDefinitions.isSpeakerRole,
+			// Who the evaluation resource is FOR. The card shows it only to a
+			// speaker or an evaluator: every other row is a functionary (Timer,
+			// Ah-Counter, Grammarian…), which is most of an agenda, and none of
+			// them fills in an evaluation form. Both columns come off tables this
+			// statement ALREADY joins — no new join, so `loadMyCommitments` stays
+			// one statement and `my-commitments-query.integration.test.ts` still
+			// holds. `evaluatesSlotId` is the identity of the evaluator arm (a
+			// club may name the role anything); `category` catches an evaluator
+			// slot not yet pointed at a speaker.
+			evaluatesSlotId: roleSlots.evaluatesSlotId,
+			roleCategory: roleDefinitions.category,
+			speechTitle: speeches.title,
+			// The evaluator's target: this slot evaluates `speakerSlot`, whose
+			// speech carries the project. `projectId` (catalog) wins over the
+			// free-text `projectName`, which predates the catalog.
+			evaluatedProjectName: sql<string | null>`
 					coalesce(${evaluatedProject.name}, ${evaluatedSpeech.projectName})
 				`,
-				ownProjectName: sql<string | null>`
+			ownProjectName: sql<string | null>`
 					coalesce(${ownProject.name}, ${speeches.projectName})
 				`,
-			})
-			.from(roleSlots)
-			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
-			.innerJoin(clubs, eq(clubs.id, meetings.clubId))
-			.innerJoin(
-				roleDefinitions,
-				eq(roleDefinitions.id, roleSlots.roleDefinitionId),
-			)
-			.leftJoin(speeches, eq(speeches.id, roleSlots.speechId))
-			.leftJoin(ownProject, eq(ownProject.id, speeches.projectId))
-			.leftJoin(speakerSlot, eq(speakerSlot.id, roleSlots.evaluatesSlotId))
-			.leftJoin(evaluatedSpeech, eq(evaluatedSpeech.id, speakerSlot.speechId))
-			.leftJoin(
-				evaluatedProject,
-				eq(evaluatedProject.id, evaluatedSpeech.projectId),
-			)
-			.where(
-				and(
-					inArray(roleSlots.assignedMemberId, memberIds),
-					gte(meetings.scheduledAt, new Date()),
-					ne(meetings.status, "cancelled"),
-					isNull(clubs.archivedAt),
-				),
-			)
-			// Tiebreaker as above — a tie reordering an unlabelled list is how a
-			// wrong Release click happens.
-			.orderBy(asc(meetings.scheduledAt), asc(roleSlots.id))
-	);
+		})
+		.from(roleSlots)
+		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+		.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
+		.innerJoin(
+			roleDefinitions,
+			eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+		)
+		.leftJoin(speeches, eq(speeches.id, roleSlots.speechId))
+		.leftJoin(ownProject, eq(ownProject.id, speeches.projectId))
+		.leftJoin(speakerSlot, eq(speakerSlot.id, roleSlots.evaluatesSlotId))
+		.leftJoin(evaluatedSpeech, eq(evaluatedSpeech.id, speakerSlot.speechId))
+		.leftJoin(
+			evaluatedProject,
+			eq(evaluatedProject.id, evaluatedSpeech.projectId),
+		)
+		.where(
+			and(
+				inArray(roleSlots.assignedMemberId, memberIds),
+				gte(meetings.scheduledAt, new Date()),
+				ne(meetings.status, "cancelled"),
+				isNull(clubs.archivedAt),
+			),
+		)
+		// Tiebreaker as above — a tie reordering an unlabelled list is how a
+		// wrong Release click happens.
+		.orderBy(asc(meetings.scheduledAt), asc(roleSlots.id));
+	return rows.map(({ room, venueName, venueAddress, ...r }) => ({
+		...r,
+		location: joinedLocation({ venueName, venueAddress, room }),
+	}));
 }

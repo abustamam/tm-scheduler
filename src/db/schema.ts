@@ -409,6 +409,11 @@ export const clubs = pgTable(
 		// Where the club usually meets (#1086). Prefills the meeting forms and backs
 		// up a standing schedule with no location. NOT public: not on the public profile.
 		defaultLocation: text("default_location"),
+		// The default venue and room (#1702, part of #1700). The venue is a club-level
+		// record; the room is free text beside it. `default_location` above is still
+		// written with the short label until #1706 drops it, so a revert is lossless.
+		defaultVenueId: uuid("default_venue_id"),
+		defaultRoom: text("default_room"),
 		// The video-call link a NEWLY created meeting starts with (#1534), copied onto
 		// `meetings.join_url` at insert like `default_location` is onto location. Never
 		// read at display time: every "is this meeting online" and "who may see the
@@ -536,6 +541,18 @@ export const clubs = pgTable(
 		uniqueIndex("clubs_single_demo_unique")
 			.on(t.isDemo)
 			.where(sql`${t.isDemo}`),
+		// Composite so the database refuses another club's venue. NO ACTION (never
+		// RESTRICT): checked at the end of the statement, so the club delete (#914)
+		// still cascades venues and this row in one statement.
+		foreignKey({
+			name: "clubs_default_venue_fk",
+			columns: [t.id, t.defaultVenueId],
+			foreignColumns: [venues.clubId, venues.id],
+		}),
+		check(
+			"clubs_default_room_needs_venue_check",
+			sql`${t.defaultVenueId} IS NOT NULL OR ${t.defaultRoom} IS NULL`,
+		),
 		// The Table Topics window's invariants, in the database (#679).
 		//
 		// They already hold in zod on the write path and are re-checked by
@@ -599,6 +616,53 @@ export const clubs = pgTable(
 );
 
 // ---------------------------------------------------------------------------
+// Venues (#1702, part of #1700): a club-level place a meeting happens. The club
+// default, the standing schedule and each meeting POINT at a venue (with a room
+// beside it, which is free text and never part of a venue). `name` is the
+// familiar name, `address` one free-text field; one of the two is required.
+// A venue in use is archived, never deleted. Every pointer is the composite
+// (club_id, venue_id), so a row cannot reference another club's venue; with
+// MATCH SIMPLE a null venue_id skips the check. NO ACTION on those keys, so a
+// club delete (#914) still cascades everything in one statement.
+// ---------------------------------------------------------------------------
+
+/**
+ * A venue's label as one SQL expression: the name, else the address, trimmed of
+ * spaces, tabs and newlines only (the set `trimVenueText` strips in JS), then
+ * lower-cased. The unique index, the resolver's match and the backfill all use
+ * this one spelling.
+ */
+export const VENUE_LABEL_SQL = (name: AnyPgColumn, address: AnyPgColumn) =>
+	sql`lower(btrim(coalesce(nullif(btrim(${name}, E' \\t\\r\\n'), ''), ${address}), E' \\t\\r\\n'))`;
+
+export const venues = pgTable(
+	"venues",
+	{
+		id: uuid("id").defaultRandom().primaryKey(),
+		clubId: uuid("club_id")
+			.notNull()
+			.references((): AnyPgColumn => clubs.id, { onDelete: "cascade" }),
+		// <= 200 (MEETING_LIMITS.location), enforced by the writers.
+		name: text("name"),
+		// <= 500, enforced by the writers.
+		address: text("address"),
+		archivedAt: timestamp("archived_at"),
+		createdAt: timestamp("created_at").defaultNow().notNull(),
+		updatedAt: timestamp("updated_at").defaultNow().notNull(),
+	},
+	(t) => [
+		unique("venues_club_id_id_unique").on(t.clubId, t.id),
+		check(
+			"venues_name_or_address_check",
+			sql`coalesce(btrim(${t.name}, E' \\t\\r\\n'), '') <> '' OR coalesce(btrim(${t.address}, E' \\t\\r\\n'), '') <> ''`,
+		),
+		uniqueIndex("venues_active_label_unique")
+			.on(t.clubId, VENUE_LABEL_SQL(t.name, t.address))
+			.where(sql`${t.archivedAt} IS NULL`),
+	],
+);
+
+// ---------------------------------------------------------------------------
 // Standing meeting-recurrence rule (#190). A per-club, OPEN-ENDED schedule rule
 // that keeps the calendar topped up to `keep_ahead` future meetings. Reuses
 // #184's `RecurrenceInput` pattern fields (src/lib/meeting-recurrence.ts) MINUS
@@ -639,6 +703,10 @@ export const clubMeetingRecurrence = pgTable(
 		timeOfDay: text("time_of_day").notNull(),
 		// Default location copied onto auto-created meetings. Nullable.
 		location: text("location"),
+		// The schedule's venue and room (#1702). `location` above is still written
+		// with the short label until #1706 drops it.
+		venueId: uuid("venue_id"),
+		room: text("room"),
 		// Keep this many FUTURE `scheduled` meetings on the calendar. Bounded
 		// 1..52 (MAX_BATCH); the config form uses a tighter 1..12.
 		keepAhead: integer("keep_ahead").notNull().default(4),
@@ -665,6 +733,15 @@ export const clubMeetingRecurrence = pgTable(
 		check(
 			"club_meeting_recurrence_bounds_check",
 			sql`${t.weekday} >= 0 AND ${t.weekday} <= 6 AND ${t.keepAhead} >= 1 AND ${t.keepAhead} <= 52`,
+		),
+		foreignKey({
+			name: "club_meeting_recurrence_venue_fk",
+			columns: [t.clubId, t.venueId],
+			foreignColumns: [venues.clubId, venues.id],
+		}),
+		check(
+			"club_meeting_recurrence_room_needs_venue_check",
+			sql`${t.venueId} IS NOT NULL OR ${t.room} IS NULL`,
 		),
 	],
 );
@@ -1808,6 +1885,10 @@ export const meetings = pgTable(
 			.notNull()
 			.default(false),
 		location: text("location"),
+		// The venue and room (#1702). `location` above is still written with the
+		// short label (`venueShort`) until #1706 drops it; readers use the pair.
+		venueId: uuid("venue_id"),
+		room: text("room"),
 		// The video-call join link for an online or hybrid club (#731). Named
 		// `join_url` rather than `zoom_url`: the value is a join link and the
 		// vendor is not the app's business, and `speeches.presentation_url` beside
@@ -1890,6 +1971,16 @@ export const meetings = pgTable(
 		uniqueIndex("meetings_club_number_unique")
 			.on(t.clubId, t.meetingNumber)
 			.where(sql`${t.meetingNumber} is not null`),
+		foreignKey({
+			name: "meetings_venue_fk",
+			columns: [t.clubId, t.venueId],
+			foreignColumns: [venues.clubId, venues.id],
+		}),
+		check(
+			"meetings_room_needs_venue_check",
+			sql`${t.venueId} IS NOT NULL OR ${t.room} IS NULL`,
+		),
+		index("meetings_venue_id_idx").on(t.venueId),
 	],
 );
 
@@ -4165,6 +4256,21 @@ export const clubsRelations = relations(clubs, ({ one, many }) => ({
 	guests: many(guests),
 	recurrence: one(clubMeetingRecurrence),
 	logo: one(clubLogos),
+	venues: many(venues, { relationName: "club_venues" }),
+	defaultVenue: one(venues, {
+		fields: [clubs.defaultVenueId],
+		references: [venues.id],
+		relationName: "club_default_venue",
+	}),
+}));
+
+export const venuesRelations = relations(venues, ({ one, many }) => ({
+	club: one(clubs, {
+		fields: [venues.clubId],
+		references: [clubs.id],
+		relationName: "club_venues",
+	}),
+	meetings: many(meetings),
 }));
 
 export const clubMeetingRecurrenceRelations = relations(
@@ -4173,6 +4279,10 @@ export const clubMeetingRecurrenceRelations = relations(
 		club: one(clubs, {
 			fields: [clubMeetingRecurrence.clubId],
 			references: [clubs.id],
+		}),
+		venue: one(venues, {
+			fields: [clubMeetingRecurrence.venueId],
+			references: [venues.id],
 		}),
 	}),
 );
@@ -4212,6 +4322,7 @@ export const meetingsRelations = relations(meetings, ({ one, many }) => ({
 		fields: [meetings.clubId],
 		references: [clubs.id],
 	}),
+	venue: one(venues, { fields: [meetings.venueId], references: [venues.id] }),
 	slots: many(roleSlots),
 	attendance: many(meetingAttendance),
 	tableTopicsSpeakers: many(tableTopicsSpeakers),

@@ -10,6 +10,7 @@ import {
 	members,
 	roleDefinitions,
 	roleSlots,
+	venues,
 } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import {
@@ -60,6 +61,12 @@ import {
 } from "./meeting-url-key-logic";
 import { meetingRowAccepts } from "./meeting-write-gate";
 import { loadPublicClubRoster } from "./members-logic";
+import {
+	joinedLocation,
+	resolveVenueWrite,
+	resolveVenueWriteKeeping,
+	VENUE_JOIN_COLUMNS,
+} from "./venue-logic";
 import { closeAllVotesTx, sessionOpenNow } from "./voting-logic";
 
 /**
@@ -115,7 +122,8 @@ export async function loadPublicUpcomingMeetings(
 			id: meetings.id,
 			scheduledAt: meetings.scheduledAt,
 			theme: meetings.theme,
-			location: meetings.location,
+			room: meetings.room,
+			...VENUE_JOIN_COLUMNS,
 			status: meetings.status,
 			timezone: clubs.timezone,
 			openSlots: sql<number>`count(*) filter (where ${roleSlots.status} = 'open')::int`,
@@ -123,6 +131,7 @@ export async function loadPublicUpcomingMeetings(
 		})
 		.from(meetings)
 		.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
 		.leftJoin(roleSlots, eq(roleSlots.meetingId, meetings.id))
 		.where(
 			and(
@@ -131,7 +140,7 @@ export async function loadPublicUpcomingMeetings(
 				ne(meetings.status, "cancelled"),
 			),
 		)
-		.groupBy(meetings.id, clubs.timezone)
+		.groupBy(meetings.id, clubs.timezone, venues.id)
 		.orderBy(asc(meetings.scheduledAt));
 	if (rows.length === 0) return [];
 	// The club's full meeting spine, ordered: ONE query serving both the url
@@ -149,8 +158,9 @@ export async function loadPublicUpcomingMeetings(
 		.where(eq(meetings.clubId, clubId))
 		.orderBy(asc(meetings.scheduledAt));
 	const keys = keyOfFrom(urlKeysForMeetings(spine, rows[0].timezone));
-	return rows.map((r) => ({
+	return rows.map(({ room, venueName, venueAddress, ...r }) => ({
 		...r,
+		location: joinedLocation({ venueName, venueAddress, room }),
 		urlKey: keys(r.id),
 		meetingNumber: deriveMeetingNumber(spine, r.id),
 	}));
@@ -261,10 +271,12 @@ export async function loadNextMeetingSummary(
 		.select({
 			id: meetings.id,
 			scheduledAt: meetings.scheduledAt,
-			location: meetings.location,
+			room: meetings.room,
+			...VENUE_JOIN_COLUMNS,
 			theme: meetings.theme,
 		})
 		.from(meetings)
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
 		.where(
 			and(
 				eq(meetings.clubId, clubId),
@@ -285,7 +297,7 @@ export async function loadNextMeetingSummary(
 			id: next.id,
 			urlKey,
 			scheduledAt: next.scheduledAt,
-			location: next.location,
+			location: joinedLocation(next),
 			theme: next.theme,
 			meetingNumber,
 		},
@@ -336,6 +348,14 @@ export async function applyCreateMeeting(input: MeetingCreateInput) {
 		.orderBy(asc(roleDefinitions.sortOrder));
 
 	return db.transaction(async (tx) => {
+		// Typed text only: no club default is applied on the server (#1702). The
+		// create is an officer's, so an unknown name mints a venue.
+		const venue = await resolveVenueWrite(
+			tx,
+			input.clubId,
+			input.location,
+			"officer",
+		);
 		const [meeting] = await tx
 			.insert(meetings)
 			.values({
@@ -345,7 +365,9 @@ export async function applyCreateMeeting(input: MeetingCreateInput) {
 				// touches it, so the top-up keeps the vacated date reserved.
 				slotDate: await localSlotDate(tx, club.id, scheduledAt, club.timezone),
 				lengthMinutes: club.defaultMeetingMinutes,
-				location: input.location?.trim() || null,
+				location: venue.location,
+				venueId: venue.venueId,
+				room: venue.room,
 				// Server-authoritative (#731): the client runs the same function for
 				// a fast error message, but THIS is the value that is stored.
 				// Omitted: the club default (#1534). An explicit value, blank
@@ -460,7 +482,6 @@ export interface MeetingMetaPatchInput {
  *  once so the loop below and the audit entry cannot disagree about the set. */
 const META_TEXT_FIELDS = [
 	"theme",
-	"location",
 	"wordOfTheDay",
 	"wodDefinition",
 	"wodExample",
@@ -590,6 +611,17 @@ export async function applyMeetingMetaPatch(
 	input: MeetingMetaPatchInput,
 	conn: DbOrTx = db,
 ) {
+	// The whole patch is ONE transaction (#1702): the venue it may mint (an
+	// officer's new text) must roll back with a refused edit, a taken meeting
+	// number or a cancelled meeting, not outlive it as an active venue. On a
+	// caller's `tx` this is a savepoint.
+	return conn.transaction((tx) => applyMeetingMetaPatchIn(input, tx));
+}
+
+async function applyMeetingMetaPatchIn(
+	input: MeetingMetaPatchInput,
+	conn: DbOrTx,
+) {
 	// ONE round trip, not two. The club is needed for its timezone alone, and
 	// only when the caller sent `scheduledAt` — which since #772 the focused
 	// editors never do. `meetings.club_id` is `notNull().references(clubs.id)`,
@@ -612,6 +644,23 @@ export async function applyMeetingMetaPatch(
 		// the officer clearing an input and the caller passing null are the same
 		// edit, and every reader of these columns already treats "" as absent.
 		if (value !== undefined) next[field] = value?.trim() || null;
+	}
+	if (input.location !== undefined) {
+		// The venue (#1702): the one resolver, with the caller's role. An admin
+		// (`canReschedule`) is an officer and may mint a venue from new text; the
+		// ADR-0010 self-asserted TMOD may only name an active one. The text the
+		// dialog round-trips keeps the stored pair. The old text column is written
+		// beside the pair until #1706.
+		const venue = await resolveVenueWriteKeeping(
+			conn,
+			meeting.clubId,
+			input.location,
+			input.canReschedule === false ? "tmod" : "officer",
+			{ venueId: meeting.venueId, room: meeting.room },
+		);
+		next.location = venue.location;
+		next.venueId = venue.venueId;
+		next.room = venue.room;
 	}
 	if (input.joinUrl !== undefined) {
 		// Server-authoritative (#731). Reuses the `speeches.presentation_url`
@@ -713,17 +762,29 @@ export async function applyMeetingMetaPatch(
 		// `before` mirrors `after` key for key, and both name only what actually
 		// MOVED (unchanged keys were dropped above) — so the entry reads as the
 		// diff it is rather than eleven columns of which two changed.
+		//
+		// The venue pair (#1702) moves with the `location` text beside it and is
+		// not named in the entry: the activity feed reads the text, and an id
+		// would only be noise there. The entry keeps the shape it always had.
+		const logged = changed.filter((k) => k !== "venueId" && k !== "room");
 		const before: Record<string, unknown> = {};
-		for (const key of changed)
+		const after: Record<string, unknown> = {};
+		for (const key of logged) {
 			before[key] = meeting[key as keyof typeof meeting];
-		await logActivity(tx, {
-			clubId: meeting.clubId,
-			actorMemberId: input.actorMemberId,
-			action: "meeting_edit",
-			targetType: "meeting",
-			targetId: input.meetingId,
-			detail: { before, after: next },
-		});
+			after[key] = next[key];
+		}
+		// A save that moved only the pair (the text beside it unchanged) has
+		// nothing to say in the feed, so it writes no entry.
+		if (logged.length > 0) {
+			await logActivity(tx, {
+				clubId: meeting.clubId,
+				actorMemberId: input.actorMemberId,
+				action: "meeting_edit",
+				targetType: "meeting",
+				targetId: input.meetingId,
+				detail: { before, after },
+			});
+		}
 	});
 
 	return { clubId: meeting.clubId };

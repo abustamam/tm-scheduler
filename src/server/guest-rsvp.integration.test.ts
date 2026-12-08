@@ -15,6 +15,7 @@ import {
 	people,
 	roleDefinitions,
 	roleSlots,
+	venues,
 } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
 import { TMOD_ROLE_KEY } from "#/lib/meeting-roles";
@@ -188,9 +189,13 @@ describe.skipIf(!hasTestDb)("submitGuestRsvp", () => {
 
 	it("returns the confirmation: location falls back to the club's, joinUrl and the Toastmaster's first name ride along", async () => {
 		const c = await club();
+		const [clubHall] = await testDb
+			.insert(venues)
+			.values({ clubId: c.clubId, name: "Club Hall" })
+			.returning({ id: venues.id });
 		await testDb
 			.update(clubs)
-			.set({ defaultLocation: "Club Hall" })
+			.set({ defaultLocation: "Club Hall", defaultVenueId: clubHall!.id })
 			.where(eq(clubs.id, c.clubId));
 		const first = await rsvp(c);
 		expect(first.confirmation).toMatchObject({
@@ -200,9 +205,17 @@ describe.skipIf(!hasTestDb)("submitGuestRsvp", () => {
 			toastmasterFirstName: null,
 		});
 
+		const [room4] = await testDb
+			.insert(venues)
+			.values({ clubId: c.clubId, name: "Room 4" })
+			.returning({ id: venues.id });
 		await testDb
 			.update(meetings)
-			.set({ location: "Room 4", joinUrl: "https://meet.example/abc" })
+			.set({
+				location: "Room 4",
+				venueId: room4!.id,
+				joinUrl: "https://meet.example/abc",
+			})
 			.where(eq(meetings.id, c.meetingId));
 		const [tmod] = await testDb
 			.insert(roleDefinitions)
@@ -230,11 +243,11 @@ describe.skipIf(!hasTestDb)("submitGuestRsvp", () => {
 		});
 		await testDb
 			.update(meetings)
-			.set({ location: null })
+			.set({ location: null, venueId: null })
 			.where(eq(meetings.id, c.meetingId));
 		await testDb
 			.update(clubs)
-			.set({ defaultLocation: null })
+			.set({ defaultLocation: null, defaultVenueId: null })
 			.where(eq(clubs.id, c.clubId));
 		const online = await rsvp(c);
 		expect(online.confirmation).toMatchObject({

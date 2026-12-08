@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, getTableColumns } from "drizzle-orm";
 import { serialize } from "seroval";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { meetings, members, roleSlots, speeches } from "#/db/schema";
+import { meetings, members, roleSlots, speeches, venues } from "#/db/schema";
 import {
 	MEMBERS_ONLY_DETAIL_FIELDS,
 	NON_MEMBER_MEETING_FIELDS,
@@ -189,9 +189,14 @@ describe.skipIf(!hasTestDb)("the meeting detail payload", () => {
 		const s = await seed();
 		const location = `Room 4, 12 Main St / ${JOIN_URL}`;
 		const notes = `Call in: ${JOIN_URL} (video)\n  Bring a pen `;
+		// The location is a venue's name now (#1702).
+		const [venue] = await testDb
+			.insert(venues)
+			.values({ clubId: s.clubId, name: location })
+			.returning({ id: venues.id });
 		await testDb
 			.update(meetings)
-			.set({ location, notes })
+			.set({ location, venueId: venue?.id, notes })
 			.where(eq(meetings.id, s.meetingId));
 		for (const user of [null, randomUUID()]) {
 			signInAs(user);

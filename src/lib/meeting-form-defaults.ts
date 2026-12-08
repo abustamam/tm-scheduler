@@ -4,7 +4,6 @@
  * db-free; `today` is injected so a test never reads the clock.
  */
 
-import { effectiveLocation } from "#/lib/effective-location";
 import {
 	generateOccurrences,
 	type Ordinal,
@@ -18,6 +17,12 @@ import {
 	parseYmd,
 	type StoredRecurrenceRule,
 } from "#/lib/recurrence-rule";
+import {
+	effectiveVenue,
+	type VenueNames,
+	type VenueRef,
+	venueShort,
+} from "#/lib/venue";
 
 export interface MeetingFormDefaults {
 	mode: "interval" | "monthly";
@@ -50,17 +55,20 @@ function tolerantOrdinals(stored: string[] | null): Ordinal[] {
 }
 
 export function meetingFormDefaults(input: {
-	rule: StoredRecurrenceRule | null;
+	rule: (StoredRecurrenceRule & VenueRef) | null;
 	/** "YYYY-MM-DDTHH:mm", club tz, latest meeting of ANY status. */
 	latestMeetingWall: string | null;
-	clubDefaultLocation: string | null;
+	/** The club default's venue and room (#1702); the rule's own pair wins. */
+	clubDefaultVenue: VenueRef;
+	/** The names of the venues the two pairs may point at, by id. */
+	venues: ReadonlyMap<string, VenueNames>;
 	/** YYYY-MM-DD, club tz. */
 	today: string;
 	/** HH:mm now, club tz. When given, a start that would land on today at a
 	 *  time already past moves to the next occurrence instead. */
 	nowTime?: string;
 }): MeetingFormDefaults {
-	const { rule, latestMeetingWall, clubDefaultLocation, today, nowTime } =
+	const { rule, latestMeetingWall, clubDefaultVenue, venues, today, nowTime } =
 		input;
 	const latestDate = latestMeetingWall?.slice(0, 10) ?? null;
 	const latestTime = latestMeetingWall?.slice(11, 16) ?? null;
@@ -114,6 +122,14 @@ export function meetingFormDefaults(input: {
 				: FALLBACK_ORDINALS,
 		timeOfDay,
 		startDate,
-		location: effectiveLocation(rule?.location, clubDefaultLocation) ?? "",
+		location: (() => {
+			const v = effectiveVenue(rule, clubDefaultVenue);
+			return (
+				venueShort(
+					v.venueId ? (venues.get(v.venueId) ?? null) : null,
+					v.room,
+				) ?? ""
+			);
+		})(),
 	};
 }

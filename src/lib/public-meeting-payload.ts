@@ -39,7 +39,12 @@ export const NON_MEMBER_MEETING_FIELDS = [
  *  way a new column passes the guard test. */
 // `slotDate` (#1521) is the date a meeting was CREATED on: after a move it is a
 // date the meeting no longer holds, which `scheduledAt` does not tell a reader.
-export const WITHHELD_MEETING_FIELDS = ["joinUrl", "slotDate"] as const;
+export const WITHHELD_MEETING_FIELDS = [
+	"joinUrl",
+	"slotDate",
+	"venueId",
+	"room",
+] as const;
 
 /**
  * The meeting row narrowed to `NON_MEMBER_MEETING_FIELDS`. Typed as the row

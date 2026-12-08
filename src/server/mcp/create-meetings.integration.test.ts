@@ -13,6 +13,7 @@ import {
 	clubs,
 	meetings,
 	roleSlots,
+	venues,
 } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
 import {
@@ -131,6 +132,35 @@ describe.skipIf(!hasTestDb)("create_meetings (#1572)", () => {
 			.delete(apiTokens)
 			.where(inArray(apiTokens.userId, [seed.adminUserId, seed.memberUserId]));
 		await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
+	});
+
+	// protects=MCP create_meetings with no location stores a null venue even when the club has a default venue (no server-side club default), while typed text stores the pair;
+	// fails_when=the batch inherits the club default venue or the old default_location;
+	// no_claim=the browser form prefill.
+	it("with no location stores venue_id null despite a club default venue (#1702)", async () => {
+		const [dv] = await testDb
+			.insert(venues)
+			.values({ clubId: seed.clubId, name: "Default Hall" })
+			.returning({ id: venues.id });
+		await testDb
+			.update(clubs)
+			.set({ defaultVenueId: dv?.id, defaultRoom: "Rm 1" })
+			.where(eq(clubs.id, seed.clubId));
+		const input = { dates: ["2031-02-06T19:00"] };
+		const p = (await run(adminToken, input)) as Preview;
+		const r = (await run(adminToken, {
+			...input,
+			planHash: p.planHash,
+		})) as Applied;
+		const [row] = await testDb
+			.select({
+				location: meetings.location,
+				venueId: meetings.venueId,
+				room: meetings.room,
+			})
+			.from(meetings)
+			.where(eq(meetings.id, r.created[0]?.meetingId ?? ""));
+		expect(row).toEqual({ location: null, venueId: null, room: null });
 	});
 
 	it("preview reports would_create per date and writes nothing", async () => {

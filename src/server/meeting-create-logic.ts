@@ -38,7 +38,11 @@ export interface NewMeeting {
 	scheduledAt: Date;
 	/** Copied from the club default at insert (copy-at-insert). */
 	lengthMinutes: number;
+	/** The legacy text column: the short venue label, kept written until #1706. */
 	location: string | null;
+	/** The venue and room (#1702), already resolved. Omitted writes null. */
+	venueId?: string | null;
+	room?: string | null;
 	/**
 	 * The meeting's video-call link, already normalized (#1534). Callers pass the
 	 * club default (`clubs.default_join_url`, copy-at-insert) in the SAME insert,
@@ -125,6 +129,8 @@ export async function insertMeetingWithSlots(
 			slotDate,
 			lengthMinutes: m.lengthMinutes,
 			location: m.location,
+			venueId: m.venueId ?? null,
+			room: m.venueId ? (m.room ?? null) : null,
 			joinUrl: m.joinUrl ?? null,
 			// Named EXPLICITLY rather than left to the column defaults, so a
 			// caller that supplies no meta writes the same blank row it always

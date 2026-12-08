@@ -11,7 +11,7 @@
 
 import { and, asc, eq, gte, ne, sql } from "drizzle-orm";
 import { db } from "#/db";
-import { clubs, meetings } from "#/db/schema";
+import { clubs, meetings, venues } from "#/db/schema";
 import { clubLogoUrl } from "#/lib/club-logo-url";
 import {
 	type FlyerMeeting,
@@ -28,6 +28,7 @@ import { resolveMeetingNumber } from "./meeting-number-logic";
 import { resolvePublicMeetingKey } from "./meeting-resolve-logic";
 import { resolveMeetingUrlKey } from "./meeting-url-key-logic";
 import { loadNextMeetingSummary } from "./meetings-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 /** How many upcoming meetings the Promote sheet offers to pick from. */
 export const PROMO_UPCOMING_LIMIT = 6;
@@ -98,7 +99,8 @@ const PROMO_COLUMNS = {
 	id: meetings.id,
 	clubId: meetings.clubId,
 	scheduledAt: meetings.scheduledAt,
-	location: meetings.location,
+	room: meetings.room,
+	...VENUE_JOIN_COLUMNS,
 	online: sql<boolean>`(${meetings.joinUrl} is not null)`,
 	theme: meetings.theme,
 	wordOfTheDay: meetings.wordOfTheDay,
@@ -117,7 +119,9 @@ type PromoRow = {
 	id: string;
 	clubId: string;
 	scheduledAt: Date;
-	location: string | null;
+	room: string | null;
+	venueName: string | null;
+	venueAddress: string | null;
 	online: boolean;
 	theme: string | null;
 	wordOfTheDay: string | null;
@@ -140,7 +144,7 @@ async function toFlyerMeeting(
 		id: row.id,
 		urlKey,
 		scheduledAt: row.scheduledAt,
-		location: row.location,
+		location: joinedLocation(row),
 		online: Boolean(row.online),
 		theme: row.theme,
 		wordOfTheDay: row.wordOfTheDay,
@@ -196,6 +200,7 @@ export async function loadPromoContext(
 		db
 			.select(PROMO_ADMIN_COLUMNS)
 			.from(meetings)
+			.leftJoin(venues, eq(venues.id, meetings.venueId))
 			.where(
 				and(
 					eq(meetings.clubId, clubId),
@@ -213,6 +218,7 @@ export async function loadPromoContext(
 		const [requested] = await db
 			.select(PROMO_ADMIN_COLUMNS)
 			.from(meetings)
+			.leftJoin(venues, eq(venues.id, meetings.venueId))
 			.where(and(eq(meetings.id, meetingId), eq(meetings.clubId, clubId)))
 			.limit(1);
 		if (!requested) throw new Error("Meeting not found.");
@@ -269,6 +275,7 @@ export async function loadPublicFlyer(
 	const [row] = await db
 		.select({ ...PROMO_COLUMNS, status: meetings.status })
 		.from(meetings)
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
 		.where(and(eq(meetings.id, meetingId), eq(meetings.clubId, clubId)))
 		.limit(1);
 	if (!row) return null;
