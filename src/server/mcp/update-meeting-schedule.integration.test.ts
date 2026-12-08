@@ -59,6 +59,7 @@ const { McpError } = await import("#/server/mcp/errors");
 const { saveRecurrenceRule, getRecurrenceRule } = await import(
 	"#/server/recurrence-rule-logic"
 );
+const { resolveVenueWrite } = await import("#/server/venue-logic");
 const { ensureScheduleToppedUp } = await import(
 	"#/server/schedule-topup-logic"
 );
@@ -110,6 +111,20 @@ interface Result {
 
 describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 	let seed: SeededClub;
+	/** The columns a club default's text is stored as (#1702): the pair and the old text. */
+	async function defaultVenueSet(clubId: string, text: string | null) {
+		const v = await resolveVenueWrite(testDb, clubId, text, "officer");
+		return {
+			defaultLocation: v.location,
+			defaultVenueId: v.venueId,
+			defaultRoom: v.room,
+		};
+	}
+	/** The columns a per-meeting location is stored as (#1702). */
+	async function meetingVenueSet(clubId: string, text: string | null) {
+		const v = await resolveVenueWrite(testDb, clubId, text, "officer");
+		return { location: v.location, venueId: v.venueId, room: v.room };
+	}
 	let adminToken: string;
 	let memberToken: string;
 
@@ -503,7 +518,12 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 		const before = await future();
 		await testDb
 			.update(meetings)
-			.set(patch)
+			.set({
+				...patch,
+				...("location" in patch
+					? await meetingVenueSet(seed.clubId, patch.location)
+					: {}),
+			})
 			.where(eq(meetings.id, before[2].id));
 		const input = { timeOfDay: "19:30" };
 		const p = await preview(input);
@@ -852,9 +872,15 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			expect(out.applied).toBe(true);
 			const rule = await getRecurrenceRule(seed.clubId);
 			expect(rule).toMatchObject({ ...weeklyThursday, location: "Room 2" });
-			expect({ ...rule, location: null, updatedAt: null }).toEqual({
+			expect({
+				...rule,
+				location: null,
+				venueId: null,
+				updatedAt: null,
+			}).toEqual({
 				...before.rule,
 				location: null,
+				venueId: null,
 				updatedAt: null,
 			});
 			expect(await locations()).toEqual(meetingsBefore);
@@ -867,7 +893,7 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 		it("location null clears the rule's location and top-up falls back to the club default", async () => {
 			await testDb
 				.update(clubs)
-				.set({ defaultLocation: "Library" })
+				.set(await defaultVenueSet(seed.clubId, "Library"))
 				.where(eq(clubs.id, seed.clubId));
 			const input = { location: null };
 			const p = await preview(input);
@@ -897,7 +923,7 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 		it("a blank location and a blank defaultLocation are stored as null", async () => {
 			await testDb
 				.update(clubs)
-				.set({ defaultLocation: "Library" })
+				.set(await defaultVenueSet(seed.clubId, "Library"))
 				.where(eq(clubs.id, seed.clubId));
 			const input = { location: "   ", defaultLocation: "" };
 			const p = await preview(input);
@@ -1139,7 +1165,10 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 					);
 					await testDb
 						.update(clubs)
-						.set({ defaultLocation: "Other Library", timezone: TZ })
+						.set({
+							...(await defaultVenueSet(other.clubId, "Other Library")),
+							timezone: TZ,
+						})
 						.where(eq(clubs.id, other.clubId));
 					const read = async () => ({
 						club: await testDb.query.clubs.findFirst({
@@ -1291,7 +1320,7 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			await testDb
 				.update(clubs)
 				.set({
-					defaultLocation: "Library",
+					...(await defaultVenueSet(seed.clubId, "Library")),
 					defaultJoinUrl: "https://zoom.us/j/9",
 					defaultCountryCode: "+44",
 				})
@@ -1301,7 +1330,14 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			const p = await preview(input);
 			await apply(input, p.planHash as string);
 			const after = await clubRow();
-			expect(after).toEqual({ ...before, defaultLocation: "Annex" });
+			// The default is a different venue now, and the old text moved with it.
+			expect(after?.defaultVenueId).not.toBeNull();
+			expect(after?.defaultVenueId).not.toBe(before?.defaultVenueId);
+			expect(after).toEqual({
+				...before,
+				defaultLocation: "Annex",
+				defaultVenueId: after?.defaultVenueId,
+			});
 		});
 
 		it("a field sent with its current value is not a change", async () => {
@@ -1329,7 +1365,7 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			const p = await preview(input);
 			await testDb
 				.update(clubs)
-				.set({ defaultLocation: "Changed on the web" })
+				.set(await defaultVenueSet(seed.clubId, "Changed on the web"))
 				.where(eq(clubs.id, seed.clubId));
 			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
 			expect((await getRecurrenceRule(seed.clubId))?.location).toBe(
