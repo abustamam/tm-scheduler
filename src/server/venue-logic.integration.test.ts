@@ -16,6 +16,9 @@ import { hasTestDb, testDb } from "#/test/db";
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
 const { applyBatchCreateMeetings } = await import("./batch-meetings-logic");
+const { loadPublicUpcomingMeetings } = await import("./meetings-logic");
+const { loadPastMeetings } = await import("./past-meetings-logic");
+const { loadPublicFlyer } = await import("./promo-logic");
 const { ensureScheduleToppedUp } = await import("./schedule-topup-logic");
 const {
 	joinedLocation,
@@ -41,35 +44,64 @@ afterEach(async () => {
 	await testDb.delete(clubs).where(inArray(clubs.id, made.splice(0)));
 });
 
-/** The migration's backfill statements, read from the shipped SQL. */
-function backfillStatements(): string[] {
+/**
+ * The migration's backfill statements, read from the shipped SQL and scoped to
+ * the given clubs, so rows other suites leave in the shared test database can
+ * neither join the backfill nor trip its unique index.
+ */
+function backfillStatements(clubIds: string[]): string[] {
+	const ids = clubIds.map((c) => `'${c}'`).join(", ");
 	const sqlText = readFileSync(
 		new URL("../../drizzle/0135_quiet_loa.sql", import.meta.url),
 		"utf8",
 	);
-	const tail = sqlText.slice(sqlText.indexOf("-- Backfill (#1702)"));
+	let tail = sqlText.slice(sqlText.indexOf("-- Backfill (#1702)"));
+	const scope = (from: string, to: string) => {
+		if (!tail.includes(from)) throw new Error(`backfill SQL changed: ${from}`);
+		tail = tail.replace(from, to);
+	};
+	scope('FROM "clubs"\n', `FROM "clubs" WHERE "id" IN (${ids})\n`);
+	scope(
+		'FROM "club_meeting_recurrence"\n',
+		`FROM "club_meeting_recurrence" WHERE "club_id" IN (${ids})\n`,
+	);
+	scope(
+		'FROM "meetings"\n) AS',
+		`FROM "meetings" WHERE "club_id" IN (${ids})\n) AS`,
+	);
+	for (const [t, c] of [
+		["clubs", "id"],
+		["club_meeting_recurrence", "club_id"],
+		["meetings", "club_id"],
+	]) {
+		scope(
+			`WHERE "venues"."club_id" = "${t}"."${c}"`,
+			`WHERE "venues"."club_id" IN (${ids}) AND "venues"."club_id" = "${t}"."${c}"`,
+		);
+	}
 	return tail
 		.split("--> statement-breakpoint")
-		.map((s) => s.trim())
+		.map((x) => x.trim())
 		.filter(Boolean);
 }
+
+type Tx = Parameters<Parameters<typeof testDb.transaction>[0]>[0];
 
 class Rollback extends Error {}
 
 /** Runs the backfill over rows written with ONLY the old columns, then reads. */
 async function backfilled<T>(
-	seed: (
-		tx: Parameters<Parameters<typeof testDb.transaction>[0]>[0],
-	) => Promise<void>,
-	read: (
-		tx: Parameters<Parameters<typeof testDb.transaction>[0]>[0],
-	) => Promise<T>,
+	clubIds: string[],
+	seed: (tx: Tx) => Promise<void>,
+	read: (tx: Tx) => Promise<T>,
 ): Promise<T> {
 	let out!: T;
 	try {
 		await testDb.transaction(async (tx) => {
 			await seed(tx);
-			for (const stmt of backfillStatements()) await tx.execute(sql.raw(stmt));
+			for (const stmt of backfillStatements(clubIds)) {
+				await tx.execute(sql.raw(stmt));
+			}
 			out = await read(tx);
 			throw new Rollback();
 		});
@@ -91,6 +123,7 @@ describe.skipIf(!hasTestDb)("venues backfill (#1702)", () => {
 		const a = await club({ defaultLocation: " Hall " });
 		const b = await club({ defaultLocation: "Hall" });
 		const res = await backfilled(
+			[a, b],
 			async (tx) => {
 				await tx.insert(clubMeetingRecurrence).values({
 					clubId: a,
@@ -173,6 +206,7 @@ describe.skipIf(!hasTestDb)("venues backfill (#1702)", () => {
 	it("renders the trimmed name and leaves the old column as it was", async () => {
 		const a = await club();
 		const res = await backfilled(
+			[a],
 			async (tx) => {
 				await tx.insert(meetings).values({
 					clubId: a,
@@ -499,3 +533,69 @@ describe.skipIf(!hasTestDb)(
 		});
 	},
 );
+
+describe.skipIf(!hasTestDb)("payloads across the backfill (#1702)", () => {
+	// protects=the location every public reader returns after the backfill: a
+	//   padded " Hall " and the case variants "hall"/"Hall" all read as ONE venue's
+	//   name (trimmed, one spelling), and a meeting with no location stays null,
+	//   under the same field name `location` the readers always returned. BEFORE
+	//   (what the old column held): " Hall ", "hall", "Hall", null. AFTER: one
+	//   name three times, then null;
+	// fails_when=a reader still selects the old column (the padded and lower-case
+	//   spellings come back), the join drops a venue row, or a null becomes "";
+	// no_claim=which spelling wins (it is the minimum under the database's
+	//   collation, so the test compares the three to each other, not to a literal);
+	//   the club's other payload fields (their own suites pin them).
+	it("upcoming list, past list and flyer return the venue's name under `location`", async () => {
+		const a = await club({ timezone: "UTC" });
+		const day = 24 * 60 * 60 * 1000;
+		const texts = [" Hall ", "hall", "Hall", null];
+		const stamp = (i: number, dir: 1 | -1) =>
+			new Date(Date.now() + dir * (10 + i) * day);
+		await testDb.insert(meetings).values([
+			...texts.map((location, i) => ({
+				clubId: a,
+				scheduledAt: stamp(i, 1),
+				location,
+			})),
+			...texts.map((location, i) => ({
+				clubId: a,
+				scheduledAt: stamp(i, -1),
+				location,
+				status: "completed" as const,
+			})),
+		]);
+		// Before: legacy text only, so no reader has a venue to show yet.
+		expect(
+			(await loadPublicUpcomingMeetings(a)).map((m) => m.location),
+		).toEqual([null, null, null, null]);
+
+		for (const stmt of backfillStatements([a])) {
+			await testDb.execute(sql.raw(stmt));
+		}
+
+		const upcoming = await loadPublicUpcomingMeetings(a);
+		const names = upcoming.map((m) => m.location);
+		expect(names[3]).toBeNull();
+		expect(new Set(names.slice(0, 3)).size).toBe(1);
+		const name = names[0] as string;
+		expect(name.toLowerCase()).toBe("hall");
+		expect(name).toBe(name.trim());
+
+		const past = await loadPastMeetings({ clubId: a });
+		const pastNames = past.meetings.map((m) => m.location);
+		expect(pastNames.filter((n) => n === name)).toHaveLength(3);
+		expect(pastNames.filter((n) => n === null)).toHaveLength(1);
+
+		const flyer = await loadPublicFlyer(a, upcoming[0]!.urlKey);
+		expect(flyer?.meeting.location).toBe(name);
+		// The old column is untouched: it is still what a revert would read.
+		const stored = await testDb
+			.select({ location: meetings.location })
+			.from(meetings)
+			.where(eq(meetings.clubId, a));
+		expect(stored.map((r) => r.location).sort()).toEqual(
+			[...texts, ...texts].sort(),
+		);
+	});
+});

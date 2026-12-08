@@ -762,14 +762,18 @@ export async function applyMeetingMetaPatch(
 			before[key] = meeting[key as keyof typeof meeting];
 			after[key] = next[key];
 		}
-		await logActivity(tx, {
-			clubId: meeting.clubId,
-			actorMemberId: input.actorMemberId,
-			action: "meeting_edit",
-			targetType: "meeting",
-			targetId: input.meetingId,
-			detail: { before, after },
-		});
+		// A save that moved only the pair (the text beside it unchanged) has
+		// nothing to say in the feed, so it writes no entry.
+		if (logged.length > 0) {
+			await logActivity(tx, {
+				clubId: meeting.clubId,
+				actorMemberId: input.actorMemberId,
+				action: "meeting_edit",
+				targetType: "meeting",
+				targetId: input.meetingId,
+				detail: { before, after },
+			});
+		}
 	});
 
 	return { clubId: meeting.clubId };

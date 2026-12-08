@@ -28,6 +28,7 @@ import {
 	roleDefinitions,
 	roleSlots,
 	speeches,
+	venues,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -816,9 +817,13 @@ describe.skipIf(!hasTestDb)("Close to a level (#898)", () => {
 		// A cancelled meeting sooner than the real one is skipped.
 		await addUpcomingMeeting(seeded.clubId, 1, "cancelled");
 		const soonest = await addUpcomingMeeting(seeded.clubId, 3);
+		const [room4] = await testDb
+			.insert(venues)
+			.values({ clubId: seeded.clubId, name: "Room 4" })
+			.returning({ id: venues.id });
 		await testDb
 			.update(meetings)
-			.set({ location: "Room 4" })
+			.set({ location: "Room 4", venueId: room4?.id })
 			.where(eq(meetings.id, soonest.meetingId));
 		await addUpcomingMeeting(seeded.clubId, 10);
 
