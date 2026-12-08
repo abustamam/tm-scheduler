@@ -27,6 +27,7 @@ import {
 } from "./guest-rsvp-schemas";
 import { loadTmodMemberId } from "./meeting-authz-logic";
 import { isDeadlock } from "./pg-errors";
+import { loadVenueShort } from "./venue-logic";
 
 export interface GuestRsvpInput {
 	clubId: string;
@@ -96,7 +97,8 @@ export async function submitGuestRsvpLogic(
 					status: meetings.status,
 					scheduledAt: meetings.scheduledAt,
 					lengthMinutes: meetings.lengthMinutes,
-					location: meetings.location,
+					venueId: meetings.venueId,
+					room: meetings.room,
 					joinUrl: meetings.joinUrl,
 				})
 				.from(meetings)
@@ -115,12 +117,19 @@ export async function submitGuestRsvpLogic(
 				.select({
 					name: clubs.name,
 					timezone: clubs.timezone,
-					defaultLocation: clubs.defaultLocation,
+					defaultVenueId: clubs.defaultVenueId,
+					defaultRoom: clubs.defaultRoom,
 				})
 				.from(clubs)
 				.where(eq(clubs.id, input.clubId))
 				.limit(1);
 			if (!club) throw new Error("Club not found.");
+			// The meeting's own venue pair, else the club default's (#1702): a
+			// meeting with no venue falls back as it did with no location text.
+			const where = meeting.venueId
+				? { venueId: meeting.venueId, room: meeting.room }
+				: { venueId: club.defaultVenueId, room: club.defaultRoom };
+			const location = await loadVenueShort(tx, where);
 
 			// Retry identity FIRST (eng review D3): a hit returns that row's guest
 			// and creates nothing. The client never sends a guest id.
@@ -191,7 +200,7 @@ export async function submitGuestRsvpLogic(
 					clubName: club.name,
 					scheduledAt: meeting.scheduledAt,
 					timeZone: club.timezone,
-					location: meeting.location ?? club.defaultLocation ?? null,
+					location,
 					// Any meeting with a join link, hybrid included (#1444).
 					joinUrl: meeting.joinUrl ?? null,
 					toastmasterFirstName,

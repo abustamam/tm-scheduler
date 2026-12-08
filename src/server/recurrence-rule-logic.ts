@@ -28,6 +28,7 @@ import {
 	ensureScheduleToppedUp,
 	newMeetingDefaults,
 } from "./schedule-topup-logic";
+import { resolveVenueWriteKeeping } from "./venue-logic";
 
 /** The rule shape the CRUD accepts (pre-normalization). */
 export interface RecurrenceRuleInput {
@@ -145,7 +146,8 @@ export async function classifyMeetings(
 			id: meetings.id,
 			clubId: meetings.clubId,
 			lengthMinutes: meetings.lengthMinutes,
-			location: meetings.location,
+			venueId: meetings.venueId,
+			room: meetings.room,
 			joinUrl: meetings.joinUrl,
 			meetingNumber: meetings.meetingNumber,
 			status: meetings.status,
@@ -208,7 +210,8 @@ export async function classifyMeetings(
 		.select({
 			id: clubs.id,
 			defaultMeetingMinutes: clubs.defaultMeetingMinutes,
-			defaultLocation: clubs.defaultLocation,
+			defaultVenueId: clubs.defaultVenueId,
+			defaultRoom: clubs.defaultRoom,
 			defaultJoinUrl: clubs.defaultJoinUrl,
 		})
 		.from(clubs)
@@ -216,7 +219,8 @@ export async function classifyMeetings(
 	const ruleRows = await conn
 		.select({
 			clubId: clubMeetingRecurrence.clubId,
-			location: clubMeetingRecurrence.location,
+			venueId: clubMeetingRecurrence.venueId,
+			room: clubMeetingRecurrence.room,
 		})
 		.from(clubMeetingRecurrence)
 		.where(inArray(clubMeetingRecurrence.clubId, clubIds));
@@ -225,13 +229,15 @@ export async function classifyMeetings(
 	const defaultsDiffer = (m: (typeof rows)[number]): boolean => {
 		const club = clubById.get(m.clubId);
 		if (!club) return true; // unknown club: do not delete
+		const rule = ruleByClub.get(m.clubId);
 		const d = newMeetingDefaults(
-			{ location: ruleByClub.get(m.clubId)?.location ?? null },
+			{ venueId: rule?.venueId ?? null, room: rule?.room ?? null },
 			club,
 		);
 		return (
 			m.lengthMinutes !== d.lengthMinutes ||
-			m.location !== d.location ||
+			m.venueId !== d.venueId ||
+			m.room !== d.room ||
 			// The link is a per-meeting override only when it is set to something
 			// other than the club default (#1534). A null link predates the default
 			// (or the admin cleared it) and is untouched, like the default itself.
@@ -415,6 +421,16 @@ export async function saveRecurrenceRuleIn(
 	await lockRecurrenceRule(conn, clubId);
 	const existing = await getRecurrenceRule(clubId, conn);
 	const n = normalize(input);
+	// The rule's venue (#1702). The text the form round-trips keeps the stored
+	// pair, room included; anything else is typed text, so it goes through the
+	// resolver as an officer (the rule is an admin write) and the room is null.
+	const venue = await resolveVenueWriteKeeping(
+		conn,
+		clubId,
+		n.location,
+		"officer",
+		existing,
+	);
 	const values = {
 		mode: n.mode,
 		weekday: n.weekday,
@@ -422,7 +438,9 @@ export async function saveRecurrenceRuleIn(
 		anchorDate: n.anchorDate,
 		ordinals: n.ordinals,
 		timeOfDay: n.timeOfDay,
-		location: n.location,
+		location: venue.location,
+		venueId: venue.venueId,
+		room: venue.room,
 		keepAhead: n.keepAhead,
 		enabled: n.enabled,
 	};

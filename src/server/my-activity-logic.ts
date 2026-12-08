@@ -36,9 +36,11 @@ import {
 	roleDefinitions,
 	roleSlots,
 	speeches,
+	venues,
 } from "#/db/schema";
 import { compareSpeechLogRows } from "#/lib/past-speech";
 import { userMemberIds } from "./person-identity-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 /**
  * One HELD evaluator of a speech (#681). Member or guest: an evaluator slot is
@@ -419,7 +421,7 @@ export async function loadMyCommitments(userId: string) {
 	const evaluatedProject = alias(pathwaysProjects, "evaluated_project");
 	const ownProject = alias(pathwaysProjects, "own_project");
 
-	return (
+	const rows = await (
 		db
 			.select({
 				slotId: roleSlots.id,
@@ -428,7 +430,8 @@ export async function loadMyCommitments(userId: string) {
 				scheduledAt: meetings.scheduledAt,
 				lengthMinutes: meetings.lengthMinutes,
 				theme: meetings.theme,
-				location: meetings.location,
+				room: meetings.room,
+				...VENUE_JOIN_COLUMNS,
 				clubName: clubs.name,
 				// The cover sheet's link (#1439) is built from the slug; a column of a
 				// table this statement already joins, so it stays ONE statement.
@@ -461,6 +464,7 @@ export async function loadMyCommitments(userId: string) {
 			.from(roleSlots)
 			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
 			.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+			.leftJoin(venues, eq(venues.id, meetings.venueId))
 			.innerJoin(
 				roleDefinitions,
 				eq(roleDefinitions.id, roleSlots.roleDefinitionId),
@@ -485,4 +489,8 @@ export async function loadMyCommitments(userId: string) {
 			// wrong Release click happens.
 			.orderBy(asc(meetings.scheduledAt), asc(roleSlots.id))
 	);
+	return rows.map(({ room, venueName, venueAddress, ...r }) => ({
+		...r,
+		location: joinedLocation({ venueName, venueAddress, room }),
+	}));
 }

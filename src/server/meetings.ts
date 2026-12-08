@@ -10,6 +10,7 @@ import {
 	roleDefinitions,
 	roleSlots,
 	speeches,
+	venues,
 } from "#/db/schema";
 import { resolveEvaluatorLinks } from "#/lib/agenda";
 import { isDigitalVotingOn } from "#/lib/digital-voting";
@@ -91,6 +92,7 @@ import { currentOfficersForClub } from "./officer-terms-logic";
 import { loadPastMeetings } from "./past-meetings-logic";
 import { listRoleDefinitions } from "./role-definitions-logic";
 import { indexRoleRecency, loadRoleRecency } from "./role-recency-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 const uuid = z.string().uuid();
 
@@ -210,12 +212,27 @@ async function loadMeetingDetail(
 	// and `vote.tsx`'s own four-field projection. Adding a column here adds it
 	// to every payload; it reaches an in-room artifact only if someone puts it
 	// in `IN_ROOM_MEETING_FIELDS` on purpose.
-	const meeting = await db.query.meetings.findFirst({
+	const found = await db.query.meetings.findFirst({
 		where: eq(meetings.id, meetingId),
 	});
-	if (!meeting) {
+	if (!found) {
 		throw new Error("Meeting not found.");
 	}
+	// `location` is the short venue label (#1702), read through the venue the
+	// meeting points at under the same field name, so every consumer and
+	// allowlist is unchanged. The address is NOT carried (#1704 adds it).
+	const [venueRow] = found.venueId
+		? await db
+				.select({ venueName: venues.name, venueAddress: venues.address })
+				.from(venues)
+				.where(eq(venues.id, found.venueId))
+		: [];
+	const meeting = {
+		...found,
+		location: venueRow
+			? joinedLocation({ ...venueRow, room: found.room })
+			: null,
+	};
 
 	// canManage: only resolve when a session user is present; else false. A real
 	// admin OR a superadmin with an active read_write impersonation session (#246)
@@ -784,7 +801,8 @@ export const listMemberCommitments = createServerFn({ method: "GET" })
 				scheduledAt: meetings.scheduledAt,
 				lengthMinutes: meetings.lengthMinutes,
 				theme: meetings.theme,
-				location: meetings.location,
+				room: meetings.room,
+				...VENUE_JOIN_COLUMNS,
 				clubName: clubs.name,
 				timezone: clubs.timezone,
 				roleName: roleDefinitions.name,
@@ -802,6 +820,7 @@ export const listMemberCommitments = createServerFn({ method: "GET" })
 			.from(roleSlots)
 			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
 			.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+			.leftJoin(venues, eq(venues.id, meetings.venueId))
 			.innerJoin(
 				roleDefinitions,
 				eq(roleDefinitions.id, roleSlots.roleDefinitionId),
@@ -833,8 +852,9 @@ export const listMemberCommitments = createServerFn({ method: "GET" })
 					timezone,
 				)
 			: keyOfFrom(new Map());
-		return rows.map((r) => ({
+		return rows.map(({ room, venueName, venueAddress, ...r }) => ({
 			...r,
+			location: joinedLocation({ venueName, venueAddress, room }),
 			urlKey: keys(r.meetingId),
 		}));
 	});

@@ -20,7 +20,7 @@
 // meeting's stored one, else resolved by the shared rule (one club read).
 import { and, asc, eq, gte, ne } from "drizzle-orm";
 import { db } from "#/db";
-import { meetings } from "#/db/schema";
+import { meetings, venues } from "#/db/schema";
 import {
 	type NextMeetingSummary,
 	summarizeRoles,
@@ -28,6 +28,7 @@ import {
 import { resolveMeetingNumber } from "./meeting-number-logic";
 import { loadMeetingSlots } from "./meeting-slots-logic";
 import { resolveMeetingUrlKey } from "./meeting-url-key-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 /** The summary as the server builds it: `scheduledAt` is still a `Date`. */
 export type LoadedNextMeeting = NextMeetingSummary & { scheduledAt: Date };
@@ -54,11 +55,13 @@ export async function loadNextMeetingSummary(
 		.select({
 			id: meetings.id,
 			scheduledAt: meetings.scheduledAt,
-			location: meetings.location,
+			room: meetings.room,
+			...VENUE_JOIN_COLUMNS,
 			theme: meetings.theme,
 			meetingNumber: meetings.meetingNumber,
 		})
 		.from(meetings)
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
 		.where(
 			and(
 				eq(meetings.clubId, current.clubId),
@@ -82,7 +85,7 @@ export async function loadNextMeetingSummary(
 	return {
 		scheduledAt: next.scheduledAt,
 		// Raw: `nextMeetingSlide` owns the display trim.
-		location: next.location,
+		location: joinedLocation(next),
 		theme: next.theme,
 		meetingNumber: next.meetingNumber ?? (await resolveMeetingNumber(next.id)),
 		urlKey,

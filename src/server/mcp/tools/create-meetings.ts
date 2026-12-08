@@ -32,6 +32,7 @@ import { MAX_BATCH } from "#/lib/meeting-recurrence";
 import { logActivity } from "#/server/activity";
 import { applyBatchCreateMeetings } from "#/server/batch-meetings-logic";
 import { lockClubForWrite } from "#/server/club-write-lock";
+import { VenueValidationError } from "#/server/venue-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";
@@ -260,11 +261,18 @@ export const createMeetingsTool: McpToolDefinition = {
 			if (wanted.length === 0) return { plan, created: [], lost: [] };
 
 			const walls = wanted.map((l) => `${l.date}T${l.time}`);
+			// The location is resolved to a venue by the batch (#1702); text past the
+			// venue name's cap is a validation error, not a server error.
 			const batch = await applyBatchCreateMeetings({
 				clubId: club.clubId,
 				wallTimes: walls,
 				location,
 				tx,
+			}).catch((err: unknown) => {
+				if (err instanceof VenueValidationError) {
+					throw new McpError("VALIDATION", err.message);
+				}
+				throw err;
 			});
 			const created = batch.created;
 			for (const row of created) {

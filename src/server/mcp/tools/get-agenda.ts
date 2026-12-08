@@ -46,6 +46,7 @@ import { readAgendaSnapshot } from "#/server/meeting-agenda-edit-logic";
 import { resolveMeetingNumber } from "#/server/meeting-number-logic";
 import { loadMeetingSlots } from "#/server/meeting-slots-logic";
 import { resolveMeetingUrlKey } from "#/server/meeting-url-key-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "#/server/venue-logic";
 import {
 	AWARD_CATEGORIES,
 	type AwardCategory,
@@ -119,7 +120,8 @@ export const getAgendaTool: McpToolDefinition = {
 				tableTopicsNotes: meetings.tableTopicsNotes,
 				wodDefinition: meetings.wodDefinition,
 				wodExample: meetings.wodExample,
-				location: meetings.location,
+				room: meetings.room,
+				...VENUE_JOIN_COLUMNS,
 				// Read ONLY to decide whether the meeting has a call link, through
 				// `normalizePresentationUrl` like the meeting page does; the value is
 				// never returned.
@@ -128,6 +130,7 @@ export const getAgendaTool: McpToolDefinition = {
 			})
 			.from(meetings)
 			.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+			.leftJoin(venues, eq(venues.id, meetings.venueId))
 			.where(eq(meetings.id, args.meetingId))
 			.limit(1);
 		// Unreachable: authorization above resolved this meeting's club. Fail
@@ -166,7 +169,7 @@ export const getAgendaTool: McpToolDefinition = {
 			// write tools will refuse.
 			locked: isMeetingLocked(meeting.status),
 			theme: meeting.theme,
-			location: meeting.location,
+			location: joinedLocation(meeting),
 			// The page to paste in the call chat (#1690). Null when there is no call
 			// to paste it in, or the meeting is cancelled.
 			guestBookUrl: hasMeetingGuestLink(meeting.joinUrl, meeting.status)

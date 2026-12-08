@@ -68,6 +68,7 @@ import {
 import { applyPendingPlanLocked } from "#/server/mcp-pending-apply";
 import { insertMeetingWithSlots } from "#/server/meeting-create-logic";
 import { applyMeetingMetaPatch } from "#/server/meetings-logic";
+import { resolveVenueWrite, venueWriteValues } from "#/server/venue-logic";
 
 export interface ApplyAgendaPlanInput {
 	pendingId: string;
@@ -210,6 +211,22 @@ export async function applyAgendaPlan(
 
 			for (const line of fresh.lines) {
 				if (line.action === "create") {
+					// The venue (#1702). An entry that named no location carries the
+					// inherited pair and copies it as it is, room included; typed text
+					// goes through the one resolver as an officer (a confirmed plan is
+					// an admin's write), and blank is no venue. The old text column
+					// is written beside the pair until #1706.
+					const venue = line.venueId
+						? await venueWriteValues(tx, {
+								venueId: line.venueId,
+								room: line.room,
+							})
+						: await resolveVenueWrite(
+								tx,
+								input.club.clubId,
+								line.location,
+								"officer",
+							);
 					const meetingId = await insertMeetingWithSlots(
 						tx,
 						{
@@ -222,7 +239,9 @@ export async function applyAgendaPlan(
 							// club default, the same source `applyBatchCreateMeetings`
 							// uses.
 							lengthMinutes: defaultMeetingMinutes,
-							location: line.location,
+							location: venue.location,
+							venueId: venue.venueId,
+							room: venue.room,
 							// Copy-at-insert from the club default too (#1534).
 							joinUrl: defaultJoinUrl,
 							// ONE insert carrying the meta (AC7). An insert-then-patch

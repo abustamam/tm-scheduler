@@ -15,11 +15,18 @@
 // `src/lib/meeting-lifecycle.ts`.
 import { and, asc, desc, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import { db } from "#/db";
-import { clubs, meetingAttendance, meetings, roleSlots } from "#/db/schema";
+import {
+	clubs,
+	meetingAttendance,
+	meetings,
+	roleSlots,
+	venues,
+} from "#/db/schema";
 import { deriveMeetingNumber } from "#/lib/meeting-number";
 import { urlKeysForMeetings } from "#/lib/meeting-url";
 import { isReadableClub } from "./club-readable-logic";
 import { keyOfFrom } from "./meeting-url-key-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "./venue-logic";
 
 /** Default rows per archive page. The route passes its own `limit`; this is the
  *  fallback for callers (e.g. the nav strip) that just want "a few". */
@@ -120,12 +127,14 @@ export async function loadPastMeetings(input: {
 			id: meetings.id,
 			scheduledAt: meetings.scheduledAt,
 			theme: meetings.theme,
-			location: meetings.location,
+			room: meetings.room,
+			...VENUE_JOIN_COLUMNS,
 			status: meetings.status,
 			openSlots: sql<number>`count(*) filter (where ${roleSlots.status} = 'open')::int`,
 			totalSlots: sql<number>`count(${roleSlots.id})::int`,
 		})
 		.from(meetings)
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
 		.leftJoin(roleSlots, eq(roleSlots.meetingId, meetings.id))
 		.where(
 			and(
@@ -135,7 +144,7 @@ export async function loadPastMeetings(input: {
 				ne(meetings.status, "cancelled"),
 			),
 		)
-		.groupBy(meetings.id)
+		.groupBy(meetings.id, venues.id)
 		.orderBy(
 			input.after ? asc(meetings.scheduledAt) : desc(meetings.scheduledAt),
 		)
@@ -189,7 +198,7 @@ export async function loadPastMeetings(input: {
 			id: m.id,
 			scheduledAt: m.scheduledAt,
 			theme: m.theme,
-			location: m.location,
+			location: joinedLocation(m),
 			// The `ne(status, 'cancelled')` filter above narrows this at runtime;
 			// the enum type still includes it.
 			status: m.status as "scheduled" | "completed",

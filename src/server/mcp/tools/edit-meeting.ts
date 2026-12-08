@@ -50,6 +50,7 @@ import {
 	applyWodAndTableTopicsUpdate,
 } from "#/server/meetings-logic";
 import { isUniqueViolation } from "#/server/pg-errors";
+import { loadVenueShort, VenueValidationError } from "#/server/venue-logic";
 import {
 	authorizeDelegateForMeeting,
 	type DelegateCapability,
@@ -200,6 +201,12 @@ async function buildPlan(
 		throw new McpError("LOCKED", MEETING_NOT_EDITABLE_MESSAGE);
 	}
 
+	// The location the meeting shows is its venue's short label (#1702), so the
+	// plan compares what was sent with THAT, not the legacy text column.
+	const currentLocation = await loadVenueShort(conn, {
+		venueId: meeting.venueId,
+		room: meeting.room,
+	});
 	const changes: EditPlan["changes"] = {};
 	const unchanged: Field[] = [];
 	const blocking: FieldBlocking[] = [];
@@ -214,7 +221,9 @@ async function buildPlan(
 			});
 		}
 		const to = normalize(field, sent);
-		const from = (meeting[field] ?? null) as Value;
+		const from = (
+			field === "location" ? currentLocation : (meeting[field] ?? null)
+		) as Value;
 		if (to === from) unchanged.push(field);
 		else changes[field] = { from, to };
 	}
@@ -420,6 +429,10 @@ export const editMeetingTool: McpToolDefinition = {
 		} catch (err) {
 			if (isUniqueViolation(err)) {
 				throw new McpError("VALIDATION", MEETING_NUMBER_TAKEN_MESSAGE);
+			}
+			// A Toastmaster's location that names no active venue (#1702).
+			if (err instanceof VenueValidationError) {
+				throw new McpError("VALIDATION", err.message);
 			}
 			throw err;
 		}

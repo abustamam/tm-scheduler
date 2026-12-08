@@ -58,7 +58,7 @@
 
 import { asc, eq } from "drizzle-orm";
 import type { db } from "#/db";
-import { clubMeetingRecurrence, clubs, meetings } from "#/db/schema";
+import { clubMeetingRecurrence, clubs, meetings, venues } from "#/db/schema";
 import {
 	type AgendaCreateMeta,
 	type AgendaEntry,
@@ -76,7 +76,7 @@ import {
 	type Weekday,
 } from "#/lib/club-local-date";
 import { utcToZonedWallTime } from "#/lib/datetime";
-import { effectiveLocation } from "#/lib/effective-location";
+import { effectiveVenue, venueShort } from "#/lib/venue";
 import { planHash } from "#/lib/mcp-plan";
 import {
 	isMeetingCancelled,
@@ -89,6 +89,11 @@ import {
 import { deriveMeetingNumber } from "#/lib/meeting-number";
 import { UPSERT_AGENDAS_TOOL } from "#/lib/pending-plan";
 import { type McpBlockingItem, McpError } from "#/server/mcp/errors";
+import {
+	joinedLocation,
+	loadVenueNames,
+	VENUE_JOIN_COLUMNS,
+} from "#/server/venue-logic";
 
 type Conn =
 	| typeof db
@@ -121,7 +126,19 @@ export interface AgendaCreateLine extends AgendaLineBase {
 	action: "create";
 	/** Club-local `HH:MM` the meeting would start at. */
 	time: string;
+	/**
+	 * The location text: the entry's own, or the short label of the inherited
+	 * venue when the entry said nothing, or null.
+	 */
 	location: string | null;
+	/**
+	 * The venue pair an entry that said nothing about location INHERITS from the
+	 * schedule, else the club default (#1702). Copied as it is, room included,
+	 * and never run through the text resolver. Null/null when the entry typed a
+	 * location (the apply resolves that text) or the club has no venue.
+	 */
+	venueId: string | null;
+	room: string | null;
 	meta: AgendaCreateMeta;
 }
 
@@ -241,14 +258,16 @@ export async function plan(
 	const [clubRow] = await conn
 		.select({
 			defaultMeetingMinutes: clubs.defaultMeetingMinutes,
-			defaultLocation: clubs.defaultLocation,
+			defaultVenueId: clubs.defaultVenueId,
+			defaultRoom: clubs.defaultRoom,
 			defaultJoinUrl: clubs.defaultJoinUrl,
 			// `enabled` is deliberately NOT read. A DISABLED rule still supplies a
 			// time and a weekday — see below — so selecting it would be a column
 			// nothing branches on.
 			ruleWeekday: clubMeetingRecurrence.weekday,
 			ruleTimeOfDay: clubMeetingRecurrence.timeOfDay,
-			ruleLocation: clubMeetingRecurrence.location,
+			ruleVenueId: clubMeetingRecurrence.venueId,
+			ruleRoom: clubMeetingRecurrence.room,
 		})
 		.from(clubs)
 		.leftJoin(clubMeetingRecurrence, eq(clubMeetingRecurrence.clubId, clubs.id))
@@ -271,8 +290,18 @@ export async function plan(
 			: {
 					weekday: clubRow.ruleWeekday,
 					timeOfDay: clubRow.ruleTimeOfDay,
-					location: clubRow.ruleLocation,
 				};
+	// What an entry that names no location inherits: the schedule's pair when it
+	// has a venue, else the club default's (#1702). Never mixed.
+	const inherited = effectiveVenue(
+		{ venueId: clubRow.ruleVenueId, room: clubRow.ruleRoom },
+		{ venueId: clubRow.defaultVenueId, room: clubRow.defaultRoom },
+	);
+	const inheritedNames = await loadVenueNames(conn, [inherited.venueId]);
+	const inheritedLabel = venueShort(
+		inherited.venueId ? (inheritedNames.get(inherited.venueId) ?? null) : null,
+		inherited.room,
+	);
 
 	const spine: MeetingRow[] = await conn
 		.select({
@@ -284,11 +313,19 @@ export async function plan(
 			wordOfTheDay: meetings.wordOfTheDay,
 			wodDefinition: meetings.wodDefinition,
 			wodExample: meetings.wodExample,
-			location: meetings.location,
+			room: meetings.room,
+			...VENUE_JOIN_COLUMNS,
 		})
 		.from(meetings)
+		.leftJoin(venues, eq(venues.id, meetings.venueId))
 		.where(eq(meetings.clubId, club.clubId))
-		.orderBy(asc(meetings.scheduledAt));
+		.orderBy(asc(meetings.scheduledAt))
+		.then((rows) =>
+			rows.map(({ room, venueName, venueAddress, ...m }) => ({
+				...m,
+				location: joinedLocation({ venueName, venueAddress, room }),
+			})),
+		);
 
 	// ONE grouping pass over the club, not one lookup per requested date. This is
 	// what makes 52 dates cost what one costs.
@@ -350,10 +387,9 @@ export async function plan(
 				// An entry that says nothing about location inherits the club's
 				// standing one, matching `ensureScheduleToppedUp`; an entry that
 				// explicitly clears it gets null.
-				location:
-					location === undefined
-						? effectiveLocation(rule?.location, clubRow.defaultLocation)
-						: location,
+				location: location === undefined ? inheritedLabel : location,
+				venueId: location === undefined ? inherited.venueId : null,
+				room: location === undefined ? inherited.room : null,
 				meta: agendaCreateMeta(entry),
 			});
 			continue;
