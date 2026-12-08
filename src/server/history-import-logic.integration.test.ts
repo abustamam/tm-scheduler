@@ -35,6 +35,7 @@ import {
 	speechRequests,
 	tableTopicsSpeakers,
 	user,
+	venues,
 } from "#/db/schema";
 import type {
 	EasySpeakBundleV1,
@@ -1063,6 +1064,66 @@ describe.skipIf(!hasTestDb)("Easy-Speak history import (#1051)", () => {
 		expect(await slotsOf(existing)).toBe(14);
 		expect(report.reconciled).toBe(true);
 		expect(report.meetings.applied).toBe(1);
+	});
+
+	// protects=the fill-blank update of an adopted completed meeting resolves `pm.venue` as an officer: an unknown name mints a club venue, the meeting gets the pair and the old column;
+	// fails_when=the site writes only the old `location`, or leaves venue_id null, or skips the resolver;
+	// no_claim=a meeting that already has a venue (it keeps it, room included).
+	it("a fill-blank update resolves the imported venue as an officer (#1702)", async () => {
+		const existing = await seedMeetingAt(FIRST_AT, "completed");
+		const stored = await upload();
+		const { resolutions } = await resolveAll(stored.importId);
+		await apply(stored.importId, resolutions);
+		const vs = await testDb
+			.select({ id: venues.id, name: venues.name })
+			.from(venues)
+			.where(eq(venues.clubId, seed.clubId));
+		expect(vs.map((v) => v.name)).toEqual(["Fixture Hall"]);
+		const [row] = await testDb
+			.select({
+				location: meetings.location,
+				venueId: meetings.venueId,
+				room: meetings.room,
+			})
+			.from(meetings)
+			.where(eq(meetings.id, existing));
+		expect(row).toEqual({
+			location: "Fixture Hall",
+			venueId: vs[0]?.id,
+			room: null,
+		});
+	});
+
+	// protects=a completed meeting created by the import resolves `pm.venue` as an officer and stores the pair and the old column, reusing the venue across meetings;
+	// fails_when=the insert writes only `location`, or each meeting mints its own venue;
+	// no_claim=the matched-slot insert for an upcoming meeting (its own test).
+	it("a completed-meeting insert resolves the imported venue as an officer (#1702)", async () => {
+		const stored = await upload();
+		const { resolutions } = await resolveAll(stored.importId);
+		await apply(stored.importId, resolutions);
+		const vs = await testDb
+			.select({ id: venues.id, name: venues.name })
+			.from(venues)
+			.where(eq(venues.clubId, seed.clubId));
+		expect(vs.map((v) => v.name)).toEqual(["Fixture Hall"]);
+		const [row] = await testDb
+			.select({
+				location: meetings.location,
+				venueId: meetings.venueId,
+				status: meetings.status,
+			})
+			.from(meetings)
+			.where(
+				and(
+					eq(meetings.clubId, seed.clubId),
+					eq(meetings.scheduledAt, FIRST_AT),
+				),
+			);
+		expect(row).toEqual({
+			location: "Fixture Hall",
+			venueId: vs[0]?.id,
+			status: "completed",
+		});
 	});
 
 	it.each([
@@ -3551,6 +3612,107 @@ EXECUTE FUNCTION zz_claim_slot()`),
 			expect(
 				report.notImported.some((r) => r.sourceIds?.includes("1473488")),
 			).toBe(true);
+		});
+
+		// protects=the matched-slot insert of an upcoming meeting resolves `pm.venue` as an officer, and with none falls back to the club default's venue AND room as they are;
+		// fails_when=the text path writes only `location`, the fallback drops the room or the venue, or reads the old default_location;
+		// no_claim=the fill-blank update of an existing meeting (the next test).
+		it("a matched-slot insert resolves the venue, else copies the club default pair (#1702)", async () => {
+			const [dv] = await testDb
+				.insert(venues)
+				.values({ clubId: seed.clubId, name: "Club Default Hall" })
+				.returning({ id: venues.id });
+			await testDb
+				.update(clubs)
+				.set({ defaultVenueId: dv?.id, defaultRoom: "Rm 2" })
+				.where(eq(clubs.id, seed.clubId));
+			const stored = await upload(upcomingText());
+			const { resolutions } = await resolveAll(stored.importId);
+			await applyUp(stored.importId, resolutions);
+			const rows = await testDb
+				.select({
+					at: meetings.scheduledAt,
+					location: meetings.location,
+					venueId: meetings.venueId,
+					room: meetings.room,
+				})
+				.from(meetings)
+				.where(
+					and(
+						eq(meetings.clubId, seed.clubId),
+						inArray(meetings.scheduledAt, [
+							new Date("2026-10-14T02:00:00.000Z"),
+							new Date("2026-10-28T02:00:00.000Z"),
+						]),
+					),
+				);
+			const hall = await testDb
+				.select({ id: venues.id })
+				.from(venues)
+				.where(
+					and(eq(venues.clubId, seed.clubId), eq(venues.name, "Fixture Hall")),
+				);
+			expect(hall).toHaveLength(1);
+			const at13 = rows.find((r) => r.at.toISOString() === "2026-10-14T02:00:00.000Z");
+			const at27 = rows.find((r) => r.at.toISOString() === "2026-10-28T02:00:00.000Z");
+			// 644360 carries "Fixture Hall": the resolver's venue, no room.
+			expect(at13).toMatchObject({
+				location: "Fixture Hall",
+				venueId: hall[0]?.id,
+				room: null,
+			});
+			// 644363 carries none: the club default's pair, room included.
+			expect(at27).toMatchObject({
+				location: "Club Default Hall · Rm 2",
+				venueId: dv?.id,
+				room: "Rm 2",
+			});
+		});
+
+		// protects=the upcoming fill-blank update resolves `pm.venue` as an officer for a meeting with no venue and leaves one that has a venue alone;
+		// fails_when=the coalesce site writes only `location`, or overwrites a meeting's venue;
+		// no_claim=the room of a meeting that keeps its venue.
+		it("a fill-blank update fills a blank venue and keeps a set one (#1702)", async () => {
+			const blank = await seedMeetingAt(MORNING_13, "scheduled");
+			const [kept] = await testDb
+				.insert(venues)
+				.values({ clubId: seed.clubId, name: "Kept Hall" })
+				.returning({ id: venues.id });
+			const setId = await seedMeetingAt(MORNING_27, "scheduled");
+			await testDb
+				.update(meetings)
+				.set({ venueId: kept?.id, room: "Rm 9", location: "Kept Hall · Rm 9" })
+				.where(eq(meetings.id, setId));
+			const stored = await upload(upcomingText());
+			const { resolutions } = await resolveAll(stored.importId);
+			await applyUp(stored.importId, resolutions);
+			const read = async (id: string) => {
+				const [r] = await testDb
+					.select({
+						location: meetings.location,
+						venueId: meetings.venueId,
+						room: meetings.room,
+					})
+					.from(meetings)
+					.where(eq(meetings.id, id));
+				return r;
+			};
+			const [hall] = await testDb
+				.select({ id: venues.id })
+				.from(venues)
+				.where(
+					and(eq(venues.clubId, seed.clubId), eq(venues.name, "Fixture Hall")),
+				);
+			expect(await read(blank)).toEqual({
+				location: "Fixture Hall",
+				venueId: hall?.id,
+				room: null,
+			});
+			expect(await read(setId)).toEqual({
+				location: "Kept Hall · Rm 9",
+				venueId: kept?.id,
+				room: "Rm 9",
+			});
 		});
 
 		// protects=with a club default agenda a created meeting carries a copy of it (template_id set) and exactly the slots the preview promised, a Joke Master among them, and a change of the default after the preview is a changed plan;
