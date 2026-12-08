@@ -751,16 +751,24 @@ export async function applyMeetingMetaPatch(
 		// `before` mirrors `after` key for key, and both name only what actually
 		// MOVED (unchanged keys were dropped above) — so the entry reads as the
 		// diff it is rather than eleven columns of which two changed.
+		//
+		// The venue pair (#1702) moves with the `location` text beside it and is
+		// not named in the entry: the activity feed reads the text, and an id
+		// would only be noise there. The entry keeps the shape it always had.
+		const logged = changed.filter((k) => k !== "venueId" && k !== "room");
 		const before: Record<string, unknown> = {};
-		for (const key of changed)
+		const after: Record<string, unknown> = {};
+		for (const key of logged) {
 			before[key] = meeting[key as keyof typeof meeting];
+			after[key] = next[key];
+		}
 		await logActivity(tx, {
 			clubId: meeting.clubId,
 			actorMemberId: input.actorMemberId,
 			action: "meeting_edit",
 			targetType: "meeting",
 			targetId: input.meetingId,
-			detail: { before, after: next },
+			detail: { before, after },
 		});
 	});
 

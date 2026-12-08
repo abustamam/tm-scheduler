@@ -26,6 +26,7 @@ import {
 	roleDefinitions,
 	roleSlots,
 	user,
+	venues,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -196,6 +197,8 @@ describe.skipIf(!hasTestDb)("edit_meeting (#1574)", () => {
 
 	beforeEach(async () => {
 		seed = await seedClub();
+		// A Toastmaster may only PICK a venue (#1702), so the club has "Room 9".
+		await testDb.insert(venues).values({ clubId: seed.clubId, name: "Room 9" });
 		await testDb
 			.update(meetings)
 			.set({ theme: "Old theme", notes: "Old notes", wodDefinition: "old def" })
@@ -318,6 +321,30 @@ describe.skipIf(!hasTestDb)("edit_meeting (#1574)", () => {
 		expect(after.theme).toBe("Old theme");
 		expect(after.meetingNumber).toBeNull();
 		expect(await edits()).toHaveLength(0);
+	});
+
+	// protects=a Toastmaster's location that names no venue of the club is refused
+	//   as VALIDATION and writes nothing, while an officer's same text creates one;
+	// fails_when=the TMOD branch mints a venue, or the error escapes as a 500;
+	// no_claim=the wording of the message (the resolver suite pins the list).
+	it("a Toastmaster cannot mint a venue; an officer can (#1702)", async () => {
+		const input = { location: "Somewhere new" };
+		const p = await preview(input, "toastmaster");
+		const r = await outcome(
+			call({ ...input, planHash: p.planHash }, "toastmaster"),
+		);
+		expect(r).toMatchObject({ ok: false, code: "VALIDATION" });
+		expect((await row()).location).toBeNull();
+		expect(
+			await testDb
+				.select()
+				.from(venues)
+				.where(eq(venues.name, "Somewhere new")),
+		).toHaveLength(0);
+		await apply(input, "officer");
+		const after = await row();
+		expect(after.location).toBe("Somewhere new");
+		expect(after.venueId).not.toBeNull();
 	});
 
 	it("a Grammarian mixing word and theme writes neither", async () => {

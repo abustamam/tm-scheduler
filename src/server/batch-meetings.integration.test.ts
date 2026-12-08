@@ -52,6 +52,7 @@ const {
 	listClubMeetingDates,
 } = await import("./batch-meetings-logic");
 const { getMeetingFormDefaults } = await import("./batch-meetings");
+const { resolveVenueWrite } = await import("./venue-logic");
 
 const TZ = "America/Chicago";
 
@@ -199,9 +200,21 @@ describe.skipIf(!hasTestDb)("getMeetingFormDefaults (#1086)", () => {
 
 	beforeEach(async () => {
 		club = await seedClub();
+		// The club default is a venue pair now (#1702).
+		const room4 = await resolveVenueWrite(
+			testDb,
+			club.clubId,
+			"Room 4",
+			"officer",
+		);
 		await testDb
 			.update(clubs)
-			.set({ timezone: TZ, defaultLocation: "Room 4" })
+			.set({
+				timezone: TZ,
+				defaultLocation: room4.location,
+				defaultVenueId: room4.venueId,
+				defaultRoom: room4.room,
+			})
 			.where(eq(clubs.id, club.clubId));
 		await testDb.delete(meetings).where(eq(meetings.clubId, club.clubId));
 	});
@@ -224,7 +237,7 @@ describe.skipIf(!hasTestDb)("getMeetingFormDefaults (#1086)", () => {
 			weekday: 4,
 			ordinals: ["2", "4"],
 			timeOfDay: "18:45",
-			location: "Library",
+			...(await resolveVenueWrite(testDb, club.clubId, "Library", "officer")),
 			enabled: false,
 		});
 		await seedMeeting("2026-12-10T18:45", "cancelled");

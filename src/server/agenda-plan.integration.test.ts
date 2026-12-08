@@ -29,6 +29,7 @@ vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 const { plan, agendaPlanHash, agendaPlanSummary } = await import(
 	"#/server/agenda-plan"
 );
+const { resolveVenueWrite } = await import("#/server/venue-logic");
 
 /** Fixed calendar dates, so nothing here moves with the wall clock. */
 const TUESDAY = "2027-03-02";
@@ -59,6 +60,19 @@ describe.skipIf(!hasTestDb)("the agenda planner", () => {
 		return row.id;
 	}
 
+	/** The club default as a venue pair (#1702), as the settings save writes it. */
+	async function setClubDefaultRoom4() {
+		const v = await resolveVenueWrite(testDb, seed.clubId, "Room 4", "officer");
+		await testDb
+			.update(clubs)
+			.set({
+				defaultLocation: v.location,
+				defaultVenueId: v.venueId,
+				defaultRoom: v.room,
+			})
+			.where(eq(clubs.id, seed.clubId));
+	}
+
 	/** Give the club a standing Tuesday-19:00 rule. */
 	async function seedRule(enabled = true) {
 		await testDb.insert(clubMeetingRecurrence).values({
@@ -68,7 +82,13 @@ describe.skipIf(!hasTestDb)("the agenda planner", () => {
 			intervalWeeks: 1,
 			anchorDate: TUESDAY,
 			timeOfDay: "19:00",
-			location: "The usual hall",
+			// The location is a venue pair now (#1702).
+			...(await resolveVenueWrite(
+				testDb,
+				seed.clubId,
+				"The usual hall",
+				"officer",
+			)),
 			enabled,
 		});
 	}
@@ -150,10 +170,7 @@ describe.skipIf(!hasTestDb)("the agenda planner", () => {
 		});
 
 		it("an entry with no location inherits the club default when the rule has none (#1086)", async () => {
-			await testDb
-				.update(clubs)
-				.set({ defaultLocation: "Room 4" })
-				.where(eq(clubs.id, seed.clubId));
+			await setClubDefaultRoom4();
 			const { plan: p } = await plan(testDb, club, [
 				{ date: TUESDAY, time: "19:00" },
 			]);
@@ -163,10 +180,7 @@ describe.skipIf(!hasTestDb)("the agenda planner", () => {
 		});
 
 		it("an explicit null location stays none even with a club default (#1086)", async () => {
-			await testDb
-				.update(clubs)
-				.set({ defaultLocation: "Room 4" })
-				.where(eq(clubs.id, seed.clubId));
+			await setClubDefaultRoom4();
 			const { plan: p } = await plan(testDb, club, [
 				{ date: TUESDAY, time: "19:00", location: null },
 			]);

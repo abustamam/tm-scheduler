@@ -28,6 +28,7 @@ import {
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
 const { ensureScheduleToppedUp } = await import("./schedule-topup-logic");
+const { resolveVenueWrite } = await import("./venue-logic");
 
 const TZ = "America/Chicago";
 // A Monday noon UTC — deterministic "now" so occurrence dates are stable.
@@ -47,6 +48,13 @@ async function seedWeeklyRule(
 	clubId: string,
 	overrides: Partial<typeof clubMeetingRecurrence.$inferInsert> = {},
 ) {
+	// The location is a venue pair now (#1702): resolve the text as an officer.
+	const venue = await resolveVenueWrite(
+		testDb,
+		clubId,
+		"location" in overrides ? overrides.location : "Main Hall",
+		"officer",
+	);
 	await testDb.insert(clubMeetingRecurrence).values({
 		clubId,
 		mode: "interval",
@@ -56,8 +64,8 @@ async function seedWeeklyRule(
 		timeOfDay: "18:45",
 		keepAhead: 4,
 		enabled: true,
-		location: "Main Hall",
 		...overrides,
+		...venue,
 	});
 }
 
@@ -243,9 +251,19 @@ describe.skipIf(!hasTestDb)("ensureScheduleToppedUp (#190)", () => {
 
 	it("falls back to the club default location when the rule has none (#1086)", async () => {
 		await clearMeetings(club.clubId);
+		const room4 = await resolveVenueWrite(
+			testDb,
+			club.clubId,
+			"Room 4",
+			"officer",
+		);
 		await testDb
 			.update(clubs)
-			.set({ defaultLocation: "Room 4" })
+			.set({
+				defaultLocation: room4.location,
+				defaultVenueId: room4.venueId,
+				defaultRoom: room4.room,
+			})
 			.where(eq(clubs.id, club.clubId));
 		await seedWeeklyRule(club.clubId, { location: null });
 		await ensureScheduleToppedUp(club.clubId, NOW);
