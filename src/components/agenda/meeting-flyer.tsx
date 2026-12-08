@@ -156,6 +156,18 @@ export function MeetingFlyerLetter({
 								{content.location}
 							</div>
 						) : null}
+						{content.address ? (
+							<div
+								style={{
+									fontSize: 16,
+									marginTop: 2,
+									color: MUTED,
+									...clamp(2),
+								}}
+							>
+								{content.address}
+							</div>
+						) : null}
 						{content.online ? (
 							<div style={{ fontSize: 16, marginTop: 6, color: MUTED }}>
 								{content.online}
@@ -428,6 +440,11 @@ export function MeetingFlyerSquare({
 				{content.location ? (
 					<div style={{ fontSize: 26, marginTop: 6, ...clamp(1) }}>
 						{content.location}
+					</div>
+				) : null}
+				{content.address ? (
+					<div style={{ fontSize: 20, marginTop: 4, ...clamp(1) }}>
+						{content.address}
 					</div>
 				) : null}
 				{content.theme ? (

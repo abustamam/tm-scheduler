@@ -895,6 +895,7 @@ describe("buildNudge invite mode (#899)", () => {
 		date: "Thu, Oct 9",
 		time: "7:00 PM",
 		location: "",
+		address: "",
 		agendaLink: invite.shareUrl,
 		joinLink: "",
 		guestBookLink: "",

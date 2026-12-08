@@ -198,8 +198,8 @@ describe("the join link is on the authed meeting page (vacuity floor)", () => {
 	 */
 	it("is a SIBLING of the location chip, not a child of it", () => {
 		const src = readSource(resolve(root, MEETING_ROUTE));
-		const location = src.indexOf("{meeting.location ?");
-		const locationClosed = src.indexOf(") : null}", location);
+		const location = src.indexOf("<VenuePlace");
+		const locationClosed = src.indexOf("/>", location);
 		const join = src.indexOf("{joinUrl ?");
 
 		expect(location).toBeGreaterThan(-1);

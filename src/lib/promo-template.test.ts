@@ -54,6 +54,7 @@ const MEETING: PromoMeeting = {
 	urlKey: "2026-10-01",
 	scheduledAt: "2026-10-02T00:30:00Z",
 	location: "Library, Room 4",
+	address: "100 Main Street",
 	online: true,
 	theme: "Beginnings",
 	wordOfTheDay: "Ephemeral",
@@ -133,6 +134,39 @@ describe("renderPromoText", () => {
 		expect(renderPromoText(text, values({ theme: "   " }))).toBe(
 			"Where: Library, Room 4",
 		);
+	});
+
+	// protects=#1704 AC5: {address} renders the venue's address, and a line holding
+	// only an empty {address} disappears with the lines around it closing up;
+	// fails_when=the address is not a value, or its line leaves a blank behind;
+	// no_claim=the flyer drawing (its own test).
+	it("fills {address} and drops its line when there is none", () => {
+		const text = "Where: {location}\nAddress: {address}\nBring a friend";
+		expect(renderPromoText(text, values())).toBe(
+			"Where: Library, Room 4\nAddress: 100 Main Street\nBring a friend",
+		);
+		expect(renderPromoText(text, values({ address: null }))).toBe(
+			"Where: Library, Room 4\nBring a friend",
+		);
+		expect(renderPromoText(text, values({ address: "  " }))).toBe(
+			"Where: Library, Room 4\nBring a friend",
+		);
+	});
+
+	// protects=#1704: the flyer draws the address under the label, once;
+	// fails_when=an address-only venue shows its address on both lines, or a named
+	// venue loses it.
+	it("gives the flyer an address line only when it adds something", () => {
+		const flyer = (over: Partial<PromoMeeting>) =>
+			buildFlyerContent(DEFAULT_PROMO_TEMPLATE, values(over));
+		expect(flyer({}).address).toBe("100 Main Street");
+		expect(
+			flyer({
+				location: "100 Main Street · Room 2",
+				address: "100 Main Street",
+			}).address,
+		).toBe("");
+		expect(flyer({ address: null }).address).toBe("");
 	});
 
 	it("drops the {note} line when there is no promo note, and keeps it when there is", () => {
@@ -562,12 +596,12 @@ const TEMPLATE_FIXTURES = [
 ];
 
 describe("PROMO_VARIABLES", () => {
-	it("derives the 15 placeholders in table order, groups contiguous in menu order", () => {
+	it("derives the 16 placeholders in table order, groups contiguous in menu order", () => {
 		// protects=PROMO_PLACEHOLDERS is exactly the variable keys, in order;
 		// fails_when=a key is added to one list and not the other, or reordered;
 		// no_claim=that every caller's switch over keys handles the new key.
 		expect(PROMO_PLACEHOLDERS).toEqual(PROMO_VARIABLES.map((v) => v.key));
-		expect(PROMO_PLACEHOLDERS).toHaveLength(15);
+		expect(PROMO_PLACEHOLDERS).toHaveLength(16);
 		const groupOrder = PROMO_VARIABLE_GROUPS.map((g) => g.id);
 		const seen = PROMO_VARIABLES.map((v) => v.group).filter(
 			(g, i, all) => all.indexOf(g) === i,

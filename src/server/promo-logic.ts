@@ -145,6 +145,7 @@ async function toFlyerMeeting(
 		urlKey,
 		scheduledAt: row.scheduledAt,
 		location: joinedLocation(row),
+		address: row.venueAddress?.trim() || null,
 		online: Boolean(row.online),
 		theme: row.theme,
 		wordOfTheDay: row.wordOfTheDay,
