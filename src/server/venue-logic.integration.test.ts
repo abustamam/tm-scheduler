@@ -16,6 +16,9 @@ import { hasTestDb, testDb } from "#/test/db";
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
 const { applyBatchCreateMeetings } = await import("./batch-meetings-logic");
+const { applyClubProfileUpdate } = await import("./clubs-logic");
+const { applyCreateMeeting } = await import("./meetings-logic");
+const { saveRecurrenceRule } = await import("./recurrence-rule-logic");
 const { loadPublicUpcomingMeetings } = await import("./meetings-logic");
 const { loadPastMeetings } = await import("./past-meetings-logic");
 const { loadPublicFlyer } = await import("./promo-logic");
@@ -530,6 +533,135 @@ describe.skipIf(!hasTestDb)(
 			const w = await resolveVenueWrite(testDb, a, "Hall", "officer");
 			expect(w.location).toBe("Hall");
 			expect(w.venueId).not.toBeNull();
+		});
+	},
+);
+
+describe.skipIf(!hasTestDb)(
+	"manual create and the club and schedule saves (#1702)",
+	() => {
+		// protects=a manual create with no location stores a null venue even when the
+		//   club has a default venue (the server applies no club default), and with
+		//   typed text stores the pair plus the old column;
+		// fails_when=the create inherits the club default, or writes only `location`;
+		// no_claim=the browser form's prefill (it copies the default client-side).
+		it("manual create stores null with no text and the pair with text", async () => {
+			const a = await club({ timezone: "UTC" });
+			const [dv] = await testDb
+				.insert(venues)
+				.values({ clubId: a, name: "Default Hall" })
+				.returning({ id: venues.id });
+			await testDb
+				.update(clubs)
+				.set({ defaultVenueId: dv!.id, defaultRoom: "Rm 1" })
+				.where(eq(clubs.id, a));
+			const none = await applyCreateMeeting({
+				clubId: a,
+				scheduledAt: "2031-03-04T19:00",
+			});
+			const typed = await applyCreateMeeting({
+				clubId: a,
+				scheduledAt: "2031-03-11T19:00",
+				location: " Annex ",
+			});
+			const read = async (id: string) =>
+				(
+					await testDb
+						.select({
+							location: meetings.location,
+							venueId: meetings.venueId,
+							room: meetings.room,
+						})
+						.from(meetings)
+						.where(eq(meetings.id, id))
+				)[0];
+			expect(await read(none.meetingId)).toEqual({
+				location: null,
+				venueId: null,
+				room: null,
+			});
+			const annex = await testDb
+				.select({ id: venues.id })
+				.from(venues)
+				.where(eq(venues.clubId, a));
+			expect(annex).toHaveLength(2);
+			const typedRow = await read(typed.meetingId);
+			expect(typedRow).toMatchObject({ location: "Annex", room: null });
+			expect(typedRow?.venueId).not.toBe(dv!.id);
+			expect(typedRow?.venueId).not.toBeNull();
+		});
+
+		// protects=the club-settings save resolves the typed default as an officer and
+		//   writes the pair AND the old column; an omitted field leaves all three;
+		// fails_when=only `default_location` is written, the room is not cleared by
+		//   new text, or an omitted field wipes the pair;
+		// no_claim=a TMOD path (the save is admin-only).
+		it("the club-settings save writes pair and old column, and omitting leaves them", async () => {
+			const a = await club();
+			await applyClubProfileUpdate({
+				clubId: a,
+				defaultLocation: "  Library ",
+			} as Parameters<typeof applyClubProfileUpdate>[0]);
+			const read = async () =>
+				(
+					await testDb
+						.select({
+							text: clubs.defaultLocation,
+							venueId: clubs.defaultVenueId,
+							room: clubs.defaultRoom,
+						})
+						.from(clubs)
+						.where(eq(clubs.id, a))
+				)[0];
+			const first = await read();
+			expect(first).toMatchObject({ text: "Library", room: null });
+			expect(first?.venueId).not.toBeNull();
+			await applyClubProfileUpdate({
+				clubId: a,
+			} as Parameters<typeof applyClubProfileUpdate>[0]);
+			expect(await read()).toEqual(first);
+			await applyClubProfileUpdate({
+				clubId: a,
+				defaultLocation: null,
+			} as Parameters<typeof applyClubProfileUpdate>[0]);
+			expect(await read()).toEqual({ text: null, venueId: null, room: null });
+		});
+
+		// protects=the schedule save resolves its text as an officer and writes the
+		//   pair AND the old column on the rule, reusing the club's venue of the
+		//   same name;
+		// fails_when=the rule keeps only `location`, or a second venue is minted for
+		//   a name the club already has;
+		// no_claim=top-up output (its own test).
+		it("the schedule save writes pair and old column", async () => {
+			const a = await club({ timezone: "UTC" });
+			const [v] = await testDb
+				.insert(venues)
+				.values({ clubId: a, name: "Hall" })
+				.returning({ id: venues.id });
+			await saveRecurrenceRule(a, {
+				mode: "interval",
+				weekday: 2,
+				intervalWeeks: 1,
+				anchorDate: "2026-01-06",
+				ordinals: null,
+				timeOfDay: "19:00",
+				location: " hall ",
+				keepAhead: 1,
+				enabled: false,
+			});
+			const [rule] = await testDb
+				.select({
+					text: clubMeetingRecurrence.location,
+					venueId: clubMeetingRecurrence.venueId,
+					room: clubMeetingRecurrence.room,
+				})
+				.from(clubMeetingRecurrence)
+				.where(eq(clubMeetingRecurrence.clubId, a));
+			expect(rule).toEqual({ text: "Hall", venueId: v!.id, room: null });
+			expect(
+				await testDb.select().from(venues).where(eq(venues.clubId, a)),
+			).toHaveLength(1);
 		});
 	},
 );
