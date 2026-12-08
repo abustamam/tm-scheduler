@@ -328,6 +328,21 @@ describe.skipIf(!hasTestDb)("venue labels ignore tabs and newlines", () => {
 		});
 	});
 
+	// protects=a venue whose NAME is only tabs but has an address is labelled by
+	//   its address in SQL (the resolver's match) as in `venueLabel`;
+	// fails_when=the SQL label's inner trim is spaces-only, so the blank name wins
+	//   and the address text matches nothing;
+	// no_claim=n/a.
+	it("a tab-only name falls back to the address for matching", async () => {
+		const a = await club();
+		const [v] = await testDb
+			.insert(venues)
+			.values({ clubId: a, name: "\t", address: "12 Main St" })
+			.returning({ id: venues.id });
+		const r = await resolveVenueText(testDb, a, "12 main st", "tmod");
+		expect(r.venueId).toBe(v!.id);
+	});
+
 	// protects=the TMOD's refusal for a club with NO venues says so, and for one
 	//   with venues lists them;
 	// fails_when=the empty-club branch reads as a pick list of nothing;

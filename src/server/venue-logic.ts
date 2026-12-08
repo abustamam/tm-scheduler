@@ -71,6 +71,7 @@ async function activeLabels(
 	return rows.map(venueLabel);
 }
 
+/** `text` is already normalised with {@link trimVenueText} (both callers do). */
 async function findActive(conn: VenueConn, clubId: string, text: string) {
 	const [row] = await conn
 		.select({ id: venues.id })
@@ -79,7 +80,7 @@ async function findActive(conn: VenueConn, clubId: string, text: string) {
 			and(
 				eq(venues.clubId, clubId),
 				isNull(venues.archivedAt),
-				sql`${VENUE_LABEL_SQL(venues.name, venues.address)} = lower(${trimVenueText(text)})`,
+				sql`${VENUE_LABEL_SQL(venues.name, venues.address)} = lower(${text})`,
 			),
 		)
 		.limit(1);
