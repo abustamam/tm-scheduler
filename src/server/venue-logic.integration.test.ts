@@ -667,67 +667,101 @@ describe.skipIf(!hasTestDb)(
 );
 
 describe.skipIf(!hasTestDb)("payloads across the backfill (#1702)", () => {
-	// protects=the location every public reader returns after the backfill: a
-	//   padded " Hall " and the case variants "hall"/"Hall" all read as ONE venue's
-	//   name (trimmed, one spelling), and a meeting with no location stays null,
-	//   under the same field name `location` the readers always returned. BEFORE
-	//   (what the old column held): " Hall ", "hall", "Hall", null. AFTER: one
-	//   name three times, then null;
-	// fails_when=a reader still selects the old column (the padded and lower-case
-	//   spellings come back), the join drops a venue row, or a null becomes "";
-	// no_claim=which spelling wins (it is the minimum under the database's
-	//   collation, so the test compares the three to each other, not to a literal);
-	//   the club's other payload fields (their own suites pin them).
-	it("upcoming list, past list and flyer return the venue's name under `location`", async () => {
+	// protects=AC 2: across the backfill every public reader returns, under the
+	//   same field `location`, EXACTLY what the old text column rendered with two
+	//   allowed differences (trim of spaces, tabs and newlines; case variants
+	//   collapsed to the group's min(value) spelling). The expected value is
+	//   computed in SQL from the OLD column before the backfill, per row, over two
+	//   clubs and rows like " Hall ", "hall", "Hall", "\tHall\t", a whitespace-only
+	//   value and null; any other difference fails;
+	// fails_when=a reader still selects the old column (the padded or lower-case
+	//   spelling comes back), the join drops a venue row, a null becomes "", or a
+	//   blank becomes a label;
+	// no_claim=the other readers (my-activity, summary, export: their own suites);
+	//   BEFORE the backfill there is no venue yet, so every reader returns null.
+	it("every reader returns the old text, normalised, and nothing else", async () => {
 		const a = await club({ timezone: "UTC" });
+		const b = await club({ timezone: "UTC" });
 		const day = 24 * 60 * 60 * 1000;
-		const texts = [" Hall ", "hall", "Hall", null];
+		const texts = [
+			" Hall ",
+			"hall",
+			"Hall",
+			"\tHall\t",
+			"Library",
+			"  Fancy\tRoom ",
+			"\n",
+			null,
+		];
 		const stamp = (i: number, dir: 1 | -1) =>
 			new Date(Date.now() + dir * (10 + i) * day);
-		await testDb.insert(meetings).values([
-			...texts.map((location, i) => ({
-				clubId: a,
-				scheduledAt: stamp(i, 1),
-				location,
-			})),
-			...texts.map((location, i) => ({
-				clubId: a,
-				scheduledAt: stamp(i, -1),
-				location,
-				status: "completed" as const,
-			})),
-		]);
+		for (const c of [a, b]) {
+			await testDb.insert(meetings).values([
+				...texts.map((location, i) => ({
+					clubId: c,
+					scheduledAt: stamp(i, 1),
+					location,
+				})),
+				...texts.map((location, i) => ({
+					clubId: c,
+					scheduledAt: stamp(i, -1),
+					location,
+					status: "completed" as const,
+				})),
+			]);
+		}
 		// Before: legacy text only, so no reader has a venue to show yet.
 		expect(
 			(await loadPublicUpcomingMeetings(a)).map((m) => m.location),
-		).toEqual([null, null, null, null]);
+		).toEqual(texts.map(() => null));
 
-		for (const stmt of backfillStatements([a])) {
-			await testDb.execute(sql.raw(stmt));
+		// The expected rendering of every row, from the OLD column: the trimmed
+		// text, spelled as the minimum of its case-folded group within the club.
+		const ws = sql.raw("E' \\t\\r\\n'");
+		const expectedRows = await testDb.execute<{
+			id: string;
+			expected: string | null;
+		}>(sql`
+			SELECT id,
+				CASE WHEN btrim(location, ${ws}) = '' THEN NULL
+				ELSE min(btrim(location, ${ws})) OVER (
+					PARTITION BY club_id, lower(btrim(location, ${ws}))
+				) END AS expected
+			FROM meetings WHERE club_id IN (${a}, ${b})`);
+		const expected = new Map(expectedRows.rows.map((r) => [r.id, r.expected]));
+		expect(expected.size).toBe(texts.length * 4);
+		// Sanity: the expectation is not trivially all-null.
+		expect([...expected.values()].filter((v) => v !== null).length).toBe(6 * 4);
+
+		for (const c of [a, b]) {
+			for (const stmt of backfillStatements([c])) {
+				await testDb.execute(sql.raw(stmt));
+			}
 		}
 
-		const upcoming = await loadPublicUpcomingMeetings(a);
-		const names = upcoming.map((m) => m.location);
-		expect(names[3]).toBeNull();
-		expect(new Set(names.slice(0, 3)).size).toBe(1);
-		const name = names[0] as string;
-		expect(name.toLowerCase()).toBe("hall");
-		expect(name).toBe(name.trim());
-
-		const past = await loadPastMeetings({ clubId: a });
-		const pastNames = past.meetings.map((m) => m.location);
-		expect(pastNames.filter((n) => n === name)).toHaveLength(3);
-		expect(pastNames.filter((n) => n === null)).toHaveLength(1);
-
-		const flyer = await loadPublicFlyer(a, upcoming[0]!.urlKey);
-		expect(flyer?.meeting.location).toBe(name);
+		for (const c of [a, b]) {
+			const upcoming = await loadPublicUpcomingMeetings(c);
+			expect(upcoming).toHaveLength(texts.length);
+			for (const m of upcoming) {
+				expect(m.location).toBe(expected.get(m.id));
+			}
+			const past = await loadPastMeetings({ clubId: c });
+			expect(past.meetings).toHaveLength(texts.length);
+			for (const m of past.meetings) {
+				expect(m.location).toBe(expected.get(m.id));
+			}
+			for (const m of upcoming) {
+				const flyer = await loadPublicFlyer(c, m.urlKey);
+				expect(flyer?.meeting.location).toBe(expected.get(m.id));
+			}
+		}
 		// The old column is untouched: it is still what a revert would read.
 		const stored = await testDb
 			.select({ location: meetings.location })
 			.from(meetings)
-			.where(eq(meetings.clubId, a));
+			.where(inArray(meetings.clubId, [a, b]));
 		expect(stored.map((r) => r.location).sort()).toEqual(
-			[...texts, ...texts].sort(),
+			[...texts, ...texts, ...texts, ...texts].sort(),
 		);
 	});
 });

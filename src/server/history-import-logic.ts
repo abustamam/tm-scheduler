@@ -1958,7 +1958,7 @@ interface MeetingOutcome {
  * venue. Capped at the venue name limit rather than refused, so one long
  * string cannot fail a whole meeting's transaction. Blank is no venue.
  */
-async function importVenueFor(
+export async function importVenueFor(
 	tx: Tx,
 	clubId: string,
 	text: string | null | undefined,
