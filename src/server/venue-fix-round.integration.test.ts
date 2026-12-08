@@ -398,7 +398,9 @@ describe.skipIf(!hasTestDb)("history import cuts by code point (#1702)", () => {
 		const out = await testDb.transaction((tx) => importVenueFor(tx, id, text));
 		const name = out?.location ?? "";
 		expect(name).toBe("a".repeat(199));
-		expect(name.isWellFormed()).toBe(true);
+		expect(name).not.toMatch(
+			/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/,
+		);
 		const [v] = await venueRows(id);
 		expect(v?.name).toBe("a".repeat(199));
 		// An emoji wholly inside the limit is kept.

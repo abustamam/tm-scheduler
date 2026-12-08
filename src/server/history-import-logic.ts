@@ -140,7 +140,6 @@ import {
 import { type ImportRefKind, importRefKindSchema } from "#/lib/import-refs";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
-import { trimVenueText } from "#/lib/venue";
 import { localDateKey } from "#/lib/meeting-url";
 import { monthLabel } from "#/lib/month-label";
 import { OFFICER_POSITION_LABELS } from "#/lib/officers";
@@ -153,6 +152,7 @@ import {
 	clipImportedText,
 	normalizePreferredDates,
 } from "#/lib/speech-requests";
+import { trimVenueText } from "#/lib/venue";
 import {
 	identityIgnoredGuestPerson,
 	normalizedEmail,
