@@ -140,6 +140,7 @@ import {
 import { type ImportRefKind, importRefKindSchema } from "#/lib/import-refs";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
+import { trimVenueText } from "#/lib/venue";
 import { localDateKey } from "#/lib/meeting-url";
 import { monthLabel } from "#/lib/month-label";
 import { OFFICER_POSITION_LABELS } from "#/lib/officers";
@@ -1958,11 +1959,19 @@ interface MeetingOutcome {
  * string cannot fail a whole meeting's transaction. Blank is no venue.
  */
 async function importVenueFor(
-	tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+	tx: Tx,
 	clubId: string,
 	text: string | null | undefined,
 ): Promise<VenueWrite | null> {
-	const t = text?.trim().slice(0, MEETING_LIMITS.location).trim();
+	// Whole code points, never a split surrogate pair (Postgres rejects a lone
+	// surrogate), and no more than the limit's UTF-16 length, which is what the
+	// resolver's own length check counts.
+	let cut = "";
+	for (const ch of trimVenueText(text ?? "")) {
+		if (cut.length + ch.length > MEETING_LIMITS.location) break;
+		cut += ch;
+	}
+	const t = trimVenueText(cut);
 	if (!t) return null;
 	return resolveVenueWrite(tx, clubId, t, "officer");
 }

@@ -12,11 +12,21 @@ export type VenueRef = { venueId: string | null; room: string | null };
 /** The venue columns a label needs. */
 export type VenueNames = { name: string | null; address: string | null };
 
+/**
+ * Trims the four whitespace characters the database trims too (`btrim(x, E' \t\r\n')`
+ * in migration 0135, the venues CHECK and the label index). JS `trim()` also
+ * strips others (a no-break space), which Postgres would not, so a label
+ * compared in SQL and rendered here must use THIS trim.
+ */
+export function trimVenueText(s: string): string {
+	return s.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+}
+
 /** What a place is called: the familiar name, else the address. */
 export function venueLabel(v: VenueNames): string {
-	const name = v.name?.trim();
+	const name = v.name ? trimVenueText(v.name) : "";
 	if (name) return name;
-	return v.address?.trim() ?? "";
+	return v.address ? trimVenueText(v.address) : "";
 }
 
 /**

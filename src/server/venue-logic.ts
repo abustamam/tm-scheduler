@@ -4,9 +4,15 @@
 // and the helpers every writer and reader of `meetings.location` shares.
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { db } from "#/db";
-import { venues } from "#/db/schema";
+import { VENUE_LABEL_SQL, venues } from "#/db/schema";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
-import { type VenueRef, venueLabel, venueShort } from "#/lib/venue";
+import {
+	trimVenueText,
+	type VenueNames,
+	type VenueRef,
+	venueLabel,
+	venueShort,
+} from "#/lib/venue";
 
 export type VenueConn =
 	| typeof db
@@ -61,7 +67,7 @@ async function activeLabels(
 		.select({ name: venues.name, address: venues.address })
 		.from(venues)
 		.where(and(eq(venues.clubId, clubId), isNull(venues.archivedAt)))
-		.orderBy(asc(sql`lower(coalesce(${venues.name}, ${venues.address}))`));
+		.orderBy(asc(VENUE_LABEL_SQL(venues.name, venues.address)));
 	return rows.map(venueLabel);
 }
 
@@ -73,7 +79,7 @@ async function findActive(conn: VenueConn, clubId: string, text: string) {
 			and(
 				eq(venues.clubId, clubId),
 				isNull(venues.archivedAt),
-				sql`lower(coalesce(${venues.name}, ${venues.address})) = lower(${text})`,
+				sql`${VENUE_LABEL_SQL(venues.name, venues.address)} = lower(${trimVenueText(text)})`,
 			),
 		)
 		.limit(1);
@@ -92,7 +98,7 @@ export async function resolveVenueText(
 	text: string | null | undefined,
 	actor: VenueActor,
 ): Promise<VenueRef> {
-	const trimmed = text?.trim() ?? "";
+	const trimmed = trimVenueText(text ?? "");
 	if (!trimmed) return EMPTY;
 	const known = await findActive(conn, clubId, trimmed);
 	if (known) return { venueId: known.id, room: null };
@@ -176,7 +182,7 @@ export async function resolveVenueWriteKeeping(
 ): Promise<VenueWrite> {
 	if (current?.venueId) {
 		const kept = await venueWriteValues(conn, current);
-		if (kept.location !== null && (text?.trim() ?? "") === kept.location) {
+		if (kept.location !== null && trimVenueText(text ?? "") === kept.location) {
 			return kept;
 		}
 	}
@@ -195,7 +201,7 @@ export async function loadVenueShort(
 export async function loadVenueNames(
 	conn: VenueConn,
 	ids: readonly (string | null | undefined)[],
-): Promise<Map<string, { name: string | null; address: string | null }>> {
+): Promise<Map<string, VenueNames>> {
 	const wanted = [...new Set(ids.filter((i): i is string => !!i))];
 	if (wanted.length === 0) return new Map();
 	const rows = await conn
@@ -216,7 +222,7 @@ export async function previewVenueLabel(
 	clubId: string,
 	text: string | null | undefined,
 ): Promise<string | null> {
-	const trimmed = text?.trim() ?? "";
+	const trimmed = trimVenueText(text ?? "");
 	if (!trimmed) return null;
 	const known = await findActive(conn, clubId, trimmed);
 	if (!known) return trimmed;

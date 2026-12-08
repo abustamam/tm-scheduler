@@ -611,6 +611,17 @@ export async function applyMeetingMetaPatch(
 	input: MeetingMetaPatchInput,
 	conn: DbOrTx = db,
 ) {
+	// The whole patch is ONE transaction (#1702): the venue it may mint (an
+	// officer's new text) must roll back with a refused edit, a taken meeting
+	// number or a cancelled meeting, not outlive it as an active venue. On a
+	// caller's `tx` this is a savepoint.
+	return conn.transaction((tx) => applyMeetingMetaPatchIn(input, tx));
+}
+
+async function applyMeetingMetaPatchIn(
+	input: MeetingMetaPatchInput,
+	conn: DbOrTx,
+) {
 	// ONE round trip, not two. The club is needed for its timezone alone, and
 	// only when the caller sent `scheduledAt` — which since #772 the focused
 	// editors never do. `meetings.club_id` is `notNull().references(clubs.id)`,

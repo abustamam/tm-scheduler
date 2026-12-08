@@ -626,6 +626,15 @@ export const clubs = pgTable(
 // club delete (#914) still cascades everything in one statement.
 // ---------------------------------------------------------------------------
 
+/**
+ * A venue's label as one SQL expression: the name, else the address, trimmed of
+ * spaces, tabs and newlines only (the set `trimVenueText` strips in JS), then
+ * lower-cased. The unique index, the resolver's match and the backfill all use
+ * this one spelling.
+ */
+export const VENUE_LABEL_SQL = (name: AnyPgColumn, address: AnyPgColumn) =>
+	sql`lower(btrim(coalesce(nullif(btrim(${name}, E' \\t\\r\\n'), ''), ${address}), E' \\t\\r\\n'))`;
+
 export const venues = pgTable(
 	"venues",
 	{
@@ -645,10 +654,10 @@ export const venues = pgTable(
 		unique("venues_club_id_id_unique").on(t.clubId, t.id),
 		check(
 			"venues_name_or_address_check",
-			sql`coalesce(btrim(${t.name}), '') <> '' OR coalesce(btrim(${t.address}), '') <> ''`,
+			sql`coalesce(btrim(${t.name}, E' \\t\\r\\n'), '') <> '' OR coalesce(btrim(${t.address}, E' \\t\\r\\n'), '') <> ''`,
 		),
 		uniqueIndex("venues_active_label_unique")
-			.on(t.clubId, sql`lower(coalesce(${t.name}, ${t.address}))`)
+			.on(t.clubId, VENUE_LABEL_SQL(t.name, t.address))
 			.where(sql`${t.archivedAt} IS NULL`),
 	],
 );

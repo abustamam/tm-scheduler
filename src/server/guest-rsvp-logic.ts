@@ -16,6 +16,7 @@ import {
 } from "#/db/schema";
 import { firstNameOf } from "#/lib/person-name";
 import { toStoredPhone } from "#/lib/phone";
+import { effectiveVenue } from "#/lib/venue";
 import { CLUB_BUSY_MESSAGE, lockClubForWrite } from "./club-write-lock";
 import { loadClubDefaultCountryCode } from "./clubs-logic";
 import { assertClubNotArchived } from "./guards";
@@ -126,9 +127,10 @@ export async function submitGuestRsvpLogic(
 			if (!club) throw new Error("Club not found.");
 			// The meeting's own venue pair, else the club default's (#1702): a
 			// meeting with no venue falls back as it did with no location text.
-			const where = meeting.venueId
-				? { venueId: meeting.venueId, room: meeting.room }
-				: { venueId: club.defaultVenueId, room: club.defaultRoom };
+			const where = effectiveVenue(
+				{ venueId: meeting.venueId, room: meeting.room },
+				{ venueId: club.defaultVenueId, room: club.defaultRoom },
+			);
 			const location = await loadVenueShort(tx, where);
 
 			// Retry identity FIRST (eng review D3): a hit returns that row's guest

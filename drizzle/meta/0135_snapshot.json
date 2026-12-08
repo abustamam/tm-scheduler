@@ -1,5 +1,5 @@
 {
-  "id": "d2dfc10f-70af-4a97-b271-33343372c52e",
+  "id": "e6cdbfed-d55b-4dbc-bb53-eb3f07a65999",
   "prevId": "bf7237b9-7b1f-43a1-9c33-b33f09f330dd",
   "version": "7",
   "dialect": "postgresql",
@@ -10452,7 +10452,7 @@
               "nulls": "last"
             },
             {
-              "expression": "lower(coalesce(\"name\", \"address\"))",
+              "expression": "lower(btrim(coalesce(nullif(btrim(\"name\", E' \\t\\r\\n'), ''), \"address\"), E' \\t\\r\\n'))",
               "asc": true,
               "isExpression": true,
               "nulls": "last"
@@ -10495,7 +10495,7 @@
       "checkConstraints": {
         "venues_name_or_address_check": {
           "name": "venues_name_or_address_check",
-          "value": "coalesce(btrim(\"venues\".\"name\"), '') <> '' OR coalesce(btrim(\"venues\".\"address\"), '') <> ''"
+          "value": "coalesce(btrim(\"venues\".\"name\", E' \\t\\r\\n'), '') <> '' OR coalesce(btrim(\"venues\".\"address\", E' \\t\\r\\n'), '') <> ''"
         }
       },
       "isRLSEnabled": false
