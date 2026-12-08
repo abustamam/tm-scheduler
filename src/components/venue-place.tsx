@@ -1,5 +1,6 @@
 import { ExternalLink, MapPin } from "lucide-react";
-import { directionsLink, separateAddress } from "#/lib/map-link";
+import { directionsLink } from "#/lib/map-link";
+import { separateAddress } from "#/lib/venue";
 
 /**
  * A venue as a guest needs it (#1704): the short label, then the address on its

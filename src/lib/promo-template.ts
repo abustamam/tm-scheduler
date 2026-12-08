@@ -51,7 +51,7 @@ import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import { APP_LOCALE } from "#/lib/format";
 import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { escapeHtml } from "#/lib/html-escape";
-import { separateAddress } from "#/lib/map-link";
+import { separateAddress } from "#/lib/venue";
 
 export type PromoVariableGroup = "meeting" | "links" | "club" | "extras";
 

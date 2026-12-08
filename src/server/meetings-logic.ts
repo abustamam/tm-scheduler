@@ -38,6 +38,7 @@ import {
 	urlKeysForMeetings,
 } from "#/lib/meeting-url";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
+import { venueParts } from "#/lib/venue";
 import { logActivity } from "./activity";
 import type { AttendancePlanStatus as PlanStatus } from "./attendance-plan-logic";
 import { listPlanForMeetings } from "./attendance-plan-logic";
@@ -237,6 +238,9 @@ export interface NextMeetingSummary {
 		urlKey: string;
 		scheduledAt: Date;
 		location: string | null;
+		/** The venue's address (#1704), for the invite's `{address}`; null when
+		 *  the venue has none. Optional as `theme` is, for older fixtures. */
+		address?: string | null;
 		/** Added for marketing blasts (#931). Always set by
 		 *  `loadNextMeetingSummary`; optional only so the VPM page's existing
 		 *  fixtures, which predate it, still describe a valid summary. */
@@ -298,6 +302,10 @@ export async function loadNextMeetingSummary(
 			urlKey,
 			scheduledAt: next.scheduledAt,
 			location: joinedLocation(next),
+			address: venueParts(
+				{ name: next.venueName, address: next.venueAddress },
+				next.room,
+			).address,
 			theme: next.theme,
 			meetingNumber,
 		},

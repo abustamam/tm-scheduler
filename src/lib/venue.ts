@@ -65,3 +65,36 @@ export function effectiveVenue(
 	if (rule?.venueId) return { venueId: rule.venueId, room: rule.room };
 	return { venueId: club.venueId, room: club.room };
 }
+
+/**
+ * The two venue strings a public payload carries beside the short label
+ * (#1704): the address (through `venueFull`) and the bare venue name, never the
+ * room. Blank is null for both, so every payload agrees on "nothing".
+ */
+export function venueParts(
+	v: VenueNames | null,
+	room: string | null,
+): { address: string | null; venueName: string | null } {
+	if (!v) return { address: null, venueName: null };
+	const name = v.name ? trimVenueText(v.name) : "";
+	return {
+		address: venueFull(v, room).address,
+		venueName: name || null,
+	};
+}
+
+/**
+ * The address line to draw under a venue's short label, or null when there is
+ * nothing to add (#1704). An address-only venue's label IS its address (plus
+ * the room, after ` · `), so the address is drawn once: the label line carries it.
+ */
+export function separateAddress(
+	label: string | null | undefined,
+	address: string | null | undefined,
+): string | null {
+	const addr = address?.trim();
+	if (!addr) return null;
+	const line = label?.trim() ?? "";
+	if (line === addr || line.startsWith(`${addr} · `)) return null;
+	return addr;
+}

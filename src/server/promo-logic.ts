@@ -23,6 +23,7 @@ import {
 	resolvePromoTemplate,
 	resolvePromoTemplateState,
 } from "#/lib/promo-template";
+import { venueParts } from "#/lib/venue";
 import { loadClubLogoMeta } from "./club-logo-logic";
 import { resolveMeetingNumber } from "./meeting-number-logic";
 import { resolvePublicMeetingKey } from "./meeting-resolve-logic";
@@ -145,7 +146,10 @@ async function toFlyerMeeting(
 		urlKey,
 		scheduledAt: row.scheduledAt,
 		location: joinedLocation(row),
-		address: row.venueAddress?.trim() || null,
+		address: venueParts(
+			{ name: row.venueName, address: row.venueAddress },
+			row.room,
+		).address,
 		online: Boolean(row.online),
 		theme: row.theme,
 		wordOfTheDay: row.wordOfTheDay,

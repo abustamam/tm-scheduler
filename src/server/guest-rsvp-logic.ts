@@ -16,7 +16,7 @@ import {
 } from "#/db/schema";
 import { firstNameOf } from "#/lib/person-name";
 import { toStoredPhone } from "#/lib/phone";
-import { effectiveVenue, trimVenueText, venueFull } from "#/lib/venue";
+import { effectiveVenue, venueParts } from "#/lib/venue";
 import { CLUB_BUSY_MESSAGE, lockClubForWrite } from "./club-write-lock";
 import { loadClubDefaultCountryCode } from "./clubs-logic";
 import { assertClubNotArchived } from "./guards";
@@ -139,8 +139,7 @@ export async function submitGuestRsvpLogic(
 			const venue = where.venueId
 				? (await loadVenueNames(tx, [where.venueId])).get(where.venueId)
 				: undefined;
-			const address = venue ? venueFull(venue, where.room).address : null;
-			const venueName = venue?.name ? trimVenueText(venue.name) || null : null;
+			const { address, venueName } = venueParts(venue ?? null, where.room);
 
 			// Retry identity FIRST (eng review D3): a hit returns that row's guest
 			// and creates nothing. The client never sends a guest id.

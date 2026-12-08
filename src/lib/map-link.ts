@@ -27,19 +27,3 @@ export function directionsLink(
 ): string | null {
 	return mapLink(address?.trim() || venueName);
 }
-
-/**
- * The address line to draw under a venue's short label, or null when there is
- * nothing to add (#1704). An address-only venue's label IS its address (plus
- * " · room"), so the address is drawn once: the label line carries it.
- */
-export function separateAddress(
-	label: string | null | undefined,
-	address: string | null | undefined,
-): string | null {
-	const addr = address?.trim();
-	if (!addr) return null;
-	const line = label?.trim() ?? "";
-	if (line === addr || line.startsWith(`${addr} · `)) return null;
-	return addr;
-}

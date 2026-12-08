@@ -23,7 +23,7 @@ import { pairedRoleIds } from "#/lib/meeting-roles";
 import { officerPositionLabel } from "#/lib/officers";
 import { PROMO_LIMITS } from "#/lib/promo-template";
 import { nonMemberMeetingRow } from "#/lib/public-meeting-payload";
-import { trimVenueText, venueFull } from "#/lib/venue";
+import { venueParts } from "#/lib/venue";
 import { WOD_FIELDS, WOD_UPDATE_FIELDS } from "#/lib/wod-limits";
 import {
 	listNotComingWithNames,
@@ -228,18 +228,15 @@ async function loadMeetingDetail(
 				.from(venues)
 				.where(eq(venues.id, found.venueId))
 		: [];
+	const venue = venueRow
+		? { name: venueRow.venueName, address: venueRow.venueAddress }
+		: null;
 	const meeting = {
 		...found,
 		location: venueRow
 			? joinedLocation({ ...venueRow, room: found.room })
 			: null,
-		address: venueRow
-			? venueFull(
-					{ name: venueRow.venueName, address: venueRow.venueAddress },
-					found.room,
-				).address
-			: null,
-		venueName: venueRow?.venueName ? trimVenueText(venueRow.venueName) : null,
+		...venueParts(venue, found.room),
 	};
 
 	// canManage: only resolve when a session user is present; else false. A real
