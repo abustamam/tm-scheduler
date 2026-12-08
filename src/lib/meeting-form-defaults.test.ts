@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { meetingFormDefaults } from "./meeting-form-defaults";
 import type { StoredRecurrenceRule } from "./recurrence-rule";
+import type { VenueNames, VenueRef } from "./venue";
 
 const TODAY = "2026-10-02"; // a Friday
 
-const monthly: StoredRecurrenceRule = {
+const LIBRARY = "venue-library";
+const ROOM4 = "venue-room4";
+const venues = new Map<string, VenueNames>([
+	[LIBRARY, { name: "Library", address: null }],
+	[ROOM4, { name: "Room 4", address: null }],
+]);
+const noVenue: VenueRef = { venueId: null, room: null };
+const room4: VenueRef = { venueId: ROOM4, room: null };
+
+const monthly: StoredRecurrenceRule & VenueRef = {
 	mode: "monthly",
 	weekday: 4,
 	intervalWeeks: null,
@@ -13,12 +23,15 @@ const monthly: StoredRecurrenceRule = {
 	timeOfDay: "18:45",
 	keepAhead: 4,
 	location: "Library",
+	venueId: LIBRARY,
+	room: null,
 };
 
 const base = {
 	rule: null,
 	latestMeetingWall: null,
-	clubDefaultLocation: null,
+	clubDefaultVenue: noVenue,
+	venues,
 	today: TODAY,
 };
 
@@ -29,7 +42,7 @@ describe("meetingFormDefaults", () => {
 				...base,
 				rule: monthly,
 				latestMeetingWall: "2026-12-10T18:45",
-				clubDefaultLocation: "Room 4",
+				clubDefaultVenue: room4,
 			}),
 		).toEqual({
 			mode: "monthly",
@@ -43,7 +56,7 @@ describe("meetingFormDefaults", () => {
 	});
 
 	it("interval rule keeps its own phase (AC6)", () => {
-		const rule: StoredRecurrenceRule = {
+		const rule: StoredRecurrenceRule & VenueRef = {
 			...monthly,
 			mode: "interval",
 			weekday: 2,
@@ -67,7 +80,7 @@ describe("meetingFormDefaults", () => {
 			meetingFormDefaults({
 				...base,
 				latestMeetingWall: "2026-11-04T18:30",
-				clubDefaultLocation: "Room 4",
+				clubDefaultVenue: room4,
 			}),
 		).toEqual({
 			mode: "interval",
@@ -113,8 +126,8 @@ describe("meetingFormDefaults", () => {
 		expect(
 			meetingFormDefaults({
 				...base,
-				rule: { ...monthly, location: null },
-				clubDefaultLocation: "Room 4",
+				rule: { ...monthly, location: null, venueId: null },
+				clubDefaultVenue: room4,
 			}).location,
 		).toBe("Room 4");
 	});

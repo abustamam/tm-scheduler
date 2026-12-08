@@ -137,8 +137,8 @@ export interface AgendaCreateLine extends AgendaLineBase {
 	 * and never run through the text resolver. Null/null when the entry typed a
 	 * location (the apply resolves that text) or the club has no venue.
 	 */
-	venueId: string | null;
-	room: string | null;
+	venueId?: string | null;
+	room?: string | null;
 	meta: AgendaCreateMeta;
 }
 
