@@ -3653,8 +3653,12 @@ EXECUTE FUNCTION zz_claim_slot()`),
 					and(eq(venues.clubId, seed.clubId), eq(venues.name, "Fixture Hall")),
 				);
 			expect(hall).toHaveLength(1);
-			const at13 = rows.find((r) => r.at.toISOString() === "2026-10-14T02:00:00.000Z");
-			const at27 = rows.find((r) => r.at.toISOString() === "2026-10-28T02:00:00.000Z");
+			const at13 = rows.find(
+				(r) => r.at.toISOString() === "2026-10-14T02:00:00.000Z",
+			);
+			const at27 = rows.find(
+				(r) => r.at.toISOString() === "2026-10-28T02:00:00.000Z",
+			);
 			// 644360 carries "Fixture Hall": the resolver's venue, no room.
 			expect(at13).toMatchObject({
 				location: "Fixture Hall",
