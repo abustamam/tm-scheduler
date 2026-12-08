@@ -219,7 +219,7 @@ export async function applyAgendaPlan(
 					const venue = line.venueId
 						? await venueWriteValues(tx, {
 								venueId: line.venueId,
-								room: line.room,
+								room: line.room ?? null,
 							})
 						: await resolveVenueWrite(
 								tx,
