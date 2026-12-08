@@ -1,0 +1,850 @@
+/**
+ * Venue management and the pickers (#1703, part 2 of #1700): who may write a
+ * venue, the archive guard, the rename that keeps the legacy text current, and
+ * the `{ venueId, room }` pair every location form sends. Against the test
+ * database.
+ *
+ * Error assertions use this repo's own messages (NO_PERMISSION_MESSAGE,
+ * NOT_A_MEMBER_MESSAGE, `VenueValidationError`), not literal FORBIDDEN or
+ * VALIDATION codes: the logic layer throws plain Errors and the wire turns them
+ * into messages.
+ *
+ * Run with (in a worktree, nothing exported):
+ *   bunx vitest run src/server/venues.integration.test.ts
+ */
+import { randomUUID } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	activityLog,
+	clubMeetingRecurrence,
+	clubs,
+	meetings,
+	members,
+	officerTerms,
+	people,
+	roleDefinitions,
+	roleSlots,
+	user,
+	venues,
+} from "#/db/schema";
+import { TMOD_ROLE_KEY } from "#/lib/meeting-roles";
+import {
+	cleanup,
+	hasTestDb,
+	type SeededClub,
+	seedClub,
+	testDb,
+} from "#/test/db";
+
+vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
+
+const { NO_PERMISSION_MESSAGE, NOT_A_MEMBER_MESSAGE } = await import(
+	"./guards"
+);
+const {
+	applyArchiveVenue,
+	applyCreateVenue,
+	applyUnarchiveVenue,
+	applyUpdateVenue,
+	listClubVenuesFor,
+} = await import("./venue-admin-logic");
+const { VenueFieldError, VenueValidationError, loadVenueNames } = await import(
+	"./venue-logic"
+);
+const { applyCreateMeeting, applyMeetingMetaPatch } = await import(
+	"./meetings-logic"
+);
+const { applyBatchCreateMeetings } = await import("./batch-meetings-logic");
+const { applyClubProfileUpdate, clubProfileSchema } = await import(
+	"./clubs-logic"
+);
+const { saveRecurrenceRule } = await import("./recurrence-rule-logic");
+const { loadNextMeetingSummary } = await import("./meetings-logic");
+
+type Actor = { userId: string; memberId: string | null };
+
+const clubs_: SeededClub[] = [];
+const extraUsers: string[] = [];
+
+/** A signed-in user with an active membership of the club (plain member, or an
+ *  officer through an open VP Education term). */
+async function addActor(
+	clubId: string,
+	opts: { officer?: boolean; member?: boolean } = {},
+): Promise<Actor> {
+	const userId = randomUUID();
+	extraUsers.push(userId);
+	await testDb.insert(user).values({
+		id: userId,
+		name: "Venue Actor",
+		email: `venue-${userId}@test.example`,
+		emailVerified: true,
+	});
+	if (opts.member === false) return { userId, memberId: null };
+	const [person] = await testDb
+		.insert(people)
+		.values({ name: "Venue Actor", userId })
+		.returning({ id: people.id });
+	const [m] = await testDb
+		.insert(members)
+		.values({ clubId, personId: person.id, name: "Venue Actor" })
+		.returning({ id: members.id });
+	if (opts.officer) {
+		await testDb
+			.insert(officerTerms)
+			.values({ membershipId: m.id, position: "vp_education" });
+	}
+	return { userId, memberId: m.id };
+}
+
+/** Makes `memberId` the meeting's Toastmaster of the Day. */
+async function makeTmod(club: SeededClub, memberId: string) {
+	const [def] = await testDb
+		.insert(roleDefinitions)
+		.values({
+			clubId: club.clubId,
+			name: "Toastmaster of the Day",
+			key: TMOD_ROLE_KEY,
+			category: "leadership",
+			isSpeakerRole: false,
+			sortOrder: 1,
+		})
+		.returning({ id: roleDefinitions.id });
+	await testDb.insert(roleSlots).values({
+		meetingId: club.meetingId,
+		roleDefinitionId: def.id,
+		status: "claimed",
+		assignedMemberId: memberId,
+	});
+}
+
+async function mkVenue(
+	clubId: string,
+	name: string | null,
+	over: Partial<typeof venues.$inferInsert> = {},
+) {
+	const [v] = await testDb
+		.insert(venues)
+		.values({ clubId, name, ...over })
+		.returning({ id: venues.id });
+	return v.id;
+}
+
+async function rowOf(meetingId: string) {
+	const [m] = await testDb
+		.select({
+			location: meetings.location,
+			venueId: meetings.venueId,
+			room: meetings.room,
+		})
+		.from(meetings)
+		.where(eq(meetings.id, meetingId));
+	return m;
+}
+
+describe.skipIf(!hasTestDb)("venues (#1703)", () => {
+	let club: SeededClub;
+	let other: SeededClub;
+	let vpe: Actor;
+	let tmod: Actor;
+	let member: Actor;
+	let outsider: Actor;
+
+	beforeEach(async () => {
+		club = await seedClub();
+		other = await seedClub();
+		clubs_.push(club, other);
+		vpe = await addActor(club.clubId, { officer: true });
+		tmod = await addActor(club.clubId);
+		await makeTmod(club, tmod.memberId as string);
+		member = await addActor(club.clubId);
+		outsider = await addActor(club.clubId, { member: false });
+	});
+	afterEach(async () => {
+		for (const c of clubs_.splice(0)) {
+			await cleanup(c.clubId, [c.adminUserId, c.memberUserId]);
+		}
+		if (extraUsers.length > 0) {
+			await testDb.delete(user).where(inArray(user.id, extraUsers.splice(0)));
+		}
+	});
+
+	// ---- who may write a venue ------------------------------------------------
+
+	// protects=an admin can add a venue, stored trimmed and club-scoped;
+	// fails_when=the row is missing, untrimmed, or lands in another club;
+	// no_claim=says nothing about who else may write.
+	it("an admin creates a venue", async () => {
+		const { id } = await applyCreateVenue(club.adminUserId, {
+			clubId: club.clubId,
+			name: "  Community Hall  ",
+			address: " 124 Main St ",
+		});
+		const [v] = await testDb.select().from(venues).where(eq(venues.id, id));
+		expect(v).toMatchObject({
+			clubId: club.clubId,
+			name: "Community Hall",
+			address: "124 Main St",
+			archivedAt: null,
+		});
+	});
+
+	// protects=a VP Education (an open officer term, no admin club_role) is an officer for venues;
+	// fails_when=the gate checks the stored club_role only;
+	// no_claim=other officer positions are not enumerated.
+	it("a VP Education creates a venue", async () => {
+		const { id } = await applyCreateVenue(vpe.userId, {
+			clubId: club.clubId,
+			name: "Library",
+		});
+		const [v] = await testDb.select().from(venues).where(eq(venues.id, id));
+		expect(v.clubId).toBe(club.clubId);
+	});
+
+	// protects=a plain member, a TMOD and a non-member can write NO venue fn, and nothing is written;
+	// fails_when=any of the four fns lets the actor through, or the row changes anyway;
+	// no_claim=the signed-out caller, whom the server fn's requireUser stops before this logic.
+	it.each([
+		["a plain member", () => member, NO_PERMISSION_MESSAGE],
+		["the TMOD", () => tmod, NO_PERMISSION_MESSAGE],
+		["a non-member", () => outsider, NOT_A_MEMBER_MESSAGE],
+	] as const)("%s is refused on every venue write", async (_n, who, message) => {
+		const v = await mkVenue(club.clubId, "Hall");
+		const actor = who();
+		await expect(
+			applyCreateVenue(actor.userId, { clubId: club.clubId, name: "New" }),
+		).rejects.toThrow(message);
+		await expect(
+			applyUpdateVenue(actor.userId, { venueId: v, name: "Renamed" }),
+		).rejects.toThrow(message);
+		await expect(
+			applyArchiveVenue(actor.userId, { venueId: v }),
+		).rejects.toThrow(message);
+		await expect(
+			applyUnarchiveVenue(actor.userId, { venueId: v }),
+		).rejects.toThrow(message);
+		const rows = await testDb
+			.select({ name: venues.name, archivedAt: venues.archivedAt })
+			.from(venues)
+			.where(eq(venues.clubId, club.clubId));
+		expect(rows).toEqual([{ name: "Hall", archivedAt: null }]);
+	});
+
+	// protects=an officer of club A cannot change club B's venue (club read off the venue row, never the caller);
+	// fails_when=updateVenue trusts a caller-supplied club;
+	// no_claim=does not cover a superadmin impersonating club B.
+	it("an admin of another club cannot touch this club's venue", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		await expect(
+			applyUpdateVenue(other.adminUserId, { venueId: v, name: "Mine now" }),
+		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
+		await expect(
+			applyArchiveVenue(other.adminUserId, { venueId: v }),
+		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
+		const [row] = await testDb.select().from(venues).where(eq(venues.id, v));
+		expect(row.name).toBe("Hall");
+		expect(row.archivedAt).toBeNull();
+	});
+
+	// ---- who may list ---------------------------------------------------------
+
+	// protects=a plain member and the TMOD (session) read the active venues, archived ones left out;
+	// fails_when=an archived venue leaks, or a member is refused;
+	// no_claim=the TMOD's meeting-scoped arm, covered below.
+	it.each([
+		["a plain member", () => member],
+		["the TMOD", () => tmod],
+	] as const)("%s lists the active venues only", async (_n, who) => {
+		await mkVenue(club.clubId, "Hall");
+		await mkVenue(club.clubId, "Old Hall", { archivedAt: new Date() });
+		const list = await listClubVenuesFor({
+			userId: who().userId,
+			clubId: club.clubId,
+		});
+		expect(list.map((v) => v.label)).toEqual(["Hall"]);
+	});
+
+	// protects=includeArchived is officer-only: a member and the TMOD are refused, an officer gets both sets;
+	// fails_when=includeArchived is honoured for a non-officer;
+	// no_claim=addresses of archived venues are not otherwise hidden from officers.
+	it("includeArchived is officer-only", async () => {
+		await mkVenue(club.clubId, "Hall");
+		await mkVenue(club.clubId, "Old Hall", { archivedAt: new Date() });
+		for (const who of [member, tmod]) {
+			await expect(
+				listClubVenuesFor({
+					userId: who.userId,
+					clubId: club.clubId,
+					includeArchived: true,
+				}),
+			).rejects.toThrow(NO_PERMISSION_MESSAGE);
+		}
+		const all = await listClubVenuesFor({
+			userId: vpe.userId,
+			clubId: club.clubId,
+			includeArchived: true,
+		});
+		expect(all.map((v) => [v.label, v.archived])).toEqual([
+			["Hall", false],
+			["Old Hall", true],
+		]);
+	});
+
+	// protects=a non-member reads no venue list, with or without includeArchived;
+	// fails_when=the list is readable by anyone signed in;
+	// no_claim=the signed-out caller.
+	it("a non-member lists nothing", async () => {
+		await mkVenue(club.clubId, "Hall");
+		await expect(
+			listClubVenuesFor({ userId: outsider.userId, clubId: club.clubId }),
+		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
+		await expect(
+			listClubVenuesFor({
+				userId: outsider.userId,
+				clubId: club.clubId,
+				includeArchived: true,
+			}),
+		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
+	});
+
+	// protects=the signed-out self-asserted TMOD of a meeting gets THAT club's active venues through the meeting;
+	// fails_when=the meeting arm returns archived venues or another club's;
+	// no_claim=says nothing about a session-bound TMOD (covered above).
+	it("the TMOD lists their own club's active venues through the meeting", async () => {
+		await mkVenue(club.clubId, "Hall");
+		await mkVenue(club.clubId, "Old Hall", { archivedAt: new Date() });
+		await mkVenue(other.clubId, "Elsewhere");
+		const list = await listClubVenuesFor({
+			userId: null,
+			clubId: club.clubId,
+			meetingId: club.meetingId,
+			selfMemberId: tmod.memberId,
+		});
+		expect(list.map((v) => v.label)).toEqual(["Hall"]);
+	});
+
+	// protects=a TMOD of club A's meeting cannot list club B's venues by naming B;
+	// fails_when=the meeting arm trusts the clubId the caller sent;
+	// no_claim=an admin of B asking for B directly is a legitimate read.
+	it("the TMOD cannot list another club's venues", async () => {
+		await mkVenue(other.clubId, "Elsewhere");
+		await expect(
+			listClubVenuesFor({
+				userId: null,
+				clubId: other.clubId,
+				meetingId: club.meetingId,
+				selfMemberId: tmod.memberId,
+			}),
+		).rejects.toThrow(NO_PERMISSION_MESSAGE);
+	});
+
+	// protects=a self-assert by someone who does not hold the TMOD slot is refused, includeArchived or not;
+	// fails_when=any roster id passes the meeting arm;
+	// no_claim=the session-bound binding rule itself (meeting-authz.integration.test.ts).
+	it("a non-TMOD self-assert is refused", async () => {
+		await mkVenue(club.clubId, "Hall");
+		await expect(
+			listClubVenuesFor({
+				userId: null,
+				clubId: club.clubId,
+				meetingId: club.meetingId,
+				selfMemberId: club.memberId,
+			}),
+		).rejects.toThrow(NO_PERMISSION_MESSAGE);
+		await expect(
+			listClubVenuesFor({
+				userId: null,
+				clubId: club.clubId,
+				meetingId: club.meetingId,
+				selfMemberId: tmod.memberId,
+				includeArchived: true,
+			}),
+		).rejects.toThrow(NO_PERMISSION_MESSAGE);
+	});
+
+	// ---- uniqueness and the archive guard -------------------------------------
+
+	// protects=two active venues cannot share a label, ignoring case, and the refusal is a field error on name;
+	// fails_when=the pre-check or the index is gone, or the error is not a VenueFieldError;
+	// no_claim=an archived venue's label is free (covered by the unarchive test).
+	it("refuses a second active venue with the same label, ignoring case", async () => {
+		await applyCreateVenue(club.adminUserId, {
+			clubId: club.clubId,
+			name: "Hall",
+		});
+		const err = await applyCreateVenue(club.adminUserId, {
+			clubId: club.clubId,
+			name: " hall ",
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(VenueFieldError);
+		expect(err.field).toBe("name");
+		const count = await testDb
+			.select({ id: venues.id })
+			.from(venues)
+			.where(eq(venues.clubId, club.clubId));
+		expect(count).toHaveLength(1);
+		// Another club may use the same label.
+		await expect(
+			applyCreateVenue(other.adminUserId, {
+				clubId: other.clubId,
+				name: "Hall",
+			}),
+		).resolves.toBeDefined();
+	});
+
+	// protects=a venue needs a name or an address, and a rename onto another venue's label is refused;
+	// fails_when=a blank venue is stored, or an update can collide with a sibling;
+	// no_claim=the database CHECK, which tests in venue-logic.integration.test.ts cover.
+	it("needs a name or an address, and a rename cannot clash", async () => {
+		await expect(
+			applyCreateVenue(club.adminUserId, { clubId: club.clubId, name: "  " }),
+		).rejects.toBeInstanceOf(VenueFieldError);
+		const a = await mkVenue(club.clubId, "Hall");
+		await mkVenue(club.clubId, "Library");
+		await expect(
+			applyUpdateVenue(club.adminUserId, { venueId: a, name: "LIBRARY" }),
+		).rejects.toBeInstanceOf(VenueFieldError);
+		const [row] = await testDb.select().from(venues).where(eq(venues.id, a));
+		expect(row.name).toBe("Hall");
+	});
+
+	// protects=the club default's venue and the schedule's venue cannot be archived, the reason names which, and the row is unchanged;
+	// fails_when=the guard is removed, names the wrong one, or archives anyway;
+	// no_claim=a meeting pointing at the venue does not block (meetings may use archived venues).
+	it("refuses to archive the club default's venue or the schedule's, naming it", async () => {
+		const forDefault = await mkVenue(club.clubId, "Default Hall");
+		const forSchedule = await mkVenue(club.clubId, "Schedule Hall");
+		await testDb
+			.update(clubs)
+			.set({ defaultVenueId: forDefault })
+			.where(eq(clubs.id, club.clubId));
+		await testDb.insert(clubMeetingRecurrence).values({
+			clubId: club.clubId,
+			mode: "interval",
+			weekday: 2,
+			intervalWeeks: 1,
+			anchorDate: "2026-01-06",
+			timeOfDay: "19:00",
+			venueId: forSchedule,
+		});
+		const d = await applyArchiveVenue(club.adminUserId, {
+			venueId: forDefault,
+		}).catch((e) => e);
+		expect(d).toBeInstanceOf(VenueValidationError);
+		expect(d.message).toMatch(/default meeting location/);
+		const s = await applyArchiveVenue(club.adminUserId, {
+			venueId: forSchedule,
+		}).catch((e) => e);
+		expect(s).toBeInstanceOf(VenueValidationError);
+		expect(s.message).toMatch(/recurring schedule/);
+		const rows = await testDb
+			.select({ archivedAt: venues.archivedAt })
+			.from(venues)
+			.where(eq(venues.clubId, club.clubId));
+		expect(rows.every((r) => r.archivedAt === null)).toBe(true);
+	});
+
+	// protects=an unused venue archives and a meeting that points at it keeps it;
+	// fails_when=archiving clears the meeting's pointer or refuses a venue only meetings use;
+	// no_claim=says nothing about picking an archived venue (resolveVenuePick tests).
+	it("archives a venue only meetings use, and they keep it", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		await testDb
+			.update(meetings)
+			.set({ venueId: v, room: "A", location: "Hall · A" })
+			.where(eq(meetings.id, club.meetingId));
+		await applyArchiveVenue(vpe.userId, { venueId: v });
+		const [row] = await testDb.select().from(venues).where(eq(venues.id, v));
+		expect(row.archivedAt).not.toBeNull();
+		expect(await rowOf(club.meetingId)).toMatchObject({
+			venueId: v,
+			room: "A",
+		});
+	});
+
+	// protects=unarchiving is refused while an active venue has the same label, and allowed once it is free;
+	// fails_when=the clash check is missing (the unique index would 500 instead) or blocks a free label;
+	// no_claim=does not prove the clash message wording.
+	it("refuses to unarchive onto a clashing label", async () => {
+		const old = await mkVenue(club.clubId, "Hall", { archivedAt: new Date() });
+		const clash = await mkVenue(club.clubId, "hall");
+		await expect(
+			applyUnarchiveVenue(club.adminUserId, { venueId: old }),
+		).rejects.toBeInstanceOf(VenueFieldError);
+		await testDb
+			.update(venues)
+			.set({ archivedAt: new Date() })
+			.where(eq(venues.id, clash));
+		await applyUnarchiveVenue(club.adminUserId, { venueId: old });
+		const [row] = await testDb.select().from(venues).where(eq(venues.id, old));
+		expect(row.archivedAt).toBeNull();
+	});
+
+	// ---- rename keeps the legacy text; address is live -------------------------
+
+	// protects=a rename rewrites the legacy text on the club default, the schedule and the meetings that point at the venue (each with its own room), and on no other row;
+	// fails_when=a pointing table is skipped, a room is dropped, or another venue's rows are touched;
+	// no_claim=the rendered payloads, which read the pair.
+	it("a rename rewrites the legacy text on every pointing row and no other", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		const bystander = await mkVenue(club.clubId, "Library");
+		await testDb
+			.update(clubs)
+			.set({ defaultVenueId: v, defaultRoom: "A", defaultLocation: "Hall · A" })
+			.where(eq(clubs.id, club.clubId));
+		await testDb.insert(clubMeetingRecurrence).values({
+			clubId: club.clubId,
+			mode: "interval",
+			weekday: 2,
+			intervalWeeks: 1,
+			anchorDate: "2026-01-06",
+			timeOfDay: "19:00",
+			venueId: v,
+			location: "Hall",
+		});
+		await testDb
+			.update(meetings)
+			.set({ venueId: v, room: "B", location: "Hall · B" })
+			.where(eq(meetings.id, club.meetingId));
+		const [far] = await testDb
+			.insert(meetings)
+			.values({
+				clubId: club.clubId,
+				scheduledAt: new Date(Date.now() + 14 * 864e5),
+				venueId: bystander,
+				location: "Library",
+			})
+			.returning({ id: meetings.id });
+		await applyUpdateVenue(club.adminUserId, {
+			venueId: v,
+			name: "Civic Hall",
+			address: "1 Main St",
+		});
+		const [c] = await testDb
+			.select({ t: clubs.defaultLocation })
+			.from(clubs)
+			.where(eq(clubs.id, club.clubId));
+		const [r] = await testDb
+			.select({ t: clubMeetingRecurrence.location })
+			.from(clubMeetingRecurrence)
+			.where(eq(clubMeetingRecurrence.clubId, club.clubId));
+		expect(c.t).toBe("Civic Hall · A");
+		expect(r.t).toBe("Civic Hall");
+		expect((await rowOf(club.meetingId)).location).toBe("Civic Hall · B");
+		expect((await rowOf(far.id)).location).toBe("Library");
+		// A venue of another club is untouched.
+		const foreign = await mkVenue(other.clubId, "Hall");
+		await applyUpdateVenue(club.adminUserId, {
+			venueId: v,
+			name: "Civic Hall 2",
+		});
+		const [f] = await testDb
+			.select()
+			.from(venues)
+			.where(eq(venues.id, foreign));
+		expect(f.name).toBe("Hall");
+	});
+
+	// protects=editing an address changes what every meeting on the venue renders, past ones included (one live row, no per-meeting copy);
+	// fails_when=updateVenue copies the address onto meetings, or past meetings keep the old one;
+	// no_claim=the guest-facing renderings of #1704, which have their own tests.
+	it("an address edit is live on future and past meetings", async () => {
+		const v = await mkVenue(club.clubId, "Hall", { address: "Old St" });
+		const [past] = await testDb
+			.insert(meetings)
+			.values({
+				clubId: club.clubId,
+				scheduledAt: new Date(Date.now() - 30 * 864e5),
+				status: "completed",
+				venueId: v,
+				location: "Hall",
+			})
+			.returning({ id: meetings.id });
+		await testDb
+			.update(meetings)
+			.set({ venueId: v, location: "Hall" })
+			.where(eq(meetings.id, club.meetingId));
+		await applyUpdateVenue(club.adminUserId, {
+			venueId: v,
+			name: "Hall",
+			address: "New Ave",
+		});
+		const summary = await loadNextMeetingSummary(club.clubId, new Date());
+		expect(summary.nextMeeting?.address).toBe("New Ave");
+		expect((await rowOf(past.id)).venueId).toBe(v);
+		const names = await loadVenueNames(testDb, [v]);
+		expect(names.get(v)?.address).toBe("New Ave");
+	});
+
+	// ---- the { venueId, room } pair on the forms' writers ---------------------
+
+	// protects=create stores the picked pair, the legacy text beside it, and venueId wins over typed text;
+	// fails_when=the pair is ignored in favour of `location`, or the room is lost;
+	// no_claim=the form's own prefill.
+	it("manual create stores the picked venue and room; venueId beats text", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		const { meetingId } = await applyCreateMeeting({
+			clubId: club.clubId,
+			scheduledAt: "2031-03-04T19:00",
+			location: "Somewhere else",
+			venueId: v,
+			room: "  Room B ",
+		});
+		expect(await rowOf(meetingId)).toEqual({
+			location: "Hall · Room B",
+			venueId: v,
+			room: "Room B",
+		});
+		const bare = await applyCreateMeeting({
+			clubId: club.clubId,
+			scheduledAt: "2031-03-11T19:00",
+			venueId: null,
+			room: "ignored",
+		});
+		expect(await rowOf(bare.meetingId)).toEqual({
+			location: null,
+			venueId: null,
+			room: null,
+		});
+	});
+
+	// protects=a venue of ANOTHER club is refused on create, batch, schedule, club default and meta patch;
+	// fails_when=any writer accepts a foreign id (the composite FK would then 500 instead of a clean refusal);
+	// no_claim=the FK itself, covered by venue-logic.integration.test.ts.
+	it("a foreign club's venueId is refused on every writer", async () => {
+		const foreign = await mkVenue(other.clubId, "Elsewhere");
+		await expect(
+			applyCreateMeeting({
+				clubId: club.clubId,
+				scheduledAt: "2031-03-04T19:00",
+				venueId: foreign,
+			}),
+		).rejects.toBeInstanceOf(VenueValidationError);
+		await expect(
+			applyBatchCreateMeetings({
+				clubId: club.clubId,
+				wallTimes: ["2031-04-01T19:00"],
+				venueId: foreign,
+			}),
+		).rejects.toBeInstanceOf(VenueValidationError);
+		await expect(
+			saveRecurrenceRule(club.clubId, {
+				mode: "interval",
+				weekday: 2,
+				intervalWeeks: 1,
+				anchorDate: "2031-01-07",
+				ordinals: null,
+				timeOfDay: "19:00",
+				location: null,
+				venueId: foreign,
+				keepAhead: 1,
+				enabled: false,
+			}),
+		).rejects.toBeInstanceOf(VenueValidationError);
+		await expect(
+			applyClubProfileUpdate({ clubId: club.clubId, defaultVenueId: foreign }),
+		).rejects.toBeInstanceOf(VenueValidationError);
+		await expect(
+			applyMeetingMetaPatch({
+				meetingId: club.meetingId,
+				actorMemberId: null,
+				venueId: foreign,
+			}),
+		).rejects.toBeInstanceOf(VenueValidationError);
+		expect((await rowOf(club.meetingId)).venueId).toBeNull();
+	});
+
+	// protects=batch, schedule and club-default forms store the pair and the legacy text, and "No venue" clears venue and room;
+	// fails_when=any writer drops the room, ignores venueId, or leaves a room with no venue;
+	// no_claim=the top-up that copies the schedule's pair (venue-logic.integration.test.ts).
+	it("batch, schedule and club default take the pair, and No venue clears both", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		const batch = await applyBatchCreateMeetings({
+			clubId: club.clubId,
+			wallTimes: ["2031-04-01T19:00"],
+			venueId: v,
+			room: "C",
+		});
+		expect(await rowOf(batch.created[0].meetingId)).toEqual({
+			location: "Hall · C",
+			venueId: v,
+			room: "C",
+		});
+		const rule = (venueId: string | null, room: string | null) => ({
+			mode: "interval" as const,
+			weekday: 2,
+			intervalWeeks: 1,
+			anchorDate: "2031-01-07",
+			ordinals: null,
+			timeOfDay: "19:00",
+			location: null,
+			venueId,
+			room,
+			keepAhead: 1,
+			enabled: false,
+		});
+		const saved = await saveRecurrenceRule(club.clubId, rule(v, "D"));
+		expect(saved.rule).toMatchObject({
+			venueId: v,
+			room: "D",
+			location: "Hall · D",
+		});
+		await applyClubProfileUpdate({
+			clubId: club.clubId,
+			defaultVenueId: v,
+			defaultRoom: "E",
+		});
+		const [c] = await testDb
+			.select()
+			.from(clubs)
+			.where(eq(clubs.id, club.clubId));
+		expect(c).toMatchObject({
+			defaultVenueId: v,
+			defaultRoom: "E",
+			defaultLocation: "Hall · E",
+		});
+		const cleared = await saveRecurrenceRule(club.clubId, rule(null, "orphan"));
+		expect(cleared.rule).toMatchObject({
+			venueId: null,
+			room: null,
+			location: null,
+		});
+		await applyClubProfileUpdate({
+			clubId: club.clubId,
+			defaultVenueId: null,
+			defaultRoom: "orphan",
+		});
+		const [c2] = await testDb
+			.select()
+			.from(clubs)
+			.where(eq(clubs.id, club.clubId));
+		expect(c2).toMatchObject({
+			defaultVenueId: null,
+			defaultRoom: null,
+			defaultLocation: null,
+		});
+		expect(
+			clubProfileSchema.safeParse({
+				clubId: club.clubId,
+				defaultVenueId: "nope",
+			}).success,
+		).toBe(false);
+	});
+
+	// protects=opening the meta dialog and saving unchanged writes nothing: no UPDATE-visible change and no meeting_edit entry;
+	// fails_when=the unchanged pair is written or logged;
+	// no_claim=other fields' round trip (meeting-meta-patch.integration.test.ts).
+	it("resubmitting the same pair writes nothing", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		await testDb
+			.update(meetings)
+			.set({ venueId: v, room: "A", location: "Hall · A" })
+			.where(eq(meetings.id, club.meetingId));
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: null,
+			venueId: v,
+			room: "A",
+		});
+		const logs = await testDb
+			.select({ id: activityLog.id })
+			.from(activityLog)
+			.where(
+				and(
+					eq(activityLog.targetId, club.meetingId),
+					eq(activityLog.action, "meeting_edit"),
+				),
+			);
+		expect(logs).toHaveLength(0);
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: "Hall · A",
+			venueId: v,
+			room: "A",
+		});
+	});
+
+	// protects=a TMOD (canReschedule false) can move their meeting to another active venue and change the room, with the legacy text following;
+	// fails_when=the TMOD arm refuses a pick, or the text column is left stale;
+	// no_claim=that the TMOD can mint, edit or archive a venue (they cannot: no such fn accepts them).
+	it("a TMOD sets another active venue and the room", async () => {
+		const a = await mkVenue(club.clubId, "Hall");
+		const b = await mkVenue(club.clubId, "Library");
+		await testDb
+			.update(meetings)
+			.set({ venueId: a, room: "A", location: "Hall · A" })
+			.where(eq(meetings.id, club.meetingId));
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: tmod.memberId,
+			canReschedule: false,
+			venueId: b,
+			room: "Back room",
+		});
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: "Library · Back room",
+			venueId: b,
+			room: "Back room",
+		});
+	});
+
+	// protects=a TMOD's pick of an archived venue that is not the meeting's current one is refused, the stored place unchanged;
+	// fails_when=the archived check is missing or compares against the wrong row;
+	// no_claim=an admin's pick of an archived venue (refused by the same rule, not separately asserted).
+	it("refuses a TMOD's archived, non-current venue", async () => {
+		const a = await mkVenue(club.clubId, "Hall");
+		const gone = await mkVenue(club.clubId, "Old Hall", {
+			archivedAt: new Date(),
+		});
+		await testDb
+			.update(meetings)
+			.set({ venueId: a, location: "Hall" })
+			.where(eq(meetings.id, club.meetingId));
+		const err = await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: tmod.memberId,
+			canReschedule: false,
+			venueId: gone,
+		}).catch((e) => e);
+		expect(err).toBeInstanceOf(VenueValidationError);
+		expect(err.message).toMatch(/archived/);
+		expect((await rowOf(club.meetingId)).venueId).toBe(a);
+	});
+
+	// protects=a meeting whose venue is archived keeps it on save (a room edit, the same venue), and "No venue" stores null/null;
+	// fails_when=saving an archived current venue is refused, or No venue leaves a room behind;
+	// no_claim=that a different archived venue is accepted (it is not).
+	it("keeps an archived current venue, and No venue stores null", async () => {
+		const gone = await mkVenue(club.clubId, "Old Hall", {
+			archivedAt: new Date(),
+		});
+		await testDb
+			.update(meetings)
+			.set({ venueId: gone, room: "A", location: "Old Hall · A" })
+			.where(eq(meetings.id, club.meetingId));
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: tmod.memberId,
+			canReschedule: false,
+			venueId: gone,
+			room: "B",
+		});
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: "Old Hall · B",
+			venueId: gone,
+			room: "B",
+		});
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: tmod.memberId,
+			canReschedule: false,
+			venueId: null,
+			room: "left over",
+		});
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: null,
+			venueId: null,
+			room: null,
+		});
+	});
+});

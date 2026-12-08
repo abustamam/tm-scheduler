@@ -940,6 +940,10 @@ the nouns in `src/db/schema.ts`.
   sits in one area per year; a term is current only in this year's division. Nothing is copied
   forward on July 1 and nothing needs a scheduled job: the year check alone changes what is current.
 
+**Venue** — a club-level place meetings happen: a familiar name and one free-text address (at least one of the two). The club default, the standing schedule and each meeting point at a venue live, so editing its address changes every meeting that uses it, past ones included. Admin or VP Education adds, edits and archives venues (Club settings); a venue is archived, never deleted, and the club default's venue and the schedule's venue cannot be archived. Active venues' labels are unique within a club, ignoring case. A meeting's TMOD may pick any active venue of the club but never manage one (#1703, #1700).
+
+**Room** — free text beside a venue (at most 200 characters) at each level: club default, schedule, meeting. It never exists without its venue: "No venue" clears it. Rendered after the venue's label, `Hall · Room B`.
+
 **Meeting template** — a named bundle of a role set plus a flat run-of-show, letting a meeting
 run a shape other than the club's standard night (today: **Speech Contest**).
 `meetings.template_id` NULL is the standard meeting and reads the code-derived `RUN_OF_SHOW`;
@@ -1170,7 +1174,7 @@ reminder links do not 404. Multi-club switching is built (`club-switcher.tsx`).
   had not been true for some time — a paper sign-up sheet is the model, and anybody standing at
   one can cross a name out. ADR-0026 is what narrows it: from its children on, release needs a
   SESSION bound to a member of the club, because it takes something away from somebody.
-- A meeting's **agenda content** — meta (theme, Word of the Day, notes, location) and slot
+- A meeting's **agenda content** — meta (theme, Word of the Day, notes, location (pick a venue of the club and set the room; managing venues is admin/vpe)) and slot
   assignment / count — may be edited by a club `admin`/`vpe` **or** by the self-asserted
   member holding that meeting's Toastmaster (TMOD) slot. **Reschedule, cancel, and status
   stay `admin`/`vpe`-only.** TMOD self-serve editing is an interim self-assert measure pending

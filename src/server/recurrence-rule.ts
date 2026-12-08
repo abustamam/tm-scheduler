@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { MEETING_FIELDS } from "#/lib/meeting-limits";
+import { MEETING_FIELDS, MEETING_LIMITS } from "#/lib/meeting-limits";
 import { requireClubRole, requireUser } from "./guards";
 import {
 	deleteRecurrenceRule,
@@ -27,6 +27,10 @@ const saveSchema = z
 		// copies this into every auto-created meeting, so a literal here is a
 		// third source of truth for one number (#525).
 		location: MEETING_FIELDS.location.nullable().default(null),
+		// A venue picker's pair (#1703): `venueId` (null is "No venue") wins over
+		// `location`, which stays for the connector.
+		venueId: uuid.nullable().optional(),
+		room: z.string().max(MEETING_LIMITS.location).nullable().optional(),
 		// Config form bound: 1..12 (the DB check allows up to MAX_BATCH=52).
 		keepAhead: z.number().int().min(1).max(12),
 		enabled: z.boolean(),
@@ -69,6 +73,8 @@ export const saveClubRecurrenceRule = createServerFn({ method: "POST" })
 			ordinals: data.ordinals,
 			timeOfDay: data.timeOfDay,
 			location: data.location,
+			venueId: data.venueId,
+			room: data.room,
 			keepAhead: data.keepAhead,
 			enabled: data.enabled,
 		};

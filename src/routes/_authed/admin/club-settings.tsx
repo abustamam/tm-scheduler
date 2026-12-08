@@ -18,6 +18,10 @@ import {
 import { toast } from "sonner";
 import { AreaNotice } from "#/components/club/area-notice";
 import { CharterSettings } from "#/components/club/charter-settings";
+import {
+	archivedCurrentOption,
+	VenuePicker,
+} from "#/components/club/venue-picker";
 import { PageContainer } from "#/components/page-container";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -273,11 +277,23 @@ export const Route = createFileRoute("/_authed/admin/club-settings")({
 				getGuestInviteTemplates({ data: context.adminClub.clubId }),
 			)
 			.catch(() => null);
+		// The club's venues, archived included (#1703). Imported here for the same
+		// reason as the promo template, and non-fatal like it: a failed read hides
+		// the Venues section and the default picker, and leaves the stored default
+		// as it is.
+		const venues = await import("#/server/venues")
+			.then(({ listClubVenues }) =>
+				listClubVenues({
+					data: { clubId: context.adminClub.clubId, includeArchived: true },
+				}),
+			)
+			.catch(() => null);
 		return {
 			profile,
 			agenda,
 			logoMeta,
 			timezone,
+			venues,
 			promoTemplate,
 			guestInviteTemplates,
 			charter,
@@ -410,6 +426,12 @@ export function ZoneOptions({ zones }: { zones: readonly string[] }) {
 	));
 }
 
+const VenuesSection = lazy(() =>
+	import("#/components/club/venues-section").then((m) => ({
+		default: m.VenuesSection,
+	})),
+);
+
 const PromoTemplateEditor = lazy(() =>
 	import("#/components/club/promo-template-editor").then((m) => ({
 		default: m.PromoTemplateEditor,
@@ -534,6 +556,7 @@ function ClubSettings() {
 		agenda,
 		logoMeta,
 		timezone,
+		venues,
 		promoTemplate,
 		guestInviteTemplates,
 		charter,
@@ -608,7 +631,15 @@ function ClubSettings() {
 					district: String(form.get("district") ?? ""),
 					mission: String(form.get("mission") ?? ""),
 					meetingSchedule: String(form.get("meetingSchedule") ?? ""),
-					defaultLocation: String(form.get("defaultLocation") ?? ""),
+					// The picker's pair (#1703). Absent when the venues did not load:
+					// the stored default is then left alone.
+					...(form.get("defaultVenueId") === null
+						? {}
+						: {
+								defaultVenueId: String(form.get("defaultVenueId")) || null,
+								defaultRoom:
+									String(form.get("defaultRoom") ?? "").trim() || null,
+							}),
 					defaultJoinUrl,
 					defaultCountryCode: String(form.get("defaultCountryCode") ?? ""),
 				},
@@ -799,20 +830,31 @@ function ClubSettings() {
 						placeholder="e.g. 2nd & 4th Thursday, 6:45–7:45 PM"
 					/>
 				</div>
-				<div className="space-y-2">
-					<Label htmlFor="defaultLocation">Default meeting location</Label>
-					<Input
-						id="defaultLocation"
-						name="defaultLocation"
-						maxLength={MEETING_LIMITS.location}
-						defaultValue={profile?.defaultLocation ?? ""}
-						placeholder="e.g. Community Hall, Room B"
-					/>
-					<p className="text-xs text-muted-foreground">
-						Prefilled on the new-meeting forms, and used for meetings created
-						automatically when the schedule has no location of its own.
-					</p>
-				</div>
+				{venues ? (
+					<div className="space-y-2">
+						<VenuePicker
+							idPrefix="default"
+							venueFieldName="defaultVenueId"
+							roomFieldName="defaultRoom"
+							venueLabel="Default meeting venue"
+							venues={venues.filter((v) => !v.archived)}
+							defaultVenueId={profile?.defaultVenueId ?? null}
+							defaultRoom={profile?.defaultRoom ?? null}
+							archivedCurrent={archivedCurrentOption(
+								venues.filter((v) => !v.archived),
+								{
+									venueId: profile?.defaultVenueId ?? null,
+									label: profile?.defaultLocation ?? null,
+								},
+							)}
+						/>
+						<p className="text-xs text-muted-foreground">
+							Prefilled on the new-meeting forms, and used for meetings created
+							automatically when the schedule has no venue of its own. Add
+							venues in the Venues section below.
+						</p>
+					</div>
+				) : null}
 				<div className="space-y-2">
 					<Label htmlFor="defaultJoinUrl">Default video call link</Label>
 					<Input
@@ -866,6 +908,18 @@ function ClubSettings() {
 					)}
 				</Button>
 			</form>
+
+			{venues ? (
+				<Suspense fallback={null}>
+					<VenuesSection
+						key={adminClub.clubId}
+						clubId={adminClub.clubId}
+						venues={venues}
+						readOnly={viewingReadOnly}
+						onChanged={() => router.invalidate()}
+					/>
+				</Suspense>
+			) : null}
 
 			{charter ? (
 				<CharterSettings

@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { MEETING_FIELDS } from "#/lib/meeting-limits";
+import { MEETING_FIELDS, MEETING_LIMITS } from "#/lib/meeting-limits";
 import { MAX_BATCH } from "#/lib/meeting-recurrence";
 import {
 	applyBatchCreateMeetings,
@@ -24,6 +24,10 @@ const batchCreateSchema = z.object({
 	// public meeting page. Rejecting is right here — a batch create prefills
 	// nothing, so an error costs only the field being typed.
 	location: MEETING_FIELDS.location.optional(),
+	// A venue picker's pair (#1703): `venueId` (null is "No venue") wins over
+	// `location`. One pair for every meeting in the batch.
+	venueId: uuid.nullable().optional(),
+	room: z.string().max(MEETING_LIMITS.location).nullable().optional(),
 });
 
 /** Admin only: create many meetings from a recurrence in one transaction, each

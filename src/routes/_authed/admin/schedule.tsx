@@ -2,6 +2,10 @@ import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import {
+	archivedCurrentOption,
+	VenuePicker,
+} from "#/components/club/venue-picker";
 import { PageContainer } from "#/components/page-container";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -18,6 +22,7 @@ import {
 	getClubRecurrenceRule,
 	saveClubRecurrenceRule,
 } from "#/server/recurrence-rule";
+import { listClubVenues } from "#/server/venues";
 
 export const Route = createFileRoute("/_authed/admin/schedule")({
 	beforeLoad: ({ context }) => {
@@ -28,10 +33,11 @@ export const Route = createFileRoute("/_authed/admin/schedule")({
 		return { adminClub };
 	},
 	loader: async ({ context }) => {
-		const rule = await getClubRecurrenceRule({
-			data: context.adminClub.clubId,
-		});
-		return { rule };
+		const [rule, venues] = await Promise.all([
+			getClubRecurrenceRule({ data: context.adminClub.clubId }),
+			listClubVenues({ data: { clubId: context.adminClub.clubId } }),
+		]);
+		return { rule, venues };
 	},
 	component: RecurringSchedule,
 	head: ({ match }) => ({
@@ -56,7 +62,7 @@ function parseOrdinal(s: string): Ordinal {
 
 function RecurringSchedule() {
 	const { adminClub } = Route.useRouteContext();
-	const { rule } = Route.useLoaderData();
+	const { rule, venues } = Route.useLoaderData();
 	const router = useRouter();
 
 	const [mode, setMode] = useState<Mode>(rule?.mode ?? "interval");
@@ -69,7 +75,10 @@ function RecurringSchedule() {
 		rule?.ordinals?.map(parseOrdinal) ?? [2, 4],
 	);
 	const [timeOfDay, setTimeOfDay] = useState(rule?.timeOfDay ?? "19:00");
-	const [location, setLocation] = useState(rule?.location ?? "");
+	const [pair, setPair] = useState<{
+		venueId: string | null;
+		room: string | null;
+	}>({ venueId: rule?.venueId ?? null, room: rule?.room ?? null });
 	const [keepAhead, setKeepAhead] = useState(rule?.keepAhead ?? 4);
 	const [enabled, setEnabled] = useState(rule?.enabled ?? true);
 	const [submitting, setSubmitting] = useState(false);
@@ -96,7 +105,8 @@ function RecurringSchedule() {
 					anchorDate: mode === "interval" ? anchorDate : null,
 					ordinals: mode === "monthly" ? ordinals.map(String) : null,
 					timeOfDay,
-					location: location.trim() || null,
+					venueId: pair.venueId,
+					room: pair.room,
 					keepAhead,
 					enabled,
 				},
@@ -259,15 +269,17 @@ function RecurringSchedule() {
 							Always keep this many future meetings on the calendar.
 						</p>
 					</div>
-					<div className="space-y-2">
-						<Label htmlFor="location">Location (optional)</Label>
-						<Input
-							id="location"
-							value={location}
-							onChange={(e) => setLocation(e.target.value)}
-							placeholder="e.g. Community Center, Room 2"
-						/>
-					</div>
+					<VenuePicker
+						idPrefix="schedule"
+						venues={venues}
+						defaultVenueId={rule?.venueId ?? null}
+						defaultRoom={rule?.room ?? null}
+						archivedCurrent={archivedCurrentOption(venues, {
+							venueId: rule?.venueId ?? null,
+							label: rule?.location ?? null,
+						})}
+						onChange={setPair}
+					/>
 				</div>
 
 				<Button onClick={onSave} disabled={submitting}>

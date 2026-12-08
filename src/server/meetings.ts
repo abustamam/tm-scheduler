@@ -17,6 +17,7 @@ import { isDigitalVotingOn } from "#/lib/digital-voting";
 import {
 	JOIN_URL_FIELD,
 	MEETING_FIELDS,
+	MEETING_LIMITS,
 	MEETING_UPDATE_FIELDS,
 } from "#/lib/meeting-limits";
 import { pairedRoleIds } from "#/lib/meeting-roles";
@@ -874,6 +875,10 @@ const createMeetingSchema = z.object({
 	// HTML datetime-local value, interpreted in the club's timezone.
 	scheduledAt: z.string().min(1),
 	location: MEETING_FIELDS.location.optional(),
+	// A venue picker's pair (#1703). `venueId` (null is "No venue") wins over
+	// `location`, which stays for the connector and import paths.
+	venueId: z.string().uuid().nullable().optional(),
+	room: z.string().max(MEETING_LIMITS.location).nullable().optional(),
 	// #731. LENGTH only, and measured against the NORMALIZED value — see
 	// `JOIN_URL_FIELD`. The stored value's SHAPE comes from
 	// `normalizePresentationUrl` in `applyCreateMeeting` / `applyMeetingMetaPatch`.
@@ -910,6 +915,10 @@ const updateMeetingSchema = z.object({
 	scheduledAt: z.string().min(1).optional(),
 	lengthMinutes: z.number().int().positive().optional(),
 	location: MEETING_UPDATE_FIELDS.location.nullable().optional(),
+	// A venue picker's pair (#1703): `venueId` wins over `location`. The same
+	// rule for the admin and the self-asserted TMOD, in `applyMeetingMetaPatch`.
+	venueId: uuid.nullable().optional(),
+	room: z.string().max(MEETING_LIMITS.location).nullable().optional(),
 	// #731. Rejects rather than truncates, and measures the NORMALIZED length;
 	// `JOIN_URL_FIELD` carries both reasons.
 	joinUrl: JOIN_URL_FIELD.nullable().optional(),

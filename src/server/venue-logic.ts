@@ -231,3 +231,123 @@ export async function previewVenueLabel(
 		(await loadVenueShort(conn, { venueId: known.id, room: null })) ?? trimmed
 	);
 }
+
+// ---------------------------------------------------------------------------
+// Venue management and the pickers (#1703, part 2 of #1700).
+// ---------------------------------------------------------------------------
+
+/** A venue's address is one free-text field, capped here (the column has no cap). */
+export const VENUE_ADDRESS_MAX = 500;
+
+/** A refusal tied to one input, so a form can show it beside that input. */
+export class VenueFieldError extends VenueValidationError {
+	constructor(
+		readonly field: "name" | "address" | "room",
+		message: string,
+	) {
+		super(message);
+		this.name = "VenueFieldError";
+	}
+}
+
+/** A venue as the pickers and the Venues section read it. */
+export type ClubVenue = {
+	id: string;
+	name: string | null;
+	address: string | null;
+	/** `venueLabel`: the name, else the address. */
+	label: string;
+	archived: boolean;
+};
+
+/**
+ * The room a form sent, as a column value: trimmed, blank is null, at most
+ * `MEETING_LIMITS.location` characters, and always null with no venue (a room
+ * never exists without its venue; the table CHECKs say so too).
+ */
+export function normalizeRoom(
+	room: string | null | undefined,
+	venueId: string | null,
+): string | null {
+	if (!venueId) return null;
+	const trimmed = trimVenueText(room ?? "");
+	if (!trimmed) return null;
+	if (trimmed.length > MEETING_LIMITS.location) {
+		throw new VenueFieldError(
+			"room",
+			`A room must be ${MEETING_LIMITS.location} characters or fewer.`,
+		);
+	}
+	return trimmed;
+}
+
+/**
+ * Resolves what a picker sent (`{ venueId, room }`) to the columns to write.
+ * The venue must belong to THIS club, and an archived venue is accepted only
+ * when it is the row's CURRENT one (a form that opened on it and saved without
+ * moving it). `venueId: null` is "No venue": the room goes with it. Callers
+ * run this for officers and for the self-asserted TMOD alike; the TMOD gets no
+ * way to mint a venue because nothing here creates one.
+ */
+export async function resolveVenuePick(
+	conn: VenueConn,
+	clubId: string,
+	pick: { venueId: string | null; room?: string | null },
+	current: VenueRef | null,
+): Promise<VenueWrite> {
+	if (pick.venueId === null) {
+		return { venueId: null, room: null, location: null };
+	}
+	const [venue] = await conn
+		.select({ clubId: venues.clubId, archivedAt: venues.archivedAt })
+		.from(venues)
+		.where(eq(venues.id, pick.venueId))
+		.limit(1);
+	if (!venue || venue.clubId !== clubId) {
+		throw new VenueValidationError(
+			"That venue is not one of this club's venues.",
+		);
+	}
+	if (venue.archivedAt !== null && current?.venueId !== pick.venueId) {
+		throw new VenueValidationError(
+			"That venue is archived. Pick one of the club's active venues.",
+		);
+	}
+	return venueWriteValues(conn, {
+		venueId: pick.venueId,
+		room: normalizeRoom(pick.room, pick.venueId),
+	});
+}
+
+/** Every venue of a club, active first by label. Archived only when asked for. */
+export async function loadClubVenues(
+	conn: VenueConn,
+	clubId: string,
+	opts: { includeArchived?: boolean } = {},
+): Promise<ClubVenue[]> {
+	const rows = await conn
+		.select({
+			id: venues.id,
+			name: venues.name,
+			address: venues.address,
+			archivedAt: venues.archivedAt,
+		})
+		.from(venues)
+		.where(
+			and(
+				eq(venues.clubId, clubId),
+				opts.includeArchived ? undefined : isNull(venues.archivedAt),
+			),
+		)
+		.orderBy(
+			sql`${venues.archivedAt} IS NOT NULL`,
+			asc(VENUE_LABEL_SQL(venues.name, venues.address)),
+		);
+	return rows.map((r) => ({
+		id: r.id,
+		name: r.name,
+		address: r.address,
+		label: venueLabel(r),
+		archived: r.archivedAt !== null,
+	}));
+}

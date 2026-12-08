@@ -46,6 +46,25 @@ const patchField = (
 };
 
 /**
+ * The venue picker's pair as PATCH fields (#1703). The Venue select and the
+ * Room input are named `venueId` and `room`:
+ *
+ *   venue absent  → both `undefined`: the picker was not rendered (still
+ *                   loading, or it failed), so the stored place stays.
+ *   venue ""      → `venueId: null` ("No venue"), `room: null`.
+ *   venue an id   → that id, and the room trimmed (blank is null).
+ *
+ * The dialog sends `venueId` and `room` and NEVER `location`: `venueId` wins
+ * over typed text on the server, and the text column follows the pair.
+ */
+const venuePatch = (form: FormData) => {
+	const venue = form.get("venueId");
+	if (venue == null) return { venueId: undefined, room: undefined };
+	const venueId = String(venue) || null;
+	return { venueId, room: venueId ? patchField(form, "room") : null };
+};
+
+/**
  * Build the `updateMeeting` payload from the "Edit meeting" form. Pure so it can
  * be unit-tested without rendering the Radix dialog. Every text field is a patch
  * field — see `patchField`.
@@ -78,7 +97,7 @@ export function meetingUpdateFromForm(
 		meetingNumber:
 			numberRaw === null ? undefined : numberRaw ? Number(numberRaw) : null,
 		theme: patchField(form, "theme"),
-		location: patchField(form, "location"),
+		...venuePatch(form),
 		wordOfTheDay: patchField(form, "wordOfTheDay"),
 		wodDefinition: patchField(form, "wodDefinition"),
 		wodExample: patchField(form, "wodExample"),

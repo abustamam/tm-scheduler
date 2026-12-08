@@ -1,6 +1,11 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import {
+	archivedCurrentOption,
+	type VenueOption,
+	VenuePicker,
+} from "#/components/club/venue-picker";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -17,6 +22,7 @@ import { utcToZonedWallTime } from "#/lib/datetime";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { PROMO_LIMITS } from "#/lib/promo-template";
 import { type getMeeting, updateMeeting } from "#/server/meetings";
+import { listClubVenues } from "#/server/venues";
 import { meetingUpdateFromForm } from "./meeting-meta-form";
 
 function errMessage(err: unknown) {
@@ -92,6 +98,38 @@ export function MeetingMetaDialog({
 	useEffect(() => {
 		if (!open) setJoinUrlError(null);
 	}, [open]);
+
+	/**
+	 * The venues the Venue select offers (#1703): the meeting's club's ACTIVE
+	 * venues, read through the meeting so the self-asserted TMOD (no session) gets
+	 * them too. Loaded each time the dialog opens. While it loads, or when it
+	 * fails, the picker is not rendered and the save sends neither `venueId` nor
+	 * `room`, so the stored place is left alone rather than cleared.
+	 */
+	const [venues, setVenues] = useState<VenueOption[] | null>(null);
+	const [venuesFailed, setVenuesFailed] = useState(false);
+	useEffect(() => {
+		if (!open) {
+			setVenues(null);
+			setVenuesFailed(false);
+			return;
+		}
+		let cancelled = false;
+		listClubVenues({
+			data: { clubId: meeting.clubId, meetingId: meeting.id, selfMemberId },
+		})
+			.then((rows) => {
+				if (!cancelled) {
+					setVenues(rows.map((v) => ({ id: v.id, label: v.label })));
+				}
+			})
+			.catch(() => {
+				if (!cancelled) setVenuesFailed(true);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [open, meeting.clubId, meeting.id, selfMemberId]);
 
 	/** The same validator the server stores through (`normalizePresentationUrl`),
 	 *  run here only so a typo is caught before the round trip. Blank is always
@@ -234,14 +272,29 @@ export function MeetingMetaDialog({
 						<Label htmlFor="theme">Theme</Label>
 						<Input id="theme" name="theme" defaultValue={meeting.theme ?? ""} />
 					</div>
-					<div className="space-y-2">
-						<Label htmlFor="location">Location</Label>
-						<Input
-							id="location"
-							name="location"
-							defaultValue={meeting.location ?? ""}
+					{venues ? (
+						<VenuePicker
+							idPrefix="meta"
+							venues={venues}
+							defaultVenueId={meeting.venueId ?? null}
+							defaultRoom={meeting.room ?? null}
+							archivedCurrent={archivedCurrentOption(venues, {
+								venueId: meeting.venueId ?? null,
+								label:
+									meeting.venueName ??
+									meeting.address ??
+									meeting.location ??
+									null,
+							})}
+							venueLabel="Venue"
 						/>
-					</div>
+					) : (
+						<p className="text-sm text-muted-foreground">
+							{venuesFailed
+								? "Couldn't load the club's venues. The location is left as it is."
+								: "Loading venues…"}
+						</p>
+					)}
 					{/* #731 — a sibling of Location, never a replacement for it: a
 					    hybrid club fills in both, and an online-only club leaves
 					    Location blank. Deliberately NOT shown on /print, /present,

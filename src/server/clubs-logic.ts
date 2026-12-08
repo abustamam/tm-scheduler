@@ -19,6 +19,7 @@ import {
 	JOIN_URL_FIELD,
 	JOIN_URL_NOT_A_LINK_MESSAGE,
 	MEETING_FIELDS,
+	MEETING_LIMITS,
 } from "#/lib/meeting-limits";
 import { DEFAULT_COUNTRY_CODE } from "#/lib/phone";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
@@ -27,6 +28,7 @@ import { refuseTableTopicsSeconds } from "#/lib/table-topics-limits";
 import { isReadableClub } from "./club-readable-logic";
 import {
 	joinedLocation,
+	resolveVenuePick,
 	resolveVenueWriteKeeping,
 	VENUE_JOIN_COLUMNS,
 	type VenueWrite,
@@ -163,6 +165,9 @@ export type ClubProfile = {
 	mission: string | null;
 	meetingSchedule: string | null;
 	defaultLocation: string | null;
+	/** The default venue and room (#1703): what the settings picker opens on. */
+	defaultVenueId: string | null;
+	defaultRoom: string | null;
 	/** The video-call link new meetings start with (#1534). Any active member may read it, like `defaultLocation`. */
 	defaultJoinUrl: string | null;
 	defaultCountryCode: string | null;
@@ -179,6 +184,7 @@ export async function getClubProfile(
 			mission: clubs.mission,
 			meetingSchedule: clubs.meetingSchedule,
 			room: clubs.defaultRoom,
+			defaultVenueId: clubs.defaultVenueId,
 			...VENUE_JOIN_COLUMNS,
 			defaultJoinUrl: clubs.defaultJoinUrl,
 			defaultCountryCode: clubs.defaultCountryCode,
@@ -191,6 +197,7 @@ export async function getClubProfile(
 	const { room, venueName, venueAddress, ...rest } = row;
 	return {
 		...rest,
+		defaultRoom: room,
 		defaultLocation: joinedLocation({ venueName, venueAddress, room }),
 	};
 }
@@ -290,6 +297,10 @@ export const clubProfileSchema = z.object({
 		.transform((s) => (s.length === 0 ? null : s))
 		.nullable()
 		.optional(),
+	// A venue picker's pair (#1703): `defaultVenueId` (null is "No venue") wins
+	// over `defaultLocation`, which stays for the connector.
+	defaultVenueId: z.string().uuid().nullable().optional(),
+	defaultRoom: z.string().max(MEETING_LIMITS.location).nullable().optional(),
 	defaultJoinUrl,
 	defaultCountryCode: countryCode,
 });
@@ -306,7 +317,18 @@ async function applyClubProfileUpdateIn(conn: DbOrTx, input: ClubProfileInput) {
 	// officer; the text the form round-trips keeps the stored pair. The old text
 	// column is written beside it until #1706.
 	let venue: VenueWrite | undefined;
-	if (input.defaultLocation !== undefined) {
+	if (input.defaultVenueId !== undefined) {
+		const [current] = await conn
+			.select({ venueId: clubs.defaultVenueId, room: clubs.defaultRoom })
+			.from(clubs)
+			.where(eq(clubs.id, input.clubId));
+		venue = await resolveVenuePick(
+			conn,
+			input.clubId,
+			{ venueId: input.defaultVenueId, room: input.defaultRoom },
+			current ?? null,
+		);
+	} else if (input.defaultLocation !== undefined) {
 		const [current] = await conn
 			.select({ venueId: clubs.defaultVenueId, room: clubs.defaultRoom })
 			.from(clubs)

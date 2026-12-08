@@ -33,7 +33,7 @@ using the **same self-assert trust level as claiming** — no token, no session.
   `key` is still NULL falls back to an **exact** canonical-name match, never a prefix. One
   resolver (`findTmodSlot`, `src/lib/meeting-roles.ts`) backs both the client affordance and
   this gate. See #464.
-- **Scope — TMOD may:** edit meta (theme, Word of the Day, notes, location); assign a member
+- **Scope — TMOD may:** edit meta (theme, Word of the Day, notes, location (pick a venue of the club and set the room; managing venues is admin/vpe)); assign a member
   to any slot; unassign a member; and add/remove slots (change the speaker count). Everything
   is activity-logged via `actorMemberId`.
 - **Scope — `admin`/`vpe` only:** reschedule (`scheduledAt`/`lengthMinutes`), cancel, and
