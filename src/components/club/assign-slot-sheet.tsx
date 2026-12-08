@@ -24,6 +24,7 @@ import {
 	pickerTier,
 	resolveAssignAction,
 } from "#/lib/agenda";
+import { keptSpeechNote } from "#/lib/kept-speech-note";
 import { assignGuestSlot } from "#/server/guests";
 import { claimSlot, reassignSlot } from "#/server/slots";
 import {
@@ -47,6 +48,9 @@ type AssignSlot = {
 	assigneeName?: string | null;
 	assigneeId?: string | null;
 	assigneeGuestId?: string | null;
+	/** The speech the current holder has (#1712), for the "kept" note on the
+	 *  reassign and guest-assign toasts. Null or absent: none. */
+	speechTitle?: string | null;
 };
 
 /** roleDefinitionId → memberId → ISO date the member last held that role (#146). */
@@ -160,6 +164,21 @@ export function AssignSlotSheet({
 	// a held slot's picker renders only where `reassignSlot` would accept it.
 	const reassignBlocked = isReassign && !canReassign;
 
+	/** The toast options carrying the kept-speech note, or none (#1712). */
+	function keptNoteOptions() {
+		if (!slot) return undefined;
+		const note = keptSpeechNote({
+			isSpeakerRole: slot.isSpeakerRole,
+			assigneeId: slot.assigneeId ?? null,
+			assigneeGuestId: slot.assigneeGuestId ?? null,
+			assigneeName: slot.assigneeName ?? null,
+			speechTitle: slot.speechTitle ?? null,
+			isSelf:
+				actorMemberId !== null && (slot.assigneeId ?? null) === actorMemberId,
+		});
+		return note ? { description: note } : undefined;
+	}
+
 	async function pick(memberId: string) {
 		if (!slot || reassignBlocked) return;
 		const action = resolveAssignAction(slot);
@@ -207,7 +226,14 @@ export function AssignSlotSheet({
 			} else {
 				await direct();
 			}
-			toast.success(isReassign ? "Role reassigned." : "Role assigned.");
+			// The speech is unlinked only when the slot moves to a DIFFERENT person.
+			const kept =
+				isReassign && memberId !== slot.assigneeId
+					? keptNoteOptions()
+					: undefined;
+			const message = isReassign ? "Role reassigned." : "Role assigned.";
+			if (kept) toast.success(message, kept);
+			else toast.success(message);
 			await onAssigned();
 		} catch (err) {
 			showWriteError(err, "Something went wrong.");
@@ -226,7 +252,9 @@ export function AssignSlotSheet({
 			// No actor on the wire: assignGuestSlot is admin-gated and credits the
 			// membership the server resolved from the session (#396).
 			await assignGuestSlot({ data: { slotId: slot.id, ...payload } });
-			toast.success("Guest assigned.");
+			const kept = keptNoteOptions();
+			if (kept) toast.success("Guest assigned.", kept);
+			else toast.success("Guest assigned.");
 			await onAssigned();
 		} catch (err) {
 			showWriteError(err, "Something went wrong.");

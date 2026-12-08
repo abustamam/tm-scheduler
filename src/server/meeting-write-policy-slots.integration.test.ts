@@ -54,6 +54,7 @@ import {
 	type FrozenMeetingStatus,
 	MEETING_LOCKED_MESSAGE,
 } from "#/lib/meeting-lifecycle";
+import { SPEECH_SCHEDULED_ELSEWHERE_MESSAGE } from "#/lib/speech-messages";
 import { SIGN_IN_REQUIRED_MESSAGE } from "#/lib/write-proof";
 import {
 	cleanup,
@@ -146,11 +147,8 @@ const {
 	syncSlotsForRoleEnabledChange,
 } = await import("./slots-logic");
 const { applyAssignGuestToSlot } = await import("./guests-logic");
-const {
-	attachSpeechToOpenSlot,
-	SPEECH_ON_COMPLETED_MEETING_MESSAGE,
-	SPEECH_SCHEDULED_ELSEWHERE_MESSAGE,
-} = await import("./speeches-logic");
+const { attachSpeechToOpenSlot, SPEECH_ON_COMPLETED_MEETING_MESSAGE } =
+	await import("./speeches-logic");
 const { releaseSlotsAndMarkUnavailable } = await import("./availability-logic");
 const { clearAvailability, markUnavailableReleasing, setAvailability } =
 	await import("./availability");

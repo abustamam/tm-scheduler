@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -34,6 +35,9 @@ vi.mock("@tanstack/react-router", async (importOriginal) =>
 	),
 );
 
+const testQueryClient = new QueryClient({
+	defaultOptions: { queries: { retry: false } },
+});
 const noop = async () => {};
 const actions: MeetingAgendaActions = {
 	claim: noop,
@@ -111,25 +115,27 @@ function renderAgenda(
 		if (s.assigneeId) roleByMemberId[s.assigneeId] = slotLabel(s, roleCounts);
 	}
 	return render(
-		<MeetingAgenda
-			slots={slots}
-			viewer={viewer}
-			actions={actions}
-			roster={[]}
-			roleRecency={{}}
-			roleByMemberId={roleByMemberId}
-			unavailableMemberIds={[]}
-			pairedRoleIds={pairedRoleIds}
-			shareUrl="https://gavelup.app/club/test/meeting/m1"
-			meetingDate="Jan 1, 2026"
-			meeting={meeting}
-			// The route hands its own frozen answer in; the fixtures are 30 days
-			// out, so "not over" unless a test says otherwise via `extra`.
-			meetingOver={false}
-			requireIdentity={requireIdentity}
-			contactedMemberIds={[]}
-			{...extra}
-		/>,
+		<QueryClientProvider client={testQueryClient}>
+			<MeetingAgenda
+				slots={slots}
+				viewer={viewer}
+				actions={actions}
+				roster={[]}
+				roleRecency={{}}
+				roleByMemberId={roleByMemberId}
+				unavailableMemberIds={[]}
+				pairedRoleIds={pairedRoleIds}
+				shareUrl="https://gavelup.app/club/test/meeting/m1"
+				meetingDate="Jan 1, 2026"
+				meeting={meeting}
+				// The route hands its own frozen answer in; the fixtures are 30 days
+				// out, so "not over" unless a test says otherwise via `extra`.
+				meetingOver={false}
+				requireIdentity={requireIdentity}
+				contactedMemberIds={[]}
+				{...extra}
+			/>
+		</QueryClientProvider>,
 	);
 }
 
@@ -1406,7 +1412,11 @@ describe("MeetingAgenda: a holder who said they can't make it (#764)", () => {
 			meeting: meetingFixture(),
 			contactedMemberIds: [],
 		};
-		rerender(<MeetingAgenda {...props} />);
+		rerender(
+			<QueryClientProvider client={testQueryClient}>
+				<MeetingAgenda {...props} />
+			</QueryClientProvider>,
+		);
 		expect(screen.getByText("Held Holder")).toBeTruthy();
 		expect(screen.queryByRole("status")).toBeNull();
 	});

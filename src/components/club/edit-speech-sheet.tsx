@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import type React from "react";
 import { useState } from "react";
@@ -23,7 +24,11 @@ import {
 } from "#/lib/project-speech-windows";
 import { SPEAKER_LIMITS } from "#/lib/speaker-limits";
 import { speechWindowInputError } from "#/lib/speech-window";
-import { updateSpeakerDetails } from "#/server/slots";
+import {
+	getSavedSpeechesForSlot,
+	linkSavedSpeech,
+	updateSpeakerDetails,
+} from "#/server/slots";
 import {
 	addPastSpeechFn,
 	deletePastSpeechFn,
@@ -83,6 +88,85 @@ type SpeechSlot = {
 	/** Set for the `past-speech` writer (#1656). */
 	past?: PastSpeechTarget;
 };
+
+/**
+ * Whether the sheet offers the holder's saved speeches (#1712): the agenda
+ * writer, on a slot a member holds that has no speech yet. Not the speech-log
+ * or past-speech writers (`past` is set for those), not a slot with a speech,
+ * not an empty slot. A guest holder is refused by the server, which returns
+ * nothing, so the section stays hidden.
+ */
+export function showsSavedSpeeches(
+	slot: Pick<SpeechSlot, "past" | "assigneeId" | "speechTitle">,
+	writer: "agenda" | "speech-log" | "past-speech",
+): boolean {
+	return (
+		writer === "agenda" &&
+		slot.past === undefined &&
+		slot.assigneeId !== null &&
+		slot.speechTitle === null
+	);
+}
+
+/** The pathway, project and level that are set, joined for a row's second line. */
+function savedSpeechDetail(speech: {
+	pathwayPath: string | null;
+	projectName: string | null;
+	projectLevel: string | null;
+}): string {
+	return [speech.pathwayPath, speech.projectName, speech.projectLevel]
+		.filter((part): part is string => Boolean(part))
+		.join(" · ");
+}
+
+/** The holder's saved speeches above the form (#1712). Nothing while loading,
+ *  on an error, or with none, so the form works as it did. */
+function SavedSpeeches({
+	slotId,
+	busy,
+	onPick,
+}: {
+	slotId: string;
+	busy: boolean;
+	onPick: (speechId: string) => void;
+}) {
+	const { data } = useQuery({
+		queryKey: ["saved-speeches", slotId],
+		queryFn: () => getSavedSpeechesForSlot({ data: { slotId } }),
+		retry: false,
+	});
+	if (!data || data.length === 0) return null;
+	return (
+		<section className="space-y-2 px-4 pb-2" aria-label="Saved speeches">
+			<h3 className="text-sm font-semibold">Saved speeches</h3>
+			<ul className="space-y-2">
+				{data.map((speech) => {
+					const detail = savedSpeechDetail(speech);
+					return (
+						<li key={speech.id}>
+							<Button
+								type="button"
+								variant="outline"
+								disabled={busy}
+								onClick={() => onPick(speech.id)}
+								className="h-auto min-h-11 w-full flex-col items-start gap-0 py-2 text-left whitespace-normal"
+							>
+								<span className="block text-sm font-semibold">
+									{speech.title}
+								</span>
+								{detail ? (
+									<span className="text-muted-foreground block text-xs font-normal">
+										{detail}
+									</span>
+								) : null}
+							</Button>
+						</li>
+					);
+				})}
+			</ul>
+		</section>
+	);
+}
 
 export function EditSpeechSheet({
 	slot,
@@ -165,6 +249,22 @@ export function EditSpeechSheet({
 		Number(monthChoice) || 0,
 	);
 	const shownMonth = monthChoice;
+
+	async function pickSaved(speechId: string) {
+		if (!slot) return;
+		setBusy(true);
+		try {
+			const { title } = await linkSavedSpeech({
+				data: { slotId: slot.id, speechId },
+			});
+			toast.success(`Using "${title}".`);
+			await onSaved();
+		} catch (err) {
+			showWriteError(err, "Something went wrong.");
+		} finally {
+			setBusy(false);
+		}
+	}
 
 	async function removePast() {
 		const speechId = slot?.past?.speechId;
@@ -287,6 +387,9 @@ export function EditSpeechSheet({
 						— {slot?.label ?? ""}
 					</SheetTitle>
 				</SheetHeader>
+				{slot && showsSavedSpeeches(slot, writer) ? (
+					<SavedSpeeches slotId={slot.id} busy={busy} onPick={pickSaved} />
+				) : null}
 				{slot ? (
 					<form
 						key={slot?.id ?? "closed"}

@@ -3,6 +3,7 @@
 // Integration-testable by mocking `#/db`.
 import {
 	and,
+	asc,
 	eq,
 	gt,
 	inArray,
@@ -38,6 +39,10 @@ import {
 import { NO_PERMISSION_MESSAGE } from "#/lib/permission-message";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { speechWindowForProject } from "#/lib/project-speech-windows";
+import {
+	PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE,
+	SPEECH_SCHEDULED_ELSEWHERE_MESSAGE,
+} from "#/lib/speech-messages";
 import { isRealSpeechTitle, TBA_SPEECH_TITLE } from "#/lib/speech-title";
 import {
 	type ConnectorOfficerActor,
@@ -64,6 +69,7 @@ import { PLAN_ACCEPTING_CANCELLED } from "./meeting-write-options";
 import { lockMembershipsAgainstMerge } from "./membership-merge-lock";
 import { isEffectiveAdmin } from "./officers-logic";
 import { PermanentRefusal, toPermanentRefusal } from "./permanent-refusal";
+import { isUniqueViolation } from "./pg-errors";
 import { resolveProjectDisplay } from "./project-picker-logic";
 import { SLOT_GONE } from "./slot-write-answers";
 import { resolveWriteActorWithProof } from "./write-actor-logic";
@@ -394,7 +400,7 @@ export async function applyRemoveRoleSlot(input: {
 		.from(roleSlots)
 		.where(eq(roleSlots.id, input.slotId))
 		.limit(1);
-	if (!target) throw new Error("Role not found.");
+	if (!target) throw new Error(SLOT_NOT_FOUND_MESSAGE);
 
 	return db.transaction((tx) =>
 		removeRoleSlotCore(tx, { ...input, meetingId: target.meetingId }),
@@ -432,7 +438,7 @@ export async function removeRoleSlotCore(
 		)
 		.for("update")
 		.limit(1);
-	if (!slot) throw new Error("Role not found.");
+	if (!slot) throw new Error(SLOT_NOT_FOUND_MESSAGE);
 	if (isSlotHeld(slot)) {
 		throw new Error("Release the role before removing it.");
 	}
@@ -1527,7 +1533,7 @@ export async function lockSpeakerSlotForDetails(
 		)
 		.for("update", { of: roleSlots })
 		.limit(1);
-	if (!slot) throw new Error("Role not found.");
+	if (!slot) throw new Error(SLOT_NOT_FOUND_MESSAGE);
 	return { meetingStatus: meeting.status, ...slot };
 }
 
@@ -2358,7 +2364,7 @@ export async function claimSlotCore(
 		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
 		.where(eq(roleSlots.id, args.slotId))
 		.limit(1);
-	if (!slot) throw new Error("Role not found.");
+	if (!slot) throw new Error(SLOT_NOT_FOUND_MESSAGE);
 
 	// Before the meeting's status: a takedown answers for the reason it was taken
 	// down, not for the meeting's status.
@@ -2544,7 +2550,7 @@ export async function reassignSlotCore(
 		.where(eq(roleSlots.id, args.slotId))
 		.limit(1)
 		.for("update", { of: roleSlots });
-	if (!slot) throw new Error("Role not found.");
+	if (!slot) throw new Error(SLOT_NOT_FOUND_MESSAGE);
 	// #825. Neither caller reaches this through `requireMembership` — the
 	// browser path resolves a session ACTOR (`requireSessionActor`, #763) and
 	// `assign_roles` a bearer token — so the archive check does not arrive for
@@ -2715,7 +2721,7 @@ export async function releaseSlotCore(
 		.where(eq(roleSlots.id, args.slotId))
 		.limit(1)
 		.for("update", { of: roleSlots });
-	if (!slot) throw new Error("Role not found.");
+	if (!slot) throw new Error(SLOT_NOT_FOUND_MESSAGE);
 
 	// #555. Neither caller reaches this through `requireMembership` — the
 	// browser path resolves a session ACTOR (`requireSessionActor`, #763) and
@@ -3077,6 +3083,227 @@ export async function saveSpeakerDetailsCore(
 				input: args.details,
 			}),
 	});
+}
+
+export const SLOT_CHANGED_RELOAD_MESSAGE =
+	"This slot changed. Reload and try again.";
+export const SAVED_SPEECH_MEMBERS_ONLY_MESSAGE =
+	"Only a member's saved speech can be used here.";
+export const SAVED_SPEECH_NEEDS_SPEAKER_MESSAGE = "Assign a speaker first.";
+export const SLOT_ALREADY_HAS_SPEECH_MESSAGE =
+	"This slot already has a speech.";
+export const SAVED_SPEECH_NOT_YOURS_MESSAGE =
+	"That speech belongs to someone else.";
+export const SAVED_SPEECH_ON_ANOTHER_MEETING_MESSAGE =
+	"That speech is already on another meeting's agenda.";
+
+/**
+ * Link one of a member's saved (unscheduled) speeches to the speaker slot that
+ * member now holds (#1712). The meeting page's Edit speech sheet is the caller;
+ * the member-profile reschedule (`attachSpeechToOpenSlot`) cannot do this once
+ * the slot has a holder.
+ *
+ * Lock order (#1641): the meeting's slot-edit lock first, then ONE statement
+ * that takes the target slot and every slot holding the speech `FOR UPDATE` in
+ * ascending id. It does not go through `lockSpeakerSlotForDetails`, which
+ * locks the target slot before any source.
+ *
+ * A Person can belong to several clubs, so a source slot in ANOTHER club
+ * (cancelled meeting or not) refuses and nothing is written. Sources in this
+ * club on a cancelled meeting are unlinked; on any other meeting they refuse.
+ */
+export async function linkSavedSpeechToHeldSlot(
+	tx: Tx,
+	args: {
+		slotId: string;
+		speechId: string;
+		actorMemberId: string | null;
+		proof: WriteProof;
+	},
+): Promise<{ title: string }> {
+	const [pre] = await tx
+		.select({ meetingId: roleSlots.meetingId })
+		.from(roleSlots)
+		.where(eq(roleSlots.id, args.slotId))
+		.limit(1);
+	if (!pre) throw new Error(SLOT_NOT_FOUND_MESSAGE);
+	// The meetings of every slot that holds the speech now. A restore or a
+	// complete of a cancelled source meeting takes only that meeting's row lock,
+	// so the source meetings are locked together with the target, in ascending
+	// id order, BEFORE any slot row: the status read below is then not a race.
+	const preSources = await tx
+		.selectDistinct({ meetingId: roleSlots.meetingId })
+		.from(roleSlots)
+		.where(eq(roleSlots.speechId, args.speechId));
+	const lockedMeetingIds = [
+		...new Set([pre.meetingId, ...preSources.map((s) => s.meetingId)]),
+	].sort();
+	// Same mode as `lockMeetingForSlotEdit` (FOR NO KEY UPDATE).
+	const lockedMeetings = await tx
+		.select({ id: meetings.id, status: meetings.status })
+		.from(meetings)
+		.where(inArray(meetings.id, lockedMeetingIds))
+		.orderBy(asc(meetings.id))
+		.for("no key update");
+	const meeting = lockedMeetings.find((m) => m.id === pre.meetingId);
+	if (!meeting) throw new Error("Meeting not found.");
+
+	await tx
+		.select({ id: roleSlots.id })
+		.from(roleSlots)
+		.where(
+			or(eq(roleSlots.id, args.slotId), eq(roleSlots.speechId, args.speechId)),
+		)
+		.orderBy(asc(roleSlots.id))
+		.for("update");
+
+	const [slot] = await tx
+		.select({
+			isSpeakerRole: roleDefinitions.isSpeakerRole,
+			clubId: meetings.clubId,
+			meetingId: roleSlots.meetingId,
+			speechId: roleSlots.speechId,
+			assignedMemberId: roleSlots.assignedMemberId,
+			assignedGuestId: roleSlots.assignedGuestId,
+			personId: members.personId,
+		})
+		.from(roleSlots)
+		.innerJoin(
+			roleDefinitions,
+			eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+		)
+		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+		.leftJoin(members, eq(members.id, roleSlots.assignedMemberId))
+		.where(eq(roleSlots.id, args.slotId))
+		.limit(1);
+	if (!slot) throw new Error(SLOT_NOT_FOUND_MESSAGE);
+	if (!slot.isSpeakerRole) {
+		throw new Error("Only speaker roles have speech details.");
+	}
+	if (slot.meetingId !== meeting.id) {
+		throw new Error(SLOT_CHANGED_RELOAD_MESSAGE);
+	}
+	assertMeetingAccepts(meeting.status, "plan");
+	await assertClubNotArchived(slot.clubId, tx);
+
+	if (slot.assignedGuestId) {
+		throw new Error(SAVED_SPEECH_MEMBERS_ONLY_MESSAGE);
+	}
+	if (!slot.assignedMemberId || !slot.personId) {
+		throw new Error(SAVED_SPEECH_NEEDS_SPEAKER_MESSAGE);
+	}
+	if (slot.speechId) throw new Error(SLOT_ALREADY_HAS_SPEECH_MESSAGE);
+
+	const [speech] = await tx
+		.select({
+			id: speeches.id,
+			title: speeches.title,
+			personId: speeches.personId,
+			archived: speeches.archived,
+			deliveredOffSchedule: speeches.deliveredOffSchedule,
+			projectId: speeches.projectId,
+		})
+		.from(speeches)
+		.where(eq(speeches.id, args.speechId))
+		.limit(1);
+	if (!speech) throw new Error("Speech not found.");
+	if (speech.personId !== slot.personId) {
+		throw new Error(SAVED_SPEECH_NOT_YOURS_MESSAGE);
+	}
+	if (speech.deliveredOffSchedule) {
+		throw new Error(PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE);
+	}
+
+	const sources = await tx
+		.select({
+			id: roleSlots.id,
+			meetingId: roleSlots.meetingId,
+			clubId: meetings.clubId,
+			meetingStatus: meetings.status,
+		})
+		.from(roleSlots)
+		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+		.where(eq(roleSlots.speechId, args.speechId));
+	// A source that moved onto a meeting we did not lock (the speech was
+	// relinked between the pre-read and the slot lock): its status is not
+	// protected, so refuse with nothing written.
+	for (const source of sources) {
+		if (!lockedMeetingIds.includes(source.meetingId)) {
+			throw new Error(SLOT_CHANGED_RELOAD_MESSAGE);
+		}
+	}
+	// Refuse before writing anything: another club's lineup is never touched.
+	for (const source of sources) {
+		if (source.clubId !== slot.clubId) {
+			throw new Error(SPEECH_SCHEDULED_ELSEWHERE_MESSAGE);
+		}
+	}
+	for (const source of sources) {
+		if (source.meetingStatus !== "cancelled") {
+			throw new Error(SAVED_SPEECH_ON_ANOTHER_MEETING_MESSAGE);
+		}
+	}
+	if (sources.length > 0) {
+		await tx
+			.update(roleSlots)
+			.set({ speechId: null })
+			.where(
+				inArray(
+					roleSlots.id,
+					sources.map((source) => source.id),
+				),
+			);
+	}
+
+	// The conditional UPDATE is the last-line guard (ADR-0005); the unique index
+	// catches a concurrent link of the same speech that committed first.
+	let updated: { id: string }[];
+	try {
+		updated = await tx
+			.update(roleSlots)
+			.set({ speechId: args.speechId })
+			.where(
+				and(
+					eq(roleSlots.id, args.slotId),
+					isNull(roleSlots.speechId),
+					eq(roleSlots.assignedMemberId, slot.assignedMemberId),
+				),
+			)
+			.returning({ id: roleSlots.id });
+	} catch (err) {
+		if (isUniqueViolation(err)) {
+			throw new Error(SAVED_SPEECH_ON_ANOTHER_MEETING_MESSAGE);
+		}
+		throw err;
+	}
+	if (updated.length === 0) throw new Error(SLOT_CHANGED_RELOAD_MESSAGE);
+
+	// Scheduled again, so no longer a shelved draft.
+	if (speech.archived) {
+		await tx
+			.update(speeches)
+			.set({ archived: false, updatedAt: new Date() })
+			.where(eq(speeches.id, speech.id));
+	}
+
+	await logActivity(tx, {
+		clubId: slot.clubId,
+		actorMemberId: args.actorMemberId,
+		action: "meeting_edit",
+		targetType: "meeting",
+		targetId: slot.meetingId,
+		detail: {
+			change: "speaker_details",
+			slotId: args.slotId,
+			speechId: args.speechId,
+			before: { title: null, projectId: null },
+			after: { title: speech.title, projectId: speech.projectId },
+			reused: true,
+			proof: args.proof,
+			...(args.proof === "connector" ? { via: "connector" as const } : {}),
+		},
+	});
+	return { title: speech.title };
 }
 
 export const SPEAKER_SLOT_NOT_YOURS_MESSAGE =

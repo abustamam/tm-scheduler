@@ -125,6 +125,16 @@ interface Wiring {
 
 const WIRINGS: Wiring[] = [
 	{
+		// #1712. A reader behind `requireSessionActor`, which the sweep's
+		// `SESSION_GUARDS` regex does not name; the handler names the archive gate
+		// itself, like `updateSpeakerDetails`, so the read does not rest on the
+		// resolver's own refusal.
+		file: "server/slots.ts",
+		fn: "getSavedSpeechesForSlot",
+		mustCall: "assertClubNotArchived",
+		leaks: "the titles and projects of a slot holder's saved speeches",
+	},
+	{
 		file: "server/guest-pipeline.ts",
 		fn: "getMeetingGuestBook",
 		mustCall: "loadMeetingGuestBook",
@@ -622,6 +632,13 @@ const WRITE_GATES: { fn: string; file: string; gate: string }[] = [
 		file: "src/server/slots.ts",
 		gate: "assertClubNotArchived",
 	},
+	// #1712: links a member's saved speech to the slot they hold. Gated in the
+	// handler, like `updateSpeakerDetails`; the core asserts it again on `tx`.
+	{
+		fn: "linkSavedSpeech",
+		file: "src/server/slots.ts",
+		gate: "assertClubNotArchived",
+	},
 	// #825 — the five that `requireMemberInClub` hid from this sweep while it sat
 	// in `SESSION_GUARDS`. `claimSlot` and `reassignSlot` had NO archive gate;
 	// both now gate in their cores (`claimSlotCore`, `reassignSlotCore`), which
@@ -1055,7 +1072,8 @@ describe("session-less writes carry the archive gate (#555)", () => {
 		// rather than being loosened to `toBeGreaterThan`.
 		// #984's `leaveFeedback` is the nineteenth, a genuinely new write.
 		// #982 deleted `joinBallot`, so 18. #1443's `submitGuestRsvp` is the 19th.
-		expect(WRITE_GATES).toHaveLength(20);
+		// #1712's `linkSavedSpeech` is the 20th, so 21.
+		expect(WRITE_GATES).toHaveLength(21);
 	});
 
 	it("does not also waive a write it claims to gate", () => {

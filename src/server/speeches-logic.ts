@@ -35,6 +35,10 @@ import {
 	speeches,
 } from "#/db/schema";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
+import {
+	PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE,
+	SPEECH_SCHEDULED_ELSEWHERE_MESSAGE,
+} from "#/lib/speech-messages";
 import { logActivity } from "./activity";
 import { closeCoverRequest } from "./cover-close";
 import { PLAN_ACCEPTING_CANCELLED } from "./meeting-write-options";
@@ -73,14 +77,6 @@ export const GUEST_SPEECH_NOT_SCHEDULABLE_MESSAGE =
 /** `setSpeechArchived` on a past speech (#1656). */
 export const PAST_SPEECH_NOT_ARCHIVABLE_MESSAGE =
 	"A past speech is managed from the speech log, not archived here.";
-
-/** A past speech (#1656) was given outside any meeting; it is a record, not a draft. */
-export const PAST_SPEECH_NOT_SCHEDULABLE_MESSAGE =
-	"That speech was given outside a meeting, so it can't be scheduled.";
-
-/** The speech is still on a lineup in another club; this club's slot cannot take it. */
-export const SPEECH_SCHEDULED_ELSEWHERE_MESSAGE =
-	"That speech is scheduled in another club.";
 
 /** The speech was given at a completed meeting, whose lineup is history. */
 export const SPEECH_ON_COMPLETED_MEETING_MESSAGE =

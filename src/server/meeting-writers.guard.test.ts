@@ -751,6 +751,10 @@ const MEETING_WRITERS: Record<string, Entry> = {
 		},
 	},
 	"src/server/slots-logic.ts#confirmSlotCore": { class: "plan" },
+	// #1712: links a member's saved speech to the slot they hold. It refuses by
+	// the plan class in its own body (a cancelled meeting is read-only, and a
+	// completed one is locked), so it needs no `refusedBy`.
+	"src/server/slots-logic.ts#linkSavedSpeechToHeldSlot": { class: "plan" },
 	"src/server/slots-logic.ts#realignEvaluatorPairs": {
 		class: "plan",
 		refusedBy: [
