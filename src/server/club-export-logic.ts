@@ -77,6 +77,7 @@ import {
 	roleSlots,
 	speeches,
 	tableTopicsSpeakers,
+	venues,
 } from "#/db/schema";
 import { cap } from "#/lib/cap";
 import { type CsvColumn, toCsv } from "#/lib/csv";

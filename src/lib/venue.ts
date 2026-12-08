@@ -23,7 +23,10 @@ export function venueLabel(v: VenueNames): string {
  * The SHORT rendering (Q7): `name · room`. Null with no venue, which is how a
  * meeting with no place reads today. A room never shows without its venue.
  */
-export function venueShort(v: VenueNames | null, room: string | null): string | null {
+export function venueShort(
+	v: VenueNames | null,
+	room: string | null,
+): string | null {
 	if (!v) return null;
 	const parts = [venueLabel(v), room?.trim()].filter(Boolean);
 	return parts.length > 0 ? parts.join(" · ") : null;

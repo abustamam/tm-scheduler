@@ -3,7 +3,7 @@
 // holds the ONE resolver that turns typed text into a `(venueId, room)` pair,
 // and the helpers every writer and reader of `meetings.location` shares.
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db } from "#/db";
+import type { db } from "#/db";
 import { venues } from "#/db/schema";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
 import { type VenueRef, venueLabel, venueShort } from "#/lib/venue";
@@ -46,11 +46,17 @@ export function joinedLocation(row: {
 	room: string | null;
 }): string | null {
 	if (row.venueName === null && row.venueAddress === null) return null;
-	return venueShort({ name: row.venueName, address: row.venueAddress }, row.room);
+	return venueShort(
+		{ name: row.venueName, address: row.venueAddress },
+		row.room,
+	);
 }
 
 /** Active venues' labels for one club, for the TMOD's refusal. */
-async function activeLabels(conn: VenueConn, clubId: string): Promise<string[]> {
+async function activeLabels(
+	conn: VenueConn,
+	clubId: string,
+): Promise<string[]> {
 	const rows = await conn
 		.select({ name: venues.name, address: venues.address })
 		.from(venues)
@@ -149,7 +155,10 @@ export async function resolveVenueWrite(
 	text: string | null | undefined,
 	actor: VenueActor,
 ): Promise<VenueWrite> {
-	return venueWriteValues(conn, await resolveVenueText(conn, clubId, text, actor));
+	return venueWriteValues(
+		conn,
+		await resolveVenueText(conn, clubId, text, actor),
+	);
 }
 
 /**
@@ -211,5 +220,7 @@ export async function previewVenueLabel(
 	if (!trimmed) return null;
 	const known = await findActive(conn, clubId, trimmed);
 	if (!known) return trimmed;
-	return (await loadVenueShort(conn, { venueId: known.id, room: null })) ?? trimmed;
+	return (
+		(await loadVenueShort(conn, { venueId: known.id, room: null })) ?? trimmed
+	);
 }

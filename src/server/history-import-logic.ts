@@ -81,7 +81,6 @@ import {
 	speechRequests,
 	tableTopicsSpeakers,
 } from "#/db/schema";
-import { MEETING_LIMITS } from "#/lib/meeting-limits";
 import { generatesSlots } from "#/lib/agenda";
 import { CLUB_ARCHIVED_MESSAGE, isClubArchived } from "#/lib/club-archive";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
@@ -140,6 +139,7 @@ import {
 } from "#/lib/import-bundle-limit";
 import { type ImportRefKind, importRefKindSchema } from "#/lib/import-refs";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
+import { MEETING_LIMITS } from "#/lib/meeting-limits";
 import { localDateKey } from "#/lib/meeting-url";
 import { monthLabel } from "#/lib/month-label";
 import { OFFICER_POSITION_LABELS } from "#/lib/officers";
@@ -170,15 +170,15 @@ import { closeCoverRequest } from "./cover-close";
 import { assertStillClubAdmin, type HistoryImportRunner } from "./guards";
 import { createGuestRecord } from "./guests-logic";
 import { insertMeetingWithSlots } from "./meeting-create-logic";
+import { loadMeetingShapeDefs } from "./meeting-templates-logic";
+import { insertRosterMember } from "./members-logic";
+import { openOfficerTermIfAbsent } from "./officer-terms-logic";
+import { countOfficialRosterMembers } from "./onboarding-checklist-logic";
 import {
 	resolveVenueWrite,
 	type VenueWrite,
 	venueWriteValues,
 } from "./venue-logic";
-import { loadMeetingShapeDefs } from "./meeting-templates-logic";
-import { insertRosterMember } from "./members-logic";
-import { openOfficerTermIfAbsent } from "./officer-terms-logic";
-import { countOfficialRosterMembers } from "./onboarding-checklist-logic";
 
 export type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
 

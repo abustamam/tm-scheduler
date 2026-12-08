@@ -301,10 +301,7 @@ export async function applyClubProfileUpdate(input: ClubProfileInput) {
 	return db.transaction((tx) => applyClubProfileUpdateIn(tx, input));
 }
 
-async function applyClubProfileUpdateIn(
-	conn: DbOrTx,
-	input: ClubProfileInput,
-) {
+async function applyClubProfileUpdateIn(conn: DbOrTx, input: ClubProfileInput) {
 	// The default venue (#1702). Typed text goes through the resolver as an
 	// officer; the text the form round-trips keeps the stored pair. The old text
 	// column is written beside it until #1706.

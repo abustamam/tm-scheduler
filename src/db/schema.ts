@@ -632,7 +632,7 @@ export const venues = pgTable(
 		id: uuid("id").defaultRandom().primaryKey(),
 		clubId: uuid("club_id")
 			.notNull()
-			.references(() => clubs.id, { onDelete: "cascade" }),
+			.references((): AnyPgColumn => clubs.id, { onDelete: "cascade" }),
 		// <= 200 (MEETING_LIMITS.location), enforced by the writers.
 		name: text("name"),
 		// <= 500, enforced by the writers.

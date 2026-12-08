@@ -10,6 +10,7 @@ import {
 	members,
 	roleDefinitions,
 	roleSlots,
+	venues,
 } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import {

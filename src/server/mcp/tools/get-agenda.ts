@@ -32,7 +32,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
-import { clubs, meetings } from "#/db/schema";
+import { clubs, meetings, venues } from "#/db/schema";
 import { agendaRunSheet } from "#/lib/agenda-run-sheet";
 import { appBaseUrl } from "#/lib/app-base-url";
 import { hasMeetingGuestLink } from "#/lib/guest-book-window";
@@ -46,7 +46,6 @@ import { readAgendaSnapshot } from "#/server/meeting-agenda-edit-logic";
 import { resolveMeetingNumber } from "#/server/meeting-number-logic";
 import { loadMeetingSlots } from "#/server/meeting-slots-logic";
 import { resolveMeetingUrlKey } from "#/server/meeting-url-key-logic";
-import { joinedLocation, VENUE_JOIN_COLUMNS } from "#/server/venue-logic";
 import {
 	AWARD_CATEGORIES,
 	type AwardCategory,
@@ -54,6 +53,7 @@ import {
 	loadAwardRows,
 	loadTableTopicsList,
 } from "#/server/minutes-logic";
+import { joinedLocation, VENUE_JOIN_COLUMNS } from "#/server/venue-logic";
 import { authorizeTokenForMeeting } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";

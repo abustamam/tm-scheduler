@@ -5,12 +5,6 @@
  */
 
 import {
-	effectiveVenue,
-	type VenueNames,
-	type VenueRef,
-	venueShort,
-} from "#/lib/venue";
-import {
 	generateOccurrences,
 	type Ordinal,
 	type Weekday,
@@ -23,6 +17,12 @@ import {
 	parseYmd,
 	type StoredRecurrenceRule,
 } from "#/lib/recurrence-rule";
+import {
+	effectiveVenue,
+	type VenueNames,
+	type VenueRef,
+	venueShort,
+} from "#/lib/venue";
 
 export interface MeetingFormDefaults {
 	mode: "interval" | "monthly";
@@ -125,8 +125,10 @@ export function meetingFormDefaults(input: {
 		location: (() => {
 			const v = effectiveVenue(rule, clubDefaultVenue);
 			return (
-				venueShort(v.venueId ? (venues.get(v.venueId) ?? null) : null, v.room) ??
-				""
+				venueShort(
+					v.venueId ? (venues.get(v.venueId) ?? null) : null,
+					v.room,
+				) ?? ""
 			);
 		})(),
 	};

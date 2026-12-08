@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	effectiveVenue,
-	venueFull,
-	venueLabel,
-	venueShort,
-} from "./venue";
+import { effectiveVenue, venueFull, venueLabel, venueShort } from "./venue";
 
 const hall = { name: "Community Hall", address: "1 Main St" };
 
@@ -68,8 +63,9 @@ describe("effectiveVenue", () => {
 		expect(effectiveVenue(null, club)).toEqual(club);
 	});
 	it("is the empty pair when neither has a venue", () => {
-		expect(
-			effectiveVenue(null, { venueId: null, room: null }),
-		).toEqual({ venueId: null, room: null });
+		expect(effectiveVenue(null, { venueId: null, room: null })).toEqual({
+			venueId: null,
+			room: null,
+		});
 	});
 });

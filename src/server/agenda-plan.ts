@@ -76,7 +76,6 @@ import {
 	type Weekday,
 } from "#/lib/club-local-date";
 import { utcToZonedWallTime } from "#/lib/datetime";
-import { effectiveVenue, venueShort } from "#/lib/venue";
 import { planHash } from "#/lib/mcp-plan";
 import {
 	isMeetingCancelled,
@@ -88,6 +87,7 @@ import {
 } from "#/lib/meeting-lifecycle";
 import { deriveMeetingNumber } from "#/lib/meeting-number";
 import { UPSERT_AGENDAS_TOOL } from "#/lib/pending-plan";
+import { effectiveVenue, venueShort } from "#/lib/venue";
 import { type McpBlockingItem, McpError } from "#/server/mcp/errors";
 import {
 	joinedLocation,

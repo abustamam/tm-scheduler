@@ -74,6 +74,7 @@ import {
 import { utcToZonedWallTime } from "#/lib/datetime";
 import { planHash } from "#/lib/mcp-plan";
 import { MEETING_FIELDS } from "#/lib/meeting-limits";
+import type { VenueRef } from "#/lib/venue";
 import {
 	applyClubScheduleSettingsUpdate,
 	clubProfileSchema,
@@ -88,6 +89,11 @@ import {
 	selectOldPatternMeetings,
 } from "#/server/recurrence-rule-logic";
 import { type DbOrTx, planTopUpInstants } from "#/server/schedule-topup-logic";
+import {
+	loadVenueShort,
+	previewVenueLabel,
+	resolveVenueWriteKeeping,
+} from "#/server/venue-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";
@@ -704,10 +710,7 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 								clubId,
 								plan.changes.defaultLocation.to,
 								"officer",
-								{
-									venueId: current.defaultVenueId,
-									room: current.defaultRoom,
-								},
+								current,
 							)
 						: null;
 					const defaults = {

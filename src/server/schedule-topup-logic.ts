@@ -17,9 +17,9 @@ import {
 	roleDefinitions,
 } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
-import { effectiveVenue } from "#/lib/venue";
 import { generateOccurrences } from "#/lib/meeting-recurrence";
 import { buildTopUpRecurrenceInput } from "#/lib/recurrence-rule";
+import { effectiveVenue } from "#/lib/venue";
 import { insertMeetingWithSlots } from "./meeting-create-logic";
 import { venueWriteValues } from "./venue-logic";
 
