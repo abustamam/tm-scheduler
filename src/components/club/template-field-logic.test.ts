@@ -85,7 +85,7 @@ describe("filterVariables", () => {
 
 	// protects=empty filter lists everything; fails_when=an empty filter matches nothing.
 	it("an empty filter matches every variable", () => {
-		expect(keys("")).toHaveLength(15);
+		expect(keys("")).toHaveLength(16);
 	});
 
 	// protects=`wo` and `day` both find Word of the Day (key prefix and label-word prefix);
@@ -208,7 +208,7 @@ describe("filterVariables with a registry argument (#1547)", () => {
 	it("filters the guest list when given it", () => {
 		const keys = (f: string) =>
 			filterVariables(f, GUEST_INVITE_VARIABLES).map((v) => v.key);
-		expect(keys("")).toHaveLength(11);
+		expect(keys("")).toHaveLength(12);
 		expect(keys("last")).toEqual(["lastVisit"]);
 		expect(keys("guest")).toEqual(["guestName", "guestBookLink"]);
 		expect(keys("theme")).toEqual([]);
@@ -217,7 +217,7 @@ describe("filterVariables with a registry argument (#1547)", () => {
 	// protects=Promote does not change; fails_when=the default stops being PROMO_VARIABLES;
 	// no_claim=none beyond protects.
 	it("defaults to Promote's list", () => {
-		expect(filterVariables("")).toHaveLength(15);
+		expect(filterVariables("")).toHaveLength(16);
 		expect(filterVariables("last")).toEqual([]);
 		expect(filterVariables("theme").map((v) => v.key)).toEqual(["theme"]);
 	});

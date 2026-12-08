@@ -23,6 +23,7 @@ import { pairedRoleIds } from "#/lib/meeting-roles";
 import { officerPositionLabel } from "#/lib/officers";
 import { PROMO_LIMITS } from "#/lib/promo-template";
 import { nonMemberMeetingRow } from "#/lib/public-meeting-payload";
+import { venueParts } from "#/lib/venue";
 import { WOD_FIELDS, WOD_UPDATE_FIELDS } from "#/lib/wod-limits";
 import {
 	listNotComingWithNames,
@@ -220,18 +221,22 @@ async function loadMeetingDetail(
 	}
 	// `location` is the short venue label (#1702), read through the venue the
 	// meeting points at under the same field name, so every consumer and
-	// allowlist is unchanged. The address is NOT carried (#1704 adds it).
+	// allowlist is unchanged. `address` and `venueName` (#1704) ride beside it.
 	const [venueRow] = found.venueId
 		? await db
 				.select({ venueName: venues.name, venueAddress: venues.address })
 				.from(venues)
 				.where(eq(venues.id, found.venueId))
 		: [];
+	const venue = venueRow
+		? { name: venueRow.venueName, address: venueRow.venueAddress }
+		: null;
 	const meeting = {
 		...found,
 		location: venueRow
 			? joinedLocation({ ...venueRow, room: found.room })
 			: null,
+		...venueParts(venue, found.room),
 	};
 
 	// canManage: only resolve when a session user is present; else false. A real

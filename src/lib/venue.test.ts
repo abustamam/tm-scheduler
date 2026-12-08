@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { effectiveVenue, venueFull, venueLabel, venueShort } from "./venue";
+import {
+	effectiveVenue,
+	separateAddress,
+	venueFull,
+	venueLabel,
+	venueParts,
+	venueShort,
+} from "./venue";
 
 const hall = { name: "Community Hall", address: "1 Main St" };
 
@@ -66,6 +73,49 @@ describe("effectiveVenue", () => {
 		expect(effectiveVenue(null, { venueId: null, room: null })).toEqual({
 			venueId: null,
 			room: null,
+		});
+	});
+});
+
+describe("separateAddress (#1704)", () => {
+	// protects=AC3: an address-only venue's label IS its address, so no second line;
+	// fails_when=the address shows twice, bare or with a room.
+	it("omits the address line when the label already is the address", () => {
+		expect(separateAddress("9 Elm St", "9 Elm St")).toBeNull();
+		expect(separateAddress("9 Elm St · Room 2", "9 Elm St")).toBeNull();
+	});
+
+	// protects=AC1: a named venue gets its address line;
+	// fails_when=a blank address draws an empty line, or a named venue loses it.
+	it("returns the address under a named venue's label", () => {
+		expect(separateAddress("Hall · Room 2", "9 Elm St")).toBe("9 Elm St");
+		expect(separateAddress("Hall", " ")).toBeNull();
+		expect(separateAddress("Hall", null)).toBeNull();
+	});
+});
+
+describe("venueParts (#1704)", () => {
+	// protects=one blank-is-null rule for every payload; fails_when=a blank name or address comes back as "" or untrimmed
+	it("returns the trimmed address and bare name, never the room", () => {
+		expect(
+			venueParts({ name: " Hall ", address: " 9 Elm St " }, "Room 2"),
+		).toEqual({
+			address: "9 Elm St",
+			venueName: "Hall",
+		});
+	});
+	it("maps blank or missing to null", () => {
+		expect(venueParts({ name: "  ", address: "\t" }, "Room 2")).toEqual({
+			address: null,
+			venueName: null,
+		});
+		expect(venueParts({ name: null, address: "9 Elm St" }, null)).toEqual({
+			address: "9 Elm St",
+			venueName: null,
+		});
+		expect(venueParts(null, "Room 2")).toEqual({
+			address: null,
+			venueName: null,
 		});
 	});
 });

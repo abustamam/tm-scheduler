@@ -14,3 +14,16 @@ export function mapLink(location: string | null | undefined): string | null {
 	if (URL_LIKE.test(text)) return null;
 	return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`;
 }
+
+/**
+ * The Directions link for a venue (#1704): the address when there is one, else
+ * the venue's name, so a migrated venue (name only) keeps the link it had. The
+ * room is never part of the query: pass the venue's own name, not the short
+ * label. Null with neither, or when the text is a URL.
+ */
+export function directionsLink(
+	address: string | null | undefined,
+	venueName: string | null | undefined,
+): string | null {
+	return mapLink(address?.trim() || venueName);
+}

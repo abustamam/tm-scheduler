@@ -256,6 +256,43 @@ describe.skipIf(!hasTestDb)("submitGuestRsvp", () => {
 		});
 	});
 
+	// protects=#1704: the confirmation carries the venue's address and bare name,
+	// the room stays out of both, and an address-only venue has no name;
+	// fails_when=the address is not read, the room leaks into the name, or the
+	// club default's venue is not used for the address when the meeting has none.
+	it("returns the venue's address and bare name on the confirmation", async () => {
+		const c = await club();
+		const [hall] = await testDb
+			.insert(venues)
+			.values({ clubId: c.clubId, name: "Hall", address: "9 Elm St" })
+			.returning({ id: venues.id });
+		await testDb
+			.update(clubs)
+			.set({ defaultVenueId: hall!.id, defaultRoom: "Room 100" })
+			.where(eq(clubs.id, c.clubId));
+		const fromDefault = await rsvp(c);
+		expect(fromDefault.confirmation).toMatchObject({
+			location: "Hall · Room 100",
+			address: "9 Elm St",
+			venueName: "Hall",
+		});
+
+		const [bare] = await testDb
+			.insert(venues)
+			.values({ clubId: c.clubId, name: null, address: "5 Oak Ave" })
+			.returning({ id: venues.id });
+		await testDb
+			.update(meetings)
+			.set({ venueId: bare!.id, room: null })
+			.where(eq(meetings.id, c.meetingId));
+		const addressOnly = await rsvp(c);
+		expect(addressOnly.confirmation).toMatchObject({
+			location: "5 Oak Ave",
+			address: "5 Oak Ave",
+			venueName: null,
+		});
+	});
+
 	it("refuses an archived club and writes nothing", async () => {
 		const c = await club();
 		await testDb

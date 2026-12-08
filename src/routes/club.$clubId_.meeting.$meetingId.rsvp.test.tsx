@@ -151,7 +151,13 @@ function view(
 }
 
 async function renderPage(
-	meeting: { status?: string; scheduledAt?: string } = {},
+	meeting: {
+		status?: string;
+		scheduledAt?: string;
+		location?: string | null;
+		address?: string | null;
+		venueName?: string | null;
+	} = {},
 ) {
 	vi.spyOn(Route, "useLoaderData").mockReturnValue({
 		clubId: CLUB_ID,
@@ -513,6 +519,8 @@ describe("guest RSVP (#1444)", () => {
 		scheduledAt: SOON,
 		timeZone: "UTC",
 		location: "12 Main St",
+		address: "12 Main St" as string | null,
+		venueName: null as string | null,
 		joinUrl: null as string | null,
 		toastmasterFirstName: null as string | null,
 	};
@@ -600,26 +608,96 @@ describe("guest RSVP (#1444)", () => {
 		});
 	});
 
-	// protects=AC2 on the page: a street address gets the map link.
-	// fails_when=the address has no link, or the link is not the maps search.
-	it("shows the address with a map link", async () => {
+	// protects=AC1/AC3 on the confirmation: an address-only venue's address is drawn
+	// once (the label line) and the Directions link queries it;
+	// fails_when=the address is drawn twice, or the link is not the maps search;
+	// no_claim=a named venue (next test).
+	it("shows an address-only venue once, with a Directions link", async () => {
 		await submitFirstName();
-		const link = await screen.findByRole("link", { name: /Open in maps/ });
+		const link = await screen.findByRole("link", { name: /Directions/ });
 		expect(link.getAttribute("href")).toBe(
 			"https://www.google.com/maps/search/?api=1&query=12%20Main%20St",
 		);
+		expect(screen.queryByTestId("venue-address")).toBeNull();
+		expect(screen.getAllByText("12 Main St")).toHaveLength(1);
+	});
+
+	// protects=AC1/AC2 on the confirmation: label then address, the link queries the
+	// address and never the room;
+	// fails_when=the address line is missing, or the room reaches the query;
+	// no_claim=the page before the answer (its own test).
+	it("shows the label, the address and a Directions link without the room", async () => {
+		vi.mocked(submitGuestRsvp).mockResolvedValue({
+			ok: true,
+			confirmation: {
+				...CONFIRMATION,
+				location: "Hall · Room 100",
+				address: "9 Elm St",
+				venueName: "Hall",
+			},
+			// biome-ignore lint/suspicious/noExplicitAny: confirmation dates
+		} as any);
+		await submitFirstName();
+		const link = await screen.findByRole("link", { name: /Directions/ });
+		expect(screen.getByText("Hall · Room 100")).toBeTruthy();
+		expect(screen.getByTestId("venue-address").textContent).toBe("9 Elm St");
+		expect(link.getAttribute("href")).toBe(
+			"https://www.google.com/maps/search/?api=1&query=9%20Elm%20St",
+		);
+	});
+
+	// protects=AC2: a migrated venue (name only) keeps its link, by name, no room;
+	// fails_when=the fallback is the short label (room included) or there is no link.
+	it("falls back to the venue name for Directions", async () => {
+		vi.mocked(submitGuestRsvp).mockResolvedValue({
+			ok: true,
+			confirmation: {
+				...CONFIRMATION,
+				location: "Hall · Room 100",
+				address: null,
+				venueName: "Hall",
+			},
+			// biome-ignore lint/suspicious/noExplicitAny: confirmation dates
+		} as any);
+		await submitFirstName();
+		const link = await screen.findByRole("link", { name: /Directions/ });
+		expect(link.getAttribute("href")).toBe(
+			"https://www.google.com/maps/search/?api=1&query=Hall",
+		);
+		expect(screen.queryByTestId("venue-address")).toBeNull();
+	});
+
+	// protects=AC1 on the page itself, before any answer: a signed-out reader sees
+	// the label, the address and Directions;
+	// fails_when=the loader's place never reaches the page.
+	it("shows the place on the page before the answer", async () => {
+		signedOutAs(false);
+		await renderPage({
+			location: "Hall · Room 100",
+			address: "9 Elm St",
+			venueName: "Hall",
+		});
+		const link = await screen.findByRole("link", { name: /Directions/ });
+		expect(screen.getByText("Hall · Room 100")).toBeTruthy();
+		expect(screen.getByTestId("venue-address").textContent).toBe("9 Elm St");
+		expect(link.getAttribute("href")).toContain("query=9%20Elm%20St");
 	});
 
 	// protects=AC2 on the page: a URL location is text, never a map search.
 	it("shows no map link when the location is a URL", async () => {
 		vi.mocked(submitGuestRsvp).mockResolvedValue({
 			ok: true,
-			confirmation: { ...CONFIRMATION, location: "https://zoom.us/j/1" },
+			confirmation: {
+				...CONFIRMATION,
+				location: "https://zoom.us/j/1",
+				address: null,
+				venueName: "https://zoom.us/j/1",
+			},
 			// biome-ignore lint/suspicious/noExplicitAny: confirmation dates
 		} as any);
 		await submitFirstName();
 		await screen.findByText(/^See you/);
-		expect(screen.queryByRole("link", { name: /Open in maps/ })).toBeNull();
+		expect(screen.queryByRole("link", { name: /Directions/ })).toBeNull();
 	});
 
 	// protects=the video link appears exactly when the confirmation carries it

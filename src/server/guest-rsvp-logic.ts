@@ -16,7 +16,7 @@ import {
 } from "#/db/schema";
 import { firstNameOf } from "#/lib/person-name";
 import { toStoredPhone } from "#/lib/phone";
-import { effectiveVenue } from "#/lib/venue";
+import { effectiveVenue, venueParts } from "#/lib/venue";
 import { CLUB_BUSY_MESSAGE, lockClubForWrite } from "./club-write-lock";
 import { loadClubDefaultCountryCode } from "./clubs-logic";
 import { assertClubNotArchived } from "./guards";
@@ -28,7 +28,7 @@ import {
 } from "./guest-rsvp-schemas";
 import { loadTmodMemberId } from "./meeting-authz-logic";
 import { isDeadlock } from "./pg-errors";
-import { loadVenueShort } from "./venue-logic";
+import { loadVenueNames, loadVenueShort } from "./venue-logic";
 
 export interface GuestRsvpInput {
 	clubId: string;
@@ -48,6 +48,10 @@ export interface GuestRsvpConfirmation {
 	scheduledAt: Date;
 	timeZone: string;
 	location: string | null;
+	/** The venue's address and its bare name (#1704), for the full rendering and
+	 *  the Directions link. Public exactly where `location` is. */
+	address: string | null;
+	venueName: string | null;
 	/** Present whenever the meeting has a join link, hybrid included (#1444).
 	 *  The ONE non-member response that carries it (with the member RSVP
 	 *  confirmation, #1442); the meeting detail payload strips it for a
@@ -132,6 +136,10 @@ export async function submitGuestRsvpLogic(
 				{ venueId: club.defaultVenueId, room: club.defaultRoom },
 			);
 			const location = await loadVenueShort(tx, where);
+			const venue = where.venueId
+				? (await loadVenueNames(tx, [where.venueId])).get(where.venueId)
+				: undefined;
+			const { address, venueName } = venueParts(venue ?? null, where.room);
 
 			// Retry identity FIRST (eng review D3): a hit returns that row's guest
 			// and creates nothing. The client never sends a guest id.
@@ -203,6 +211,8 @@ export async function submitGuestRsvpLogic(
 					scheduledAt: meeting.scheduledAt,
 					timeZone: club.timezone,
 					location,
+					address,
+					venueName,
 					// Any meeting with a join link, hybrid included (#1444).
 					joinUrl: meeting.joinUrl ?? null,
 					toastmasterFirstName,

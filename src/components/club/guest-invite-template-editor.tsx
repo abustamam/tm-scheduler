@@ -288,7 +288,9 @@ function InviteTab({
 	const message = buildNudge(inputFor(values));
 	const subject = nudgeSubject(inputFor(values));
 	// A club with no venue set: the same draft with an empty location.
-	const noLocation = buildNudge(inputFor({ ...values, location: "" }));
+	const noLocation = buildNudge(
+		inputFor({ ...values, location: "", address: "" }),
+	);
 
 	return (
 		<div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]">

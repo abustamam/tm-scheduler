@@ -35,6 +35,19 @@ export const NON_MEMBER_MEETING_FIELDS = [
 	"createdAt",
 ] as const;
 
+/**
+ * Fields the detail builder DERIVES onto `meeting` that are not `meetings`
+ * columns, and that a non-member may carry (#1704): the venue's address and its
+ * bare name (the Directions fallback, which never carries the room). Public
+ * exactly where `location` is. Kept apart from the column allowlist, which
+ * `meeting-join-url.guard.test.ts` holds equal to the table's columns. Not in
+ * `IN_ROOM_MEETING_FIELDS`: print, present and word stay short.
+ */
+export const NON_MEMBER_DERIVED_MEETING_FIELDS = [
+	"address",
+	"venueName",
+] as const;
+
 /** Columns withheld from a non-member ON PURPOSE. Naming one here is the other
  *  way a new column passes the guard test. */
 // `slotDate` (#1521) is the date a meeting was CREATED on: after a move it is a
@@ -55,7 +68,10 @@ export function nonMemberMeetingRow<M extends object>(
 	meeting: M,
 ): Omit<M, (typeof WITHHELD_MEETING_FIELDS)[number]> {
 	const kept: Record<string, unknown> = {};
-	for (const field of NON_MEMBER_MEETING_FIELDS) {
+	for (const field of [
+		...NON_MEMBER_MEETING_FIELDS,
+		...NON_MEMBER_DERIVED_MEETING_FIELDS,
+	]) {
 		if (Object.hasOwn(meeting, field)) {
 			kept[field] = (meeting as Record<string, unknown>)[field];
 		}

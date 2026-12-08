@@ -13,7 +13,6 @@ import {
 	Clock,
 	Loader2,
 	Lock,
-	MapPin,
 	RotateCcw,
 	Sparkles,
 	Video,
@@ -75,6 +74,7 @@ import {
 	DialogTitle,
 } from "#/components/ui/dialog";
 import { Label } from "#/components/ui/label";
+import { VenuePlace } from "#/components/venue-place";
 import { WhatsNewBanner } from "#/components/whats-new-banner";
 import { useOfflineMinutes } from "#/hooks/use-offline-minutes";
 import { useOnlineStatus } from "#/hooks/use-online-status";
@@ -1193,12 +1193,12 @@ function MeetingView() {
 								: `Projected end ${formatMeetingTime(projectedEnd, timezone)} · ends ${-flex.deltaMinutes} min early`}
 						</span>
 					) : null}
-					{meeting.location ? (
-						<span className="flex items-center gap-1.5">
-							<MapPin className="size-4" aria-hidden />
-							{meeting.location}
-						</span>
-					) : null}
+					<VenuePlace
+						location={meeting.location}
+						address={meeting.address}
+						venueName={meeting.venueName}
+						className="text-sm text-muted-foreground"
+					/>
 					{/* The video-call join link (#731). A SIBLING of the location
 					    conditional above, never a child of it: an online-only club
 					    leaves `location` blank, and that club is the entire audience

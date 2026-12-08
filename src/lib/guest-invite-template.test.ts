@@ -159,6 +159,54 @@ describe("renderGuestInviteText", () => {
 		expect(out).toBe("A \n\nB .");
 	});
 
+	// protects=#1704 AC5: {address} renders the address, and with none the
+	// ", {address}" clause drops exactly as ", at {location}" does;
+	// fails_when=", ." is left behind, or the clause collapses when an address IS set.
+	it("fills {address} and drops its ', ' clause when empty", () => {
+		const withAddress = { ...values, address: "9 Elm St" };
+		const body = "Hi, we meet at {location}, {address}.";
+		expect(renderGuestInviteText(body, withAddress)).toBe(
+			"Hi, we meet at Room 4, 9 Elm St.",
+		);
+		expect(renderGuestInviteText(body, { ...values, address: "" })).toBe(
+			"Hi, we meet at Room 4.",
+		);
+		expect(
+			renderGuestInviteText("at {location}, {address}.", {
+				...values,
+				location: "Library",
+				address: "",
+			}),
+		).toBe("at Library.");
+	});
+
+	// protects=#1704: guestInviteValues carries the trimmed address, blank when absent;
+	// fails_when=an untrimmed or missing address is not turned into "".
+	it("takes the address from the meeting", () => {
+		const base = {
+			guestName: "Ada",
+			clubName: "C",
+			shareUrl: "",
+			joinLink: null,
+			guest: {
+				inviteFirstVisitAt: null,
+				lastVisitAt: null,
+				inviteVisitCount: 0,
+			},
+			timeZone: "UTC",
+		};
+		const at = new Date("2026-10-09T23:00:00Z");
+		expect(
+			guestInviteValues({
+				...base,
+				meeting: { scheduledAt: at, address: " 9 Elm St " },
+			}).address,
+		).toBe("9 Elm St");
+		expect(
+			guestInviteValues({ ...base, meeting: { scheduledAt: at } }).address,
+		).toBe("");
+	});
+
 	// protects=decision A: an edited default with no venue reads like the built-in;
 	// fails_when=", at ." (or ", at ") is left behind for an empty location, or the
 	// clause collapses when a location IS set; no_claim=only the ", at {location}" clause collapses.
@@ -218,9 +266,10 @@ describe("GUEST_INVITE_VARIABLES", () => {
 	// protects=acceptance 9 (exactly ten) and that shared keys read like Promote;
 	// fails_when=a key is added, dropped, or a shared label drifts;
 	// no_claim=does not render the menu.
-	it("has the eleven keys and shares Promote's labels", () => {
+	it("has the twelve keys and shares Promote's labels", () => {
 		expect(GUEST_INVITE_VARIABLES.map((v) => v.key).sort()).toEqual(
 			[
+				"address",
 				"agendaLink",
 				"club",
 				"date",
@@ -252,6 +301,7 @@ describe("guestInviteValues", () => {
 			date: "Fri, Oct 9",
 			time: "6:00 PM",
 			location: "Room 4",
+			address: "",
 			agendaLink: "https://gavelup.app/club/d/meeting/x",
 			joinLink: "",
 			guestBookLink: "",

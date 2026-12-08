@@ -198,14 +198,22 @@ describe("the join link is on the authed meeting page (vacuity floor)", () => {
 	 */
 	it("is a SIBLING of the location chip, not a child of it", () => {
 		const src = readSource(resolve(root, MEETING_ROUTE));
-		const location = src.indexOf("{meeting.location ?");
-		const locationClosed = src.indexOf(") : null}", location);
+		// `<VenuePlace … />` is self-closing, so "it closes before the join link"
+		// is true of ANY placement after it. What can fail is the join link
+		// moving INTO the venue rendering: as a child (a closing tag exists), or
+		// the venue sitting inside a conditional the join link shares.
+		const venue = /<VenuePlace\b[\s\S]*?\/>/.exec(src);
 		const join = src.indexOf("{joinUrl ?");
 
-		expect(location).toBeGreaterThan(-1);
+		expect(venue).not.toBeNull();
 		expect(join).toBeGreaterThan(-1);
-		// The location ternary CLOSES before the join link opens.
-		expect(locationClosed).toBeGreaterThan(location);
+		const location = venue!.index;
+		const locationClosed = location + venue![0].length;
+		// The venue element carries no children, so nothing can be nested in it.
+		expect(src).not.toContain("</VenuePlace>");
+		// It is not itself wrapped in a conditional the join link could share.
+		expect(src.slice(0, location).trimEnd()).not.toMatch(/(\?|&&|\(|:)$/);
+		// The join link opens only after the venue element has closed.
 		expect(join).toBeGreaterThan(locationClosed);
 
 		// …and no ELEMENT BOUNDARY sits between them, so they are adjacent chips

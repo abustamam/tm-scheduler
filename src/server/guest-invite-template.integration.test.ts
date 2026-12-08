@@ -13,8 +13,12 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clubs, meetings, members, officerTerms } from "#/db/schema";
-import { DEFAULT_GUEST_INVITE_TEMPLATES } from "#/lib/guest-invite-template";
+import { clubs, meetings, members, officerTerms, venues } from "#/db/schema";
+import {
+	DEFAULT_GUEST_INVITE_TEMPLATES,
+	guestInviteValues,
+	renderGuestInviteText,
+} from "#/lib/guest-invite-template";
 import {
 	cleanup,
 	hasTestDb,
@@ -359,6 +363,64 @@ describe.skipIf(!hasTestDb)("guest invite templates (#1547)", () => {
 			// Type level: the summary has no join field to read.
 			// @ts-expect-error `joinLink` is not on the shared summary
 			summary.joinLink;
+		});
+	});
+
+	describe("the invite's {address} (#1704)", () => {
+		async function pointAt(name: string | null, address: string | null) {
+			const [v] = await testDb
+				.insert(venues)
+				.values({ clubId: seed.clubId, name, address })
+				.returning({ id: venues.id });
+			await testDb
+				.update(meetings)
+				.set({ venueId: v!.id, room: "Room 2" })
+				.where(eq(meetings.id, seed.meetingId));
+		}
+		const draft = async () => {
+			const ctx = (await context({ data: seed.clubId })) as {
+				timezone: string;
+				nextMeeting: NonNullable<
+					Awaited<ReturnType<typeof loadNextMeetingSummary>>["nextMeeting"]
+				>;
+			};
+			const values = guestInviteValues({
+				guestName: "Pat",
+				clubName: "C",
+				meeting: ctx.nextMeeting,
+				shareUrl: "u",
+				joinLink: null,
+				guest: {
+					inviteFirstVisitAt: null,
+					lastVisitAt: null,
+					inviteVisitCount: 0,
+				},
+				timeZone: ctx.timezone,
+			});
+			return {
+				summary: ctx.nextMeeting,
+				text: renderGuestInviteText("at {location}, {address}.", values),
+			};
+		};
+
+		// protects=AC5 end to end: the summary the VPM page draws from carries the
+		// venue's address into {address}, not just the template module;
+		// fails_when=loadNextMeetingSummary drops address, so the invite renders
+		// "at Hall." with the address silently empty; no_claim=the VPM component.
+		it("fills {address} from the next meeting's venue, never the room", async () => {
+			await pointAt("Hall", " 9 Elm St ");
+			const { summary, text } = await draft();
+			expect(summary.address).toBe("9 Elm St");
+			expect(text).toBe("at Hall · Room 2, 9 Elm St.");
+		});
+
+		// protects=a venue with no address drops the ", {address}" clause;
+		// fails_when=a blank address leaves a dangling comma.
+		it("is null and drops the clause when the venue has no address", async () => {
+			await pointAt("Hall", null);
+			const { summary, text } = await draft();
+			expect(summary.address).toBeNull();
+			expect(text).toBe("at Hall · Room 2.");
 		});
 	});
 });

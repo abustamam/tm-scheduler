@@ -4,13 +4,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import {
-	CalendarPlus,
-	ExternalLink,
-	Loader2,
-	MapPin,
-	Video,
-} from "lucide-react";
+import { CalendarPlus, Loader2, Video } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BrandMark } from "#/components/brand-mark";
@@ -30,6 +24,7 @@ import {
 } from "#/components/ui/dropdown-menu";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
+import { VenuePlace } from "#/components/venue-place";
 import { showWriteError } from "#/components/write-error-toast";
 import { authClient } from "#/lib/auth-client";
 import {
@@ -43,7 +38,6 @@ import { resolveClubOrRedirect } from "#/lib/club-route";
 import { confirmedRolesToast } from "#/lib/confirmed-roles-toast";
 import { utcToZonedWallTime } from "#/lib/datetime";
 import { rsvpPageUrl } from "#/lib/lineup-blast";
-import { mapLink } from "#/lib/map-link";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { isMeetingOver } from "#/lib/meeting-lifecycle";
 import { type StoredMember, useCurrentMember } from "#/lib/member-identity";
@@ -90,6 +84,9 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 				scheduledAt: detail.meeting.scheduledAt,
 				lengthMinutes: detail.meeting.lengthMinutes,
 				theme: detail.meeting.theme,
+				location: detail.meeting.location,
+				address: detail.meeting.address,
+				venueName: detail.meeting.venueName,
 			},
 		};
 	},
@@ -246,6 +243,16 @@ function RsvpPage() {
 							Theme: {meeting.theme}
 						</p>
 					) : null}
+					{/* Where it is, for a guest who has to get there (#1704). The
+					    confirmation repeats it with the same component. */}
+					{cancelled || over ? null : (
+						<VenuePlace
+							location={meeting.location}
+							address={meeting.address}
+							venueName={meeting.venueName}
+							className="pt-1 text-sm text-muted-foreground"
+						/>
+					)}
 				</div>
 				{cancelled ? (
 					<CancelledMeetingNotice
@@ -811,7 +818,6 @@ function GuestConfirmationView({
 	timezone: string;
 }) {
 	const { weekday, dateLabel } = dayLabels(data.scheduledAt, timezone);
-	const map = mapLink(data.location);
 	// Re-checked at render, the meeting page's rule: only an http(s) URL is an href.
 	const joinUrl = normalizePresentationUrl(data.joinUrl);
 	// Built at click time: `window` does not exist during SSR.
@@ -854,28 +860,11 @@ function GuestConfirmationView({
 						: "The club knows you're coming."}
 				</p>
 			</div>
-			{data.location ? (
-				<p className="flex items-start gap-1.5 text-sm">
-					<MapPin className="mt-0.5 size-4 shrink-0" aria-hidden />
-					<span className="min-w-0 break-words">
-						{data.location}
-						{map ? (
-							<>
-								{" "}
-								<a
-									href={map}
-									target="_blank"
-									rel="noopener noreferrer"
-									className="inline-flex items-center gap-1 font-semibold text-primary underline underline-offset-2"
-								>
-									Open in maps
-									<ExternalLink className="size-3" aria-hidden />
-								</a>
-							</>
-						) : null}
-					</span>
-				</p>
-			) : null}
+			<VenuePlace
+				location={data.location}
+				address={data.address}
+				venueName={data.venueName}
+			/>
 			{joinUrl ? (
 				<a
 					href={joinUrl}

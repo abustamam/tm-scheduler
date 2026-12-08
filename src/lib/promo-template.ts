@@ -51,6 +51,7 @@ import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import { APP_LOCALE } from "#/lib/format";
 import { hasMeetingGuestLink } from "#/lib/guest-book-window";
 import { escapeHtml } from "#/lib/html-escape";
+import { separateAddress } from "#/lib/venue";
 
 export type PromoVariableGroup = "meeting" | "links" | "club" | "extras";
 
@@ -94,6 +95,12 @@ export const PROMO_VARIABLES = [
 		key: "location",
 		label: "Location",
 		description: "The venue, as written on the meeting",
+		group: "meeting",
+	},
+	{
+		key: "address",
+		label: "Address",
+		description: "The venue's street address, or nothing when none is set",
 		group: "meeting",
 	},
 	{
@@ -509,6 +516,8 @@ export interface PromoMeeting {
 	urlKey: string;
 	scheduledAt: Date | string;
 	location: string | null;
+	/** The venue's address (#1704), for `{address}` and the flyer. */
+	address?: string | null;
 	/** Whether the meeting has a video-call link. */
 	online: boolean;
 	/**
@@ -599,6 +608,7 @@ export function promoValues(
 		date: promoDate(meeting.scheduledAt, tz),
 		time: promoTime(meeting.scheduledAt, tz),
 		location: meeting.location?.trim() ?? "",
+		address: meeting.address?.trim() ?? "",
 		online: meeting.online ? ONLINE_TEXT : "",
 		joinLink: meeting.joinLink?.trim() ?? "",
 		theme: meeting.theme?.trim() ?? "",
@@ -894,6 +904,9 @@ export interface FlyerContent {
 	date: string;
 	time: string;
 	location: string;
+	/** The address line to draw under `location`: empty when the venue has none,
+	 *  or when `location` already is the address (an address-only venue). */
+	address: string;
 	online: string;
 	theme: string;
 	meetingNumber: string;
@@ -942,6 +955,7 @@ export function buildFlyerContent(
 		date: values.date,
 		time: values.time,
 		location: values.location,
+		address: separateAddress(values.location, values.address) ?? "",
 		online: values.online,
 		theme: values.theme,
 		meetingNumber: values.meetingNumber,
@@ -965,6 +979,7 @@ export const FLYER_MEETING_FIELDS = [
 	"urlKey",
 	"scheduledAt",
 	"location",
+	"address",
 	"online",
 	"theme",
 	"wordOfTheDay",
@@ -1114,6 +1129,7 @@ export function examplePromoMeeting(now: Date, timeZone: string): FlyerMeeting {
 		urlKey: "example",
 		scheduledAt: zonedWallTimeToUtc(`${date}T19:00`, timeZone).toISOString(),
 		location: "Community Hall, Room 2",
+		address: "100 Main Street, Springfield",
 		online: true,
 		// An obviously-made-up room, so the editor preview shows the line filled.
 		joinLink: "https://meet.example.com/your-club",

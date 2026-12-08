@@ -48,6 +48,7 @@ export const VARIABLE_ICONS: Record<
 	date: Calendar,
 	time: Clock,
 	location: MapPin,
+	address: MapPin,
 	theme: Sparkles,
 	wordOfTheDay: BookOpen,
 	meetingNumber: Hash,

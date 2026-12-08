@@ -66,8 +66,9 @@ export const INVITE_KIND_LABELS: Record<InviteKind, string> = {
 };
 
 /** A shared key keeps Promote's label, so a pill reads the same in both editors. */
-const shared = (key: "club" | "date" | "time" | "location" | "agendaLink") =>
-	promoVariable(key).label;
+const shared = (
+	key: "club" | "date" | "time" | "location" | "address" | "agendaLink",
+) => promoVariable(key).label;
 const sharedJoin = () => promoVariable("joinLink").label;
 
 /** Every guest invite variable, in menu order. */
@@ -112,6 +113,12 @@ export const GUEST_INVITE_VARIABLES = [
 		key: "location",
 		label: shared("location"),
 		description: "The venue, or nothing when none is set",
+		group: "meeting",
+	},
+	{
+		key: "address",
+		label: shared("address"),
+		description: "The venue's street address, or nothing when none is set",
 		group: "meeting",
 	},
 	{
@@ -221,15 +228,17 @@ export function customTemplateFor(
 }
 
 /** `{key}` becomes its value; an unknown `{token}` stays as typed. A blank value
- *  is an empty string, with ONE exception: an empty `{location}` takes the
+ *  is an empty string, with TWO exceptions: an empty `{location}` takes the
  *  ", at " right before it along (so an edited default with no venue reads like
- *  the built-in, which omits the whole clause). */
+ *  the built-in, which omits the whole clause), and an empty `{address}` takes
+ *  the ", " right before it (`"at {location}, {address}."` reads "at Library."). */
 export function renderGuestInviteText(
 	text: string,
 	values: GuestInviteValues,
 ): string {
-	const source =
+	let source =
 		values.location === "" ? text.replaceAll(", at {location}", "") : text;
+	if (values.address === "") source = source.replaceAll(", {address}", "");
 	return source.replace(/\{([^{}\n]+)\}/g, (whole, name: string) =>
 		GUEST_KEYS.has(name) ? values[name as GuestInviteKey] : whole,
 	);
@@ -245,6 +254,8 @@ export function guestInviteValues(input: {
 	meeting: {
 		scheduledAt: Date | string;
 		location?: string | null;
+		/** The venue's address (#1704), for `{address}`. */
+		address?: string | null;
 		/** Omitted for the next-meeting summary, which is never cancelled. */
 		status?: string;
 	};
@@ -266,6 +277,7 @@ export function guestInviteValues(input: {
 		date: formatMeetingDate(meeting.scheduledAt, timeZone),
 		time: formatMeetingTime(meeting.scheduledAt, timeZone),
 		location: meeting.location?.trim() ?? "",
+		address: meeting.address?.trim() ?? "",
 		agendaLink: input.shareUrl,
 		joinLink: input.joinLink?.trim() ?? "",
 		// `shareUrl` is the meeting page's URL; the sign-in page sits under it. Only
@@ -308,7 +320,11 @@ export function exampleGuestInviteValues(
 	return guestInviteValues({
 		guestName: "Alex",
 		clubName: "Your Club",
-		meeting: { scheduledAt: at(7), location: "Community Library, Room 2" },
+		meeting: {
+			scheduledAt: at(7),
+			location: "Community Library, Room 2",
+			address: "100 Main Street, Springfield",
+		},
 		shareUrl: `${origin}/club/your-club/meeting/next`,
 		joinLink: "https://meet.example.com/your-club",
 		guest: {
