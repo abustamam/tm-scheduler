@@ -420,6 +420,26 @@ function RolesRoster({
 				const holders = multiHolders(r);
 				const hasLeader = !holders;
 				const gap = pos.gapBefore;
+				if (r.spacer) {
+					return [
+						gap ? (
+							<div
+								// biome-ignore lint/suspicious/noArrayIndexKey: see the entry's key
+								key={`gap-${i}`}
+								aria-hidden="true"
+								data-roster-gap=""
+								style={cellStyle({ col: 1, lastInColumn: gap.lastInColumn })}
+							/>
+						) : null,
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: see the entry's key
+							key={i}
+							aria-hidden="true"
+							data-roster-spacer=""
+							style={cellStyle(pos)}
+						/>,
+					];
+				}
 				return [
 					gap ? (
 						<div

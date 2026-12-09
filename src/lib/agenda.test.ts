@@ -31,6 +31,72 @@ const rosterSlot = (
 ) => ({ roleName, slotIndex, category, isSpeakerRole, assigneeName });
 
 describe("buildRosterEntries", () => {
+	describe("pairs by slot number, not list position (#1684)", () => {
+		const sp = (i: number) =>
+			rosterSlot("Speaker", i, "speaker", true, `S${i}`);
+		const ev = (i: number) =>
+			rosterSlot("Evaluator", i, "evaluator", false, `E${i}`);
+		const shape = (slots: ReturnType<typeof rosterSlot>[]) =>
+			buildRosterEntries(slots).map((e) => (e.spacer ? "_" : e.name));
+
+		it("a deleted Speaker 1 leaves a spacer, so Evaluator 2 stays beside Speaker 2", () => {
+			expect(shape([sp(1), sp(2), ev(0), ev(1), ev(2)])).toEqual([
+				"_",
+				"E0",
+				"S1",
+				"E1",
+				"S2",
+				"E2",
+			]);
+		});
+
+		it("a missing mid evaluator gets a right-column spacer so the next speaker stays left", () => {
+			const entries = buildRosterEntries([sp(0), sp(1), sp(2), ev(0), ev(2)]);
+			expect(entries.map((e) => (e.spacer ? "_" : e.name))).toEqual([
+				"S0",
+				"E0",
+				"S1",
+				"_",
+				"S2",
+				"E2",
+			]);
+			const cols = rosterGridPositions(entries).map((p) => p.col);
+			expect(cols).toEqual([0, 1, 0, 1, 0, 1]);
+		});
+
+		it("unequal trailing counts need no spacer: speakers left, evaluators right", () => {
+			expect(shape([sp(0), sp(1), sp(2), ev(0), ev(1)])).toEqual([
+				"S0",
+				"E0",
+				"S1",
+				"E1",
+				"S2",
+			]);
+		});
+
+		it("a spacer can open the block and still starts it in the left column", () => {
+			const entries = buildRosterEntries([
+				rosterSlot("Timer", 0, "functionary"),
+				sp(1),
+				ev(0),
+				ev(1),
+			]);
+			expect(entries[1]).toMatchObject({ spacer: true, pairBlockStart: true });
+			expect(rosterGridPositions(entries).map((p) => p.col)).toEqual([
+				0, 0, 1, 0, 1,
+			]);
+		});
+
+		it("falls back to list position when a role's numbers repeat", () => {
+			expect(shape([sp(0), sp(0), ev(0), ev(1)])).toEqual([
+				"S0",
+				"E0",
+				"S0",
+				"E1",
+			]);
+		});
+	});
+
 	it("interleaves speakers with their paired evaluators so each pair shares a row", () => {
 		const slots = [
 			rosterSlot("Toastmaster of the Day", 0, "leadership"),

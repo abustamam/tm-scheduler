@@ -148,6 +148,11 @@ export type RosterEntry = {
 	 *  would otherwise land in the right column, so every Speaker N sits in the
 	 *  left column beside its Evaluator N. */
 	pairBlockStart?: true;
+	/** A blank cell that holds a column position in the speaker/evaluator block
+	 *  (#1684): the speaker whose evaluator is present is missing, or the
+	 *  evaluator of a speaker that has one after it. No label, no name, no
+	 *  "open": the print draws an aria-hidden empty cell. */
+	spacer?: true;
 };
 
 /** Subtle marker appended to a guest assignee's name everywhere it renders
@@ -354,14 +359,47 @@ export function buildRosterEntries<T extends RosterSlot>(
 		return items.map((it) => it.entry);
 	}
 
-	const interleaved: RosterEntry[] = [];
-	const n = Math.max(speakers.length, evaluators.length);
-	for (let i = 0; i < n; i++) {
-		const sp = speakers[i];
-		const ev = evaluators[i];
-		if (sp) interleaved.push(sp.entry);
-		if (ev) interleaved.push(ev.entry);
+	const spacer = (): RosterEntry => ({ label: "", name: null, spacer: true });
+	// Pair by the slot's own number (#1684), so an Evaluator 2 whose Speaker 1
+	// was deleted still sits beside Speaker 2's number, not Speaker 1's. When a
+	// role's numbers are not unique (hand-built fixtures, legacy rows) the
+	// number cannot identify a partner, and list position is all that is left.
+	const unique = (xs: typeof speakers) =>
+		new Set(xs.map((x) => x.slot.slotIndex)).size === xs.length;
+	const byNumber = unique(speakers) && unique(evaluators);
+	type Pair = { sp?: RosterEntry; ev?: RosterEntry };
+	const pairs: Pair[] = [];
+	if (byNumber) {
+		const byKey = new Map<number, Pair>();
+		for (const it of speakers) {
+			byKey.set(it.slot.slotIndex, { sp: it.entry });
+		}
+		for (const it of evaluators) {
+			const p = byKey.get(it.slot.slotIndex) ?? {};
+			p.ev = it.entry;
+			byKey.set(it.slot.slotIndex, p);
+		}
+		for (const k of [...byKey.keys()].sort((a, b) => a - b)) {
+			pairs.push(byKey.get(k) as Pair);
+		}
+	} else {
+		const n = Math.max(speakers.length, evaluators.length);
+		for (let i = 0; i < n; i++) {
+			pairs.push({ sp: speakers[i]?.entry, ev: evaluators[i]?.entry });
+		}
 	}
+	// A missing speaker gets a left-column spacer, and a missing evaluator one
+	// in the right column when anything follows it; otherwise the next speaker
+	// would slide into the right column. Trailing unequal counts need none:
+	// speakers fill the left, evaluators the right.
+	const interleaved: RosterEntry[] = [];
+	pairs.forEach((p, i) => {
+		const last = i === pairs.length - 1;
+		if (p.sp) interleaved.push(p.sp);
+		else if (p.ev) interleaved.push(spacer());
+		if (p.ev) interleaved.push(p.ev);
+		else if (!last) interleaved.push(spacer());
+	});
 	// Copy, not mutate: the entry object is also what the early returns hand out.
 	interleaved[0] = { ...interleaved[0], pairBlockStart: true };
 
