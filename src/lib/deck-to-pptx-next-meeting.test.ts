@@ -98,17 +98,18 @@ describe("the next-meeting slide in the .pptx (#932)", () => {
 		]);
 	});
 
+	// protects=the exported slide carries the same words as the projected one, the open marker as its own " open" run; fails_when=a line is dropped or the open wording changes; no_claim=layout or colour (the next test)
 	it("says what the projected slide says", () => {
-		const text = runsOf(objectsOf(SIGNUP).objects)
-			.map((r) => r.text)
-			.join("");
+		const runs = runsOf(objectsOf(SIGNUP).objects);
+		expect(runs.filter((r) => r.text === " open")).toHaveLength(2);
+		const text = runs.map((r) => r.text).join("");
 		for (const s of [
 			"What’s on tap for next meeting",
 			"Thursday, July 9, 2026 · 6:45 PM · Library Room B",
 			"Toastmaster of the Day:",
 			"Meeting #57 · Theme: “Momentum”",
 			"Timer:",
-			"Open: grab it!",
+			" open",
 			"Grammarian:",
 			" Mona",
 			"Scan to grab a role",
@@ -117,9 +118,10 @@ describe("the next-meeting slide in the .pptx (#932)", () => {
 		}
 	});
 
+	// protects=the " open" run takes the accent colour and a name run does not; fails_when=the open marker loses the accent or the names take it; no_claim=the marker wording (the test above)
 	it("colours the open roles in the accent, not the names", () => {
 		const runs = runsOf(objectsOf(SIGNUP).objects);
-		const open = runs.find((r) => r.text.includes("grab it!"));
+		const open = runs.find((r) => r.text === " open");
 		const name = runs.find((r) => r.text === " Mona");
 		expect(open?.options.color).toBe("770D29");
 		expect(name).toBeDefined();
@@ -151,6 +153,7 @@ describe("the next-meeting slide in the .pptx (#932)", () => {
 		}
 	});
 
+	// protects=without an origin there is no QR or caption, yet the open marker is still exported as its own " open" run; fails_when=the roles vanish with the QR or the old call-to-action text returns; no_claim=layout
 	it("has no QR and no link before the origin is known", () => {
 		const { objects } = objectsOf(null);
 		expect(modules(objects)).toEqual([]);
@@ -159,7 +162,10 @@ describe("the next-meeting slide in the .pptx (#932)", () => {
 			.join("");
 		expect(text).not.toContain("Scan to grab a role");
 		// …and the roles are all still there.
-		expect(text).toContain("Open: grab it!");
+		const openRuns = runsOf(objects).filter((r) => r.text === " open");
+		expect(openRuns).toHaveLength(2);
+		expect(openRuns[0]?.options.color).toBe("770D29");
+		expect(text).not.toContain("grab it");
 	});
 
 	it("writes a real file", async () => {

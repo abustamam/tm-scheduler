@@ -1,5 +1,6 @@
-// Lineup blast (#1024): one message listing every role slot on a meeting, in
-// agenda order, with whether each is confirmed, only claimed, or still open.
+// Lineup blast (#1024): one message listing the filled role slots on a meeting
+// in agenda order (confirmed or only claimed), then ONE line naming every open
+// role (#1719).
 //
 // Pure and client-safe: no `#/db`. The meeting page's Lineup blast sheet and
 // the `get_lineup_blast` MCP tool both build their text HERE, from the same
@@ -90,12 +91,15 @@ export type LineupLineState = "confirmed" | "claimed" | "open";
 export interface LineupLine {
 	/** "Speaker 2", numbered the way the agenda numbers it (`slotLabel`). */
 	label: string;
+	/** The role without its number ("Speaker"), what the open line groups by. */
+	roleName: string;
 	state: LineupLineState;
 	/** Null for an open slot. */
 	name: string | null;
 	/**
-	 * What follows the name: `CONFIRMED_MARK`, "" for a claimed line (left
-	 * blank, the prompt to confirm), or "🙋 Need a Timer" for an open one. The
+	 * What follows the name: `CONFIRMED_MARK` for a confirmed line, "" for a
+	 * claimed one (the missing mark is the prompt to confirm) and "" for an
+	 * open one, which is never printed on its own line (`openRolesLine`). The
 	 * text, the HTML and the sheet's preview all print THIS, so no surface
 	 * decides a line's wording for itself.
 	 */
@@ -106,28 +110,19 @@ export interface LineupBlast {
 	subject: string;
 	/** WhatsApp / plain text: emoji markers stand in for colour. */
 	text: string;
-	/** Rich text for an email: the yellow "Confirmed" highlight and red
-	 *  "needed" text of the email this is modelled on. */
+	/** Rich text for an email: the open roles in red. */
 	html: string;
 	lines: LineupLine[];
 	openCount: number;
-	/** "3 roles still open", or null when nothing is. */
-	summary: string | null;
+	/** "🙋 Still open (3): Speaker ×2, Timer", or null when nothing is open. */
+	openLine: string | null;
 }
 
-export const CONFIRMED_MARK = "✅ Confirmed";
+export const CONFIRMED_MARK = "✅";
 export const OPEN_MARK = "🙋";
-/** Word-processor yellow and a readable red, as inline styles: a mail client
- *  drops a `<style>` block on paste, never an inline one. */
-const HIGHLIGHT_STYLE = "background-color:#ffff00";
+/** A readable red, as an inline style: a mail client drops a `<style>` block
+ *  on paste, never an inline one. */
 const NEEDED_STYLE = "color:#d00000";
-
-/** "a Timer", "an Ah-Counter". By the first letter, which is right for every
- *  standard role name. */
-export function withArticle(role: string): string {
-	const trimmed = role.trim();
-	return /^[aeiou]/i.test(trimmed) ? `an ${trimmed}` : `a ${trimmed}`;
-}
 
 /**
  * A slot's state. An assignee is required for anything but open: a `claimed`
@@ -140,31 +135,36 @@ function lineState(slot: LineupSlot): LineupLineState {
 	return slot.status === "confirmed" ? "confirmed" : "claimed";
 }
 
-/** The mark after a line's name. An open line asks for the role unnumbered:
- *  "Need a Speaker", not "Need a Speaker 3". */
-function lineMark(state: LineupLineState, slot: LineupSlot): string {
-	if (state === "confirmed") return CONFIRMED_MARK;
-	if (state === "claimed") return "";
-	return `${OPEN_MARK} Need ${withArticle(slot.roleName)}`;
-}
-
 export function lineupLines(slots: readonly LineupSlot[]): LineupLine[] {
 	const counts = buildRoleCounts([...slots]);
 	return slots.map((slot) => {
 		const state = lineState(slot);
 		return {
 			label: slotLabel(slot, counts),
+			roleName: slot.roleName,
 			state,
 			name: state === "open" ? null : (slot.assigneeName?.trim() ?? null),
-			mark: lineMark(state, slot),
+			mark: state === "confirmed" ? CONFIRMED_MARK : "",
 		};
 	});
 }
 
-export function openSummary(openCount: number): string {
-	return openCount === 1
-		? "1 role still open"
-		: `${openCount} roles still open`;
+/**
+ * The ONE open-roles line (#1719): each role once by its unnumbered name, in
+ * the agenda order of its first open slot, with ` ×n` when it has more than
+ * one open slot. Null when nothing is open.
+ */
+export function openRolesLine(lines: readonly LineupLine[]): string | null {
+	const counts = new Map<string, number>();
+	let total = 0;
+	for (const line of lines) {
+		if (line.state !== "open") continue;
+		counts.set(line.roleName, (counts.get(line.roleName) ?? 0) + 1);
+		total += 1;
+	}
+	if (total === 0) return null;
+	const list = [...counts].map(([role, n]) => (n > 1 ? `${role} ×${n}` : role));
+	return `${OPEN_MARK} Still open (${total}): ${list.join(", ")}`;
 }
 
 /** The public meeting page. Guests can open it signed out, and it is where a
@@ -177,28 +177,18 @@ export function lineupMeetingUrl(data: LineupBlastData): string {
 // two route callers and the wiring guard keep importing it from here.
 export { rsvpPageUrl };
 
-export function lineupRsvpUrl(data: LineupBlastData): string {
-	return rsvpPageUrl(lineupMeetingUrl(data));
-}
-
-/** One line as plain text. A claimed line ends on the bare dash, the way the
- *  source email leaves it: no "please confirm" (decision, 2026-09-28). */
+/** One FILLED line as plain text. A claimed line carries no mark: the missing
+ *  ✅ is the prompt to confirm (#1719, superseding the 2026-09-28 decision of
+ *  #1024 to end it on a bare dash). */
 function lineText(line: LineupLine): string {
-	if (line.state === "open") return `${line.label} – ${line.mark}`;
 	return line.mark
-		? `${line.label} – ${line.name} – ${line.mark}`
-		: `${line.label} – ${line.name} –`;
+		? `${line.label} – ${line.name} ${line.mark}`
+		: `${line.label} – ${line.name}`;
 }
 
 function lineHtml(line: LineupLine): string {
-	const label = escapeHtml(line.label);
-	if (line.state === "open") {
-		return `${label} – <span style="${NEEDED_STYLE}">${escapeHtml(line.mark)}</span>`;
-	}
-	const head = `${label} – ${escapeHtml(line.name ?? "")} –`;
-	return line.mark
-		? `${head} <span style="${HIGHLIGHT_STYLE}">${escapeHtml(line.mark)}</span>`
-		: head;
+	const head = `${escapeHtml(line.label)} – ${escapeHtml(line.name ?? "")}`;
+	return line.mark ? `${head} ${escapeHtml(line.mark)}` : head;
 }
 
 /** Build the draft. Everything it prints, the footer link included, comes
@@ -209,14 +199,9 @@ export function buildLineupBlast(data: LineupBlastData): LineupBlast {
 	const time = promoTime(data.meeting.scheduledAt, tz);
 	const lines = lineupLines(data.slots);
 	const openCount = lines.filter((l) => l.state === "open").length;
-	const summary = openCount > 0 ? openSummary(openCount) : null;
+	const openLine = openRolesLine(lines);
+	const filled = lines.filter((l) => l.state !== "open");
 	const url = lineupMeetingUrl(data);
-	const rsvpUrl = lineupRsvpUrl(data);
-	const weekday = new Intl.DateTimeFormat("en-US", {
-		weekday: "long",
-		timeZone: tz,
-	}).format(new Date(data.meeting.scheduledAt));
-	const rsvpLine = `Coming ${weekday}? Tap here → ${rsvpUrl}`;
 
 	const heading = `🎤 ${data.club.name} lineup`;
 	const when = `📅 ${date}, ${time}`;
@@ -224,27 +209,25 @@ export function buildLineupBlast(data: LineupBlastData): LineupBlast {
 
 	const text = [
 		`*${heading}*\n${when}`,
-		lines.map(lineText).join("\n"),
-		summary ?? "",
-		rsvpLine,
-		`Claim or confirm your role: ${url}`,
+		filled.map(lineText).join("\n"),
+		openLine ?? "",
+		`Grab a role or RSVP: ${url}`,
 	]
 		.filter(Boolean)
 		.join("\n\n");
 
 	const html = [
 		`<p><strong>${escapeHtml(heading)}</strong><br>${escapeHtml(when)}</p>`,
-		lines.length > 0 ? `<p>${lines.map(lineHtml).join("<br>")}</p>` : "",
-		summary
-			? `<p><span style="${NEEDED_STYLE}">${escapeHtml(summary)}</span></p>`
+		filled.length > 0 ? `<p>${filled.map(lineHtml).join("<br>")}</p>` : "",
+		openLine
+			? `<p><span style="${NEEDED_STYLE}">${escapeHtml(openLine)}</span></p>`
 			: "",
-		`<p>Coming ${escapeHtml(weekday)}? Tap here → <a href="${escapeHtml(rsvpUrl)}">${escapeHtml(rsvpUrl)}</a></p>`,
-		`<p>Claim or confirm your role: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`,
+		`<p>Grab a role or RSVP: <a href="${escapeHtml(url)}">${escapeHtml(url)}</a></p>`,
 	]
 		.filter(Boolean)
 		.join("\n");
 
-	return { subject, text, html, lines, openCount, summary };
+	return { subject, text, html, lines, openCount, openLine };
 }
 
 /**

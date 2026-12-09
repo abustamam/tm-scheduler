@@ -170,18 +170,18 @@ const SLIDES: readonly Slide[] = [
 				<div className="grid grid-cols-2 gap-x-[2.5cqw] gap-y-[0.5cqw] text-[1.8cqw] leading-tight">
 					<div>
 						<b>Speaker 1:</b>
-						<span style={MAROON_BOLD}> Open: grab it!</span>
+						<span style={MAROON_BOLD}> open</span>
 					</div>
 					<div>
 						<b>Evaluator 1:</b>
-						<span style={MAROON_BOLD}> Open: grab it!</span>
+						<span style={MAROON_BOLD}> open</span>
 					</div>
 					<div>
 						<b>Speaker 2:</b> Ana Ruiz
 					</div>
 					<div>
 						<b>Timer:</b>
-						<span style={MAROON_BOLD}> Open: grab it!</span>
+						<span style={MAROON_BOLD}> open</span>
 					</div>
 				</div>
 			</div>

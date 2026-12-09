@@ -56,6 +56,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 		);
 	});
 
+	// protects=an unfilled Toastmaster row carries the bare "open" marker, a filled one none; fails_when=the marker wording or the toastmaster row's open field changes; no_claim=the other roles' rows
 	it("names the Toastmaster, or says Open", () => {
 		expect(roster(slide()).body.toastmaster).toEqual({
 			label: "Toastmaster of the Day",
@@ -68,7 +69,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 		).toEqual({
 			label: "Toastmaster of the Day",
 			names: null,
-			open: "Open: grab it!",
+			open: "open",
 		});
 		expect(roster(slide({ toastmaster: null })).body.toastmaster).toBeNull();
 	});
@@ -81,6 +82,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 		).toBeNull();
 	});
 
+	// protects=an empty single-slot role reads "open", an empty 3-slot role "3 open", a partly filled one "+1 open" / "+2 open"; fails_when=the "Open: grab it!" / "grab one!" wording returns or the count form changes; no_claim=none beyond protects
 	it("lists filled roles with names and open ones with a call to action", () => {
 		const rows: RosterRow[] = roster(
 			slide({
@@ -89,14 +91,16 @@ describe("the next-meeting slide's layout (#932)", () => {
 					role("Grammarian", ["Mona"]),
 					role("Speaker", ["Rehanna"], 2),
 					role("Evaluator", [], 3),
+					role("Judge", ["Ann"], 1),
 				],
 			}),
 		).body.rows;
 		expect(rows).toEqual([
-			{ label: "Timer", names: null, open: "Open: grab it!" },
+			{ label: "Timer", names: null, open: "open" },
 			{ label: "Grammarian", names: "Mona", open: null },
 			{ label: "Speaker", names: "Rehanna", open: "+2 open" },
-			{ label: "Evaluator", names: null, open: "3 open: grab one!" },
+			{ label: "Evaluator", names: null, open: "3 open" },
+			{ label: "Judge", names: "Ann", open: "+1 open" },
 		]);
 	});
 
@@ -160,6 +164,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 			}
 		});
 
+		// protects=every open role is named in the tier-3 list, a repeated one as "Evaluator ×2", and the partly filled holder stays on the filled line; fails_when=an open role is dropped or the repeat is written another way; no_claim=the visual size of the list
 		it("never drops or counts away an open role, however many", () => {
 			const roles = [
 				...Array.from({ length: 20 }, (_, i) => role(`Open ${i + 1}`, [], 1)),
@@ -169,7 +174,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 			expect(body.rows).toEqual([]);
 			for (let i = 1; i <= 20; i++)
 				expect(body.openList).toContain(`Open ${i}`);
-			expect(body.openList).toContain("Evaluator (2)");
+			expect(body.openList).toContain("Evaluator ×2");
 			// A partly filled role keeps its holder on the filled line.
 			expect(body.filled).toContain("Evaluator: Ana");
 		});

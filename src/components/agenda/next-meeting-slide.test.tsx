@@ -79,6 +79,7 @@ function present(deck: Slide[]) {
 }
 
 describe("the next-meeting slide on the projector (#932)", () => {
+	// protects=the projected slide's header, toastmaster and role rows read "Label: open" / "Label: Name" with the short marker; fails_when=the old "Open: grab it!" text or another marker returns; no_claim=geometry (next-meeting-slide-geometry.test.tsx)
 	it("shows the header, the line-up and the open marker", () => {
 		present(deckWith(SIGNUP));
 		expect(screen.getByText("What’s on tap for next meeting")).toBeTruthy();
@@ -86,12 +87,12 @@ describe("the next-meeting slide on the projector (#932)", () => {
 			screen.getByText("Thursday, July 9, 2026 · 6:45 PM · Library Room B"),
 		).toBeTruthy();
 		expect(screen.getByTestId("next-meeting-toastmaster").textContent).toBe(
-			"Toastmaster of the Day: Open: grab it!",
+			"Toastmaster of the Day: open",
 		);
 		const roles = screen
 			.getAllByTestId("next-meeting-role")
 			.map((r) => r.textContent);
-		expect(roles).toEqual(["Timer: Open: grab it!", "Grammarian: Mona"]);
+		expect(roles).toEqual(["Timer: open", "Grammarian: Mona"]);
 		expect(screen.getByText("Meeting #57 · Theme: “Momentum”")).toBeTruthy();
 	});
 

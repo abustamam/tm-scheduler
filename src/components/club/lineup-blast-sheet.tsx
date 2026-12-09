@@ -1,6 +1,6 @@
-// The Lineup blast sheet (#1024): one message listing every role on the
-// meeting in agenda order, marked confirmed, claimed (left blank, the prompt to
-// confirm) or open.
+// The Lineup blast sheet (#1024): one message listing the filled roles on the
+// meeting in agenda order (confirmed, or claimed and left unmarked, the prompt
+// to confirm), then one line naming every open role (#1719).
 //
 // The app DRAFTS; a human sends. Every action here copies text or opens the
 // person's own mail app — nothing is sent from GavelUp's servers.
@@ -43,7 +43,7 @@ async function copyText(text: string, what: string) {
 }
 
 /** Copy as rich text where the browser supports it, so a paste into Gmail or
- *  Outlook keeps the yellow "Confirmed" highlight and the red "needed" text;
+ *  Outlook keeps the red open-roles line;
  *  plain text otherwise. */
 async function copyRich(html: string, text: string, what: string) {
 	try {
@@ -133,36 +133,25 @@ export function LineupBlastSheet({
 					) : (
 						<>
 							<ul className="space-y-1 text-sm" data-testid="lineup-preview">
-								{blast.lines.map((line, i) => (
-									<li
-										// Labels repeat for an unordered role; the index is the
-										// slot's place in agenda order, which is stable here.
-										// biome-ignore lint/suspicious/noArrayIndexKey: see above
-										key={i}
-									>
-										{/* The builder's own parts, styled by state: the words
-										    are the draft's, never re-decided here. */}
-										<span className="font-semibold">{line.label}</span>
-										{line.name ? ` – ${line.name} –` : " –"}
-										{line.mark ? (
-											<>
-												{" "}
-												<span
-													className={
-														line.state === "open"
-															? "text-destructive"
-															: "rounded-sm bg-warning-soft px-1 text-foreground"
-													}
-												>
-													{line.mark}
-												</span>
-											</>
-										) : null}
-									</li>
-								))}
+								{blast.lines
+									.filter((line) => line.state !== "open")
+									.map((line, i) => (
+										<li
+											// Labels repeat for an unordered role; the index is the
+											// slot's place in agenda order, which is stable here.
+											// biome-ignore lint/suspicious/noArrayIndexKey: see above
+											key={i}
+										>
+											{/* The builder's own parts, styled by state: the words
+											    are the draft's, never re-decided here. */}
+											<span className="font-semibold">{line.label}</span>
+											{` – ${line.name}`}
+											{line.mark ? ` ${line.mark}` : null}
+										</li>
+									))}
 							</ul>
-							{blast.summary ? (
-								<p className="text-destructive text-sm">{blast.summary}</p>
+							{blast.openLine ? (
+								<p className="text-destructive text-sm">{blast.openLine}</p>
 							) : null}
 							<div className="space-y-1">
 								<Label htmlFor="lineup-text">Message</Label>

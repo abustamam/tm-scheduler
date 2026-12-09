@@ -10,6 +10,7 @@ import { fitScale } from "#/lib/slide-fit";
 import {
 	MAX_OPEN_ROWS,
 	MAX_ROSTER_ROWS,
+	rosterRow,
 	slideLayout,
 } from "#/lib/slide-layout";
 import {
@@ -46,11 +47,16 @@ const hasChrome = findChrome() !== null;
  * The smallest scale the projected slide may need, at a realistic worst case
  * and at each cap.
  *
- * MEASURED against this harness's fallback face, which is wider than Manrope
- * (#932, fonts pinned by `CHROME_ENV`): the worst case needs 0.82, a full row
- * cap (10) 0.85, a full open-row cap (8) plus the filled line 0.85 — and one
- * step past either cap 0.79 / 0.78, the all-rows control 0.70. At 0.80 the
- * 1.8cqw role rows still project at 1.44cqw, about 28px on a 1920px-wide
+ * MEASURED on CI (#1719, GitHub Actions new-headless Chrome, fallback face
+ * wider than Manrope, fonts pinned by `CHROME_ENV`; run 48406670490) with the
+ * short open markers: the fourteen-role worst case collapsed needs 0.82, the
+ * same fourteen roles as rows (the control) 0.74, an all-open line-up 1.00, a
+ * full row cap (10) 0.85, a full open-row cap (8) plus the filled line 0.85.
+ * The local Playwright chrome-headless-shell (old headless) lays the same
+ * bodies out shorter (worst 1.00, control 0.88), so local numbers are not the
+ * measure; CI is. The worst case clears the floor by only 0.02, so a longer
+ * open marker or filled line fails it. At 0.80
+ * the 1.8cqw role rows still project at 1.44cqw, about 28px on a 1920px-wide
  * projector.
  */
 const MIN_SCALE = 0.8;
@@ -208,6 +214,9 @@ describe.skipIf(!hasChrome)(
 	"the next-meeting slide fits one slide legibly (#932)",
 	{ timeout: CHROME_TEST_TIMEOUT_MS },
 	() => {
+		// protects=fourteen roles collapse to a slide at or above MIN_SCALE where the same fourteen as rows would not;
+		// fails_when=rosterBody stops collapsing, or the open text grows long enough to shrink the collapsed slide below the floor;
+		// no_claim=the Manrope face (the harness pins a wider fallback), or the row cap itself
 		it("at a realistic worst case, where listing every role would not", () => {
 			const worst = bodyOf(WORST);
 			// Not vacuous: this case really is past the row cap, so the collapsing
@@ -215,11 +224,9 @@ describe.skipIf(!hasChrome)(
 			expect(worst.filled).not.toBeNull();
 			const control: RosterBody = {
 				...worst,
-				rows: WORST.map((r) => ({
-					label: r.label,
-					names: r.names.join(", ") || null,
-					open: r.openCount > 0 ? "Open: grab it!" : null,
-				})),
+				// Production's own row builder, so the control's open markers are
+				// whatever the slide really prints.
+				rows: WORST.map(rosterRow),
 				filled: null,
 			};
 			const allOpen = bodyOf(
