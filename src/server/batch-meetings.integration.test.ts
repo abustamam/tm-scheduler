@@ -195,18 +195,14 @@ describe.skipIf(!hasTestDb)("batch meeting creation", () => {
 
 describe.skipIf(!hasTestDb)("getMeetingFormDefaults (#1086)", () => {
 	let club: SeededClub;
+	let room4: Awaited<ReturnType<typeof resolveVenueWrite>>;
 	// Friday 2026-10-02 noon in Chicago.
 	const NOW = new Date("2026-10-02T17:00:00Z");
 
 	beforeEach(async () => {
 		club = await seedClub();
 		// The club default is a venue pair now (#1702).
-		const room4 = await resolveVenueWrite(
-			testDb,
-			club.clubId,
-			"Room 4",
-			"officer",
-		);
+		room4 = await resolveVenueWrite(testDb, club.clubId, "Room 4", "officer");
 		await testDb
 			.update(clubs)
 			.set({
@@ -231,13 +227,19 @@ describe.skipIf(!hasTestDb)("getMeetingFormDefaults (#1086)", () => {
 	}
 
 	it("rule club: rule fields, first occurrence after the latest meeting of any status", async () => {
+		const library = await resolveVenueWrite(
+			testDb,
+			club.clubId,
+			"Library",
+			"officer",
+		);
 		await testDb.insert(clubMeetingRecurrence).values({
 			clubId: club.clubId,
 			mode: "monthly",
 			weekday: 4,
 			ordinals: ["2", "4"],
 			timeOfDay: "18:45",
-			...(await resolveVenueWrite(testDb, club.clubId, "Library", "officer")),
+			...library,
 			enabled: false,
 		});
 		await seedMeeting("2026-12-10T18:45", "cancelled");
@@ -249,6 +251,8 @@ describe.skipIf(!hasTestDb)("getMeetingFormDefaults (#1086)", () => {
 			timeOfDay: "18:45",
 			startDate: "2026-12-24",
 			location: "Library",
+			venueId: library.venueId,
+			room: library.room,
 		});
 	});
 
@@ -263,6 +267,8 @@ describe.skipIf(!hasTestDb)("getMeetingFormDefaults (#1086)", () => {
 			timeOfDay: "18:30",
 			startDate: "2026-11-11",
 			location: "Room 4",
+			venueId: room4.venueId,
+			room: room4.room,
 		});
 	});
 

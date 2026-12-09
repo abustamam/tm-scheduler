@@ -22,7 +22,7 @@ import { utcToZonedWallTime } from "#/lib/datetime";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { PROMO_LIMITS } from "#/lib/promo-template";
 import { type getMeeting, updateMeeting } from "#/server/meetings";
-import { listClubVenues } from "#/server/venues";
+import { listMeetingVenues } from "#/server/venues";
 import { meetingUpdateFromForm } from "./meeting-meta-form";
 
 function errMessage(err: unknown) {
@@ -115,9 +115,7 @@ export function MeetingMetaDialog({
 			return;
 		}
 		let cancelled = false;
-		listClubVenues({
-			data: { clubId: meeting.clubId, meetingId: meeting.id, selfMemberId },
-		})
+		listMeetingVenues({ data: { meetingId: meeting.id, selfMemberId } })
 			.then((rows) => {
 				if (!cancelled) {
 					setVenues(rows.map((v) => ({ id: v.id, label: v.label })));
@@ -129,7 +127,7 @@ export function MeetingMetaDialog({
 		return () => {
 			cancelled = true;
 		};
-	}, [open, meeting.clubId, meeting.id, selfMemberId]);
+	}, [open, meeting.id, selfMemberId]);
 
 	/** The same validator the server stores through (`normalizePresentationUrl`),
 	 *  run here only so a typo is caught before the round trip. Blank is always

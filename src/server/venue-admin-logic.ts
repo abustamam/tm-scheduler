@@ -20,12 +20,9 @@ import {
 	venueLabel,
 	venueShort,
 } from "#/lib/venue";
-import { requireClubRole, requireMembership } from "./guards";
-import { resolveMeetingAgendaAuthz } from "./meeting-authz-logic";
+import { requireClubRole } from "./guards";
 import { isUniqueViolation } from "./pg-errors";
 import {
-	type ClubVenue,
-	loadClubVenues,
 	VENUE_ADDRESS_MAX,
 	type VenueConn,
 	VenueFieldError,
@@ -322,44 +319,4 @@ export async function applyUnarchiveVenue(
 		}),
 	);
 	return { ok: true };
-}
-
-/**
- * The pickers' data source. `userId` is null for the signed-out self-asserted
- * TMOD. Three readers:
- *  - an officer, with or without `includeArchived`;
- *  - any active member, active venues only (addresses are already public on
- *    meetings);
- *  - the meeting's own editor (an admin, or the self-asserted TMOD), named by
- *    `meetingId`: active venues of THAT meeting's club only, decided by the same
- *    seam the meta patch uses. `includeArchived` is never granted on this path.
- */
-export async function listClubVenuesFor(input: {
-	userId: string | null;
-	clubId: string;
-	includeArchived?: boolean;
-	meetingId?: string | null;
-	selfMemberId?: string | null;
-}): Promise<ClubVenue[]> {
-	if (input.meetingId) {
-		if (input.includeArchived) throw new Error(NO_PERMISSION_MESSAGE);
-		const authz = await resolveMeetingAgendaAuthz({
-			meetingId: input.meetingId,
-			sessionUserId: input.userId,
-			selfMemberId: input.selfMemberId ?? null,
-		});
-		if (!authz.allowed || authz.clubId !== input.clubId) {
-			throw new Error(NO_PERMISSION_MESSAGE);
-		}
-		return loadClubVenues(db, authz.clubId);
-	}
-	if (!input.userId) throw new Error(NO_PERMISSION_MESSAGE);
-	if (input.includeArchived) {
-		await requireClubRole(input.userId, input.clubId, ["admin"]);
-	} else {
-		await requireMembership(input.userId, input.clubId);
-	}
-	return loadClubVenues(db, input.clubId, {
-		includeArchived: input.includeArchived,
-	});
 }

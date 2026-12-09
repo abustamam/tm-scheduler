@@ -14,7 +14,7 @@ vi.mock("#/server/meetings", () => ({
 // The dialog reads the club's venues for its picker (#1703); this suite is about
 // something else, so the list is empty and the picker has only "No venue".
 vi.mock("#/server/venues", () => ({
-	listClubVenues: vi.fn(async () => []),
+	listMeetingVenues: vi.fn(async () => []),
 }));
 
 const { updateMeeting } = await import("#/server/meetings");

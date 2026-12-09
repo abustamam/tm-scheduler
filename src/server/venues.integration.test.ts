@@ -39,6 +39,37 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
+// The list server fns run their own guards, which read the session off the
+// current request. Only the cookie -> session lookup is faked (the library
+// boundary); getSessionUser, requireMembership and requireClubRole run for real.
+// `createServerFn` cannot be invoked outside a request, so use the minimal
+// adapter availability.integration.test.ts uses: the real validator and body.
+vi.mock("@tanstack/react-start", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-start")>()),
+	createServerFn: () => ({
+		validator: (parse: (input: unknown) => unknown) => ({
+			handler:
+				(handle: (input: { data: unknown }) => unknown) =>
+				({ data }: { data: unknown }) =>
+					handle({ data: parse(data) }),
+		}),
+	}),
+}));
+let sessionUserId: string | null = null;
+const request = { headers: new Headers() };
+vi.mock("@tanstack/react-start/server", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@tanstack/react-start/server")>()),
+	getRequest: () => request,
+}));
+vi.mock("#/lib/auth", () => ({
+	auth: {
+		api: {
+			getSession: async () =>
+				sessionUserId ? { user: { id: sessionUserId } } : null,
+		},
+	},
+}));
+
 const { NO_PERMISSION_MESSAGE, NOT_A_MEMBER_MESSAGE } = await import(
 	"./guards"
 );
@@ -47,8 +78,8 @@ const {
 	applyCreateVenue,
 	applyUnarchiveVenue,
 	applyUpdateVenue,
-	listClubVenuesFor,
 } = await import("./venue-admin-logic");
+const { listClubVenues, listMeetingVenues } = await import("./venues");
 const { VenueFieldError, VenueValidationError, loadVenueNames } = await import(
 	"./venue-logic"
 );
@@ -117,6 +148,15 @@ async function makeTmod(club: SeededClub, memberId: string) {
 		status: "claimed",
 		assignedMemberId: memberId,
 	});
+}
+
+/** The session arm, signed in as `userId`. */
+async function listAs(
+	userId: string,
+	data: { clubId: string; includeArchived?: boolean },
+) {
+	sessionUserId = userId;
+	return listClubVenues({ data });
 }
 
 async function mkVenue(
@@ -258,10 +298,7 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 	] as const)("%s lists the active venues only", async (_n, who) => {
 		await mkVenue(club.clubId, "Hall");
 		await mkVenue(club.clubId, "Old Hall", { archivedAt: new Date() });
-		const list = await listClubVenuesFor({
-			userId: who().userId,
-			clubId: club.clubId,
-		});
+		const list = await listAs(who().userId, { clubId: club.clubId });
 		expect(list.map((v) => v.label)).toEqual(["Hall"]);
 	});
 
@@ -273,15 +310,10 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 		await mkVenue(club.clubId, "Old Hall", { archivedAt: new Date() });
 		for (const who of [member, tmod]) {
 			await expect(
-				listClubVenuesFor({
-					userId: who.userId,
-					clubId: club.clubId,
-					includeArchived: true,
-				}),
+				listAs(who.userId, { clubId: club.clubId, includeArchived: true }),
 			).rejects.toThrow(NO_PERMISSION_MESSAGE);
 		}
-		const all = await listClubVenuesFor({
-			userId: vpe.userId,
+		const all = await listAs(vpe.userId, {
 			clubId: club.clubId,
 			includeArchived: true,
 		});
@@ -297,14 +329,10 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 	it("a non-member lists nothing", async () => {
 		await mkVenue(club.clubId, "Hall");
 		await expect(
-			listClubVenuesFor({ userId: outsider.userId, clubId: club.clubId }),
+			listAs(outsider.userId, { clubId: club.clubId }),
 		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
 		await expect(
-			listClubVenuesFor({
-				userId: outsider.userId,
-				clubId: club.clubId,
-				includeArchived: true,
-			}),
+			listAs(outsider.userId, { clubId: club.clubId, includeArchived: true }),
 		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
 	});
 
@@ -315,52 +343,36 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 		await mkVenue(club.clubId, "Hall");
 		await mkVenue(club.clubId, "Old Hall", { archivedAt: new Date() });
 		await mkVenue(other.clubId, "Elsewhere");
-		const list = await listClubVenuesFor({
-			userId: null,
-			clubId: club.clubId,
-			meetingId: club.meetingId,
-			selfMemberId: tmod.memberId,
+		sessionUserId = null;
+		const list = await listMeetingVenues({
+			data: { meetingId: club.meetingId, selfMemberId: tmod.memberId },
 		});
 		expect(list.map((v) => v.label)).toEqual(["Hall"]);
 	});
 
-	// protects=a TMOD of club A's meeting cannot list club B's venues by naming B;
-	// fails_when=the meeting arm trusts the clubId the caller sent;
-	// no_claim=an admin of B asking for B directly is a legitimate read.
-	it("the TMOD cannot list another club's venues", async () => {
+	// protects=the meeting arm takes no clubId, so a TMOD of club A's meeting can only ever read club A's venues;
+	// fails_when=the arm reads a club other than the meeting's;
+	// no_claim=an admin of B asking for B directly is a legitimate read (the session arm).
+	it("the meeting arm never returns another club's venues", async () => {
 		await mkVenue(other.clubId, "Elsewhere");
-		await expect(
-			listClubVenuesFor({
-				userId: null,
-				clubId: other.clubId,
-				meetingId: club.meetingId,
-				selfMemberId: tmod.memberId,
-			}),
-		).rejects.toThrow(NO_PERMISSION_MESSAGE);
+		sessionUserId = null;
+		const list = await listMeetingVenues({
+			data: { meetingId: club.meetingId, selfMemberId: tmod.memberId },
+		});
+		expect(list.map((v) => v.label)).not.toContain("Elsewhere");
 	});
 
-	// protects=a self-assert by someone who does not hold the TMOD slot is refused, includeArchived or not;
+	// protects=a self-assert by someone who does not hold the TMOD slot is refused;
 	// fails_when=any roster id passes the meeting arm;
 	// no_claim=the session-bound binding rule itself (meeting-authz.integration.test.ts).
 	it("a non-TMOD self-assert is refused", async () => {
 		await mkVenue(club.clubId, "Hall");
+		sessionUserId = null;
 		await expect(
-			listClubVenuesFor({
-				userId: null,
-				clubId: club.clubId,
-				meetingId: club.meetingId,
-				selfMemberId: club.memberId,
+			listMeetingVenues({
+				data: { meetingId: club.meetingId, selfMemberId: club.memberId },
 			}),
-		).rejects.toThrow(NO_PERMISSION_MESSAGE);
-		await expect(
-			listClubVenuesFor({
-				userId: null,
-				clubId: club.clubId,
-				meetingId: club.meetingId,
-				selfMemberId: tmod.memberId,
-				includeArchived: true,
-			}),
-		).rejects.toThrow(NO_PERMISSION_MESSAGE);
+		).rejects.toThrow("You don't have permission to edit this meeting.");
 	});
 
 	// ---- uniqueness and the archive guard -------------------------------------

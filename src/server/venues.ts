@@ -5,22 +5,28 @@
 //
 //  - `createVenue` / `updateVenue` / `archiveVenue` / `unarchiveVenue`: officer
 //    writes (admin or VPE), club-scoped by the venue's own row.
-//  - `listClubVenues`: the pickers' data source. Any active member, active
-//    venues only; `includeArchived` is officer-only; a meeting's editor (an
-//    admin or the self-asserted TMOD) names `meetingId` and gets that meeting's
-//    club's active venues.
+//  - `listClubVenues`: the session arm. Any active member, active venues only;
+//    `includeArchived` is officer-only.
+//  - `listMeetingVenues`: the meta dialog's arm. A meeting's editor (an admin or
+//    the self-asserted TMOD) names `meetingId` and gets that meeting's club's
+//    active venues; the club comes from the meeting, never from the client.
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { db } from "#/db";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
-import { getSessionUser, requireUser } from "./guards";
+import {
+	requireClubRole,
+	requireMeetingAgendaEditor,
+	requireMembership,
+	requireUser,
+} from "./guards";
 import {
 	applyArchiveVenue,
 	applyCreateVenue,
 	applyUnarchiveVenue,
 	applyUpdateVenue,
-	listClubVenuesFor,
 } from "./venue-admin-logic";
-import { VENUE_ADDRESS_MAX } from "./venue-logic";
+import { loadClubVenues, VENUE_ADDRESS_MAX } from "./venue-logic";
 
 const uuid = z.string().uuid();
 
@@ -44,8 +50,10 @@ const venueIdSchema = z.object({ venueId: uuid });
 const listSchema = z.object({
 	clubId: uuid,
 	includeArchived: z.boolean().optional(),
-	/** The meeting being edited, for the meta dialog's TMOD arm. */
-	meetingId: uuid.nullable().optional(),
+});
+
+const listMeetingSchema = z.object({
+	meetingId: uuid,
 	/** Self-asserted TMOD member id (public page). Null for an authed caller. */
 	selfMemberId: uuid.nullable().optional(),
 });
@@ -82,12 +90,30 @@ export const unarchiveVenue = createServerFn({ method: "POST" })
 		return applyUnarchiveVenue(user.id, data);
 	});
 
-/** The pickers' venues. Any active member (active venues), an officer (with
- *  `includeArchived`), or a meeting's editor via `meetingId`. AUTHED or
- *  self-assert (the meeting arm only). */
+/** The pickers' venues for a signed-in caller: any active member (active
+ *  venues), an officer with `includeArchived`. AUTHED. */
 export const listClubVenues = createServerFn({ method: "GET" })
 	.validator((input: unknown) => listSchema.parse(input))
 	.handler(async ({ data }) => {
-		const user = await getSessionUser();
-		return listClubVenuesFor({ userId: user?.id ?? null, ...data });
+		const user = await requireUser();
+		if (data.includeArchived) {
+			await requireClubRole(user.id, data.clubId, ["admin"]);
+		} else {
+			await requireMembership(user.id, data.clubId);
+		}
+		return loadClubVenues(db, data.clubId, {
+			includeArchived: data.includeArchived,
+		});
+	});
+
+/** The meta dialog's venues: active venues of the meeting's own club, for the
+ *  meeting's editor (an admin, or the self-asserted TMOD). AUTHED or self-assert. */
+export const listMeetingVenues = createServerFn({ method: "GET" })
+	.validator((input: unknown) => listMeetingSchema.parse(input))
+	.handler(async ({ data }) => {
+		const authz = await requireMeetingAgendaEditor({
+			meetingId: data.meetingId,
+			selfMemberId: data.selfMemberId,
+		});
+		return loadClubVenues(db, authz.clubId);
 	});
