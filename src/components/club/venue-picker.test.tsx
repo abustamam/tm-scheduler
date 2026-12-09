@@ -11,11 +11,11 @@ vi.mock("#/server/meetings", () => ({
 	updateMeeting: vi.fn(async () => ({ clubId: "c1" })),
 }));
 vi.mock("#/server/venues", () => ({
-	listClubVenues: vi.fn(),
+	listMeetingVenues: vi.fn(),
 }));
 
 const { updateMeeting } = await import("#/server/meetings");
-const { listClubVenues } = await import("#/server/venues");
+const { listMeetingVenues } = await import("#/server/venues");
 const { MeetingMetaDialog } = await import(
 	"#/components/agenda/meeting-meta-dialog"
 );
@@ -24,7 +24,7 @@ const { VenuePicker, archivedCurrentOption } = await import("./venue-picker");
 afterEach(() => {
 	cleanup();
 	vi.mocked(updateMeeting).mockClear();
-	vi.mocked(listClubVenues).mockReset();
+	vi.mocked(listMeetingVenues).mockReset();
 });
 
 const HALL = { id: "11111111-1111-4111-8111-111111111111", label: "Hall" };
@@ -114,7 +114,7 @@ const meeting = (over: Record<string, unknown> = {}) =>
 	}) as unknown as MeetingProp;
 
 async function openDialog(over: Record<string, unknown> = {}) {
-	vi.mocked(listClubVenues).mockResolvedValue([
+	vi.mocked(listMeetingVenues).mockResolvedValue([
 		{ ...HALL, name: "Hall", address: null, archived: false },
 		{ ...LIBRARY, name: "Library", address: null, archived: false },
 	]);
@@ -147,7 +147,7 @@ describe("the meta dialog's venue picker", () => {
 	// no_claim=that the server then writes nothing (venues.integration.test.ts "resubmitting the same pair").
 	it("round-trips the stored pair when saved unchanged", async () => {
 		const user = await openDialog();
-		expect(vi.mocked(listClubVenues).mock.calls[0][0]).toEqual({
+		expect(vi.mocked(listMeetingVenues).mock.calls[0][0]).toEqual({
 			data: expect.objectContaining({
 				meetingId: "22222222-2222-4222-8222-222222222222",
 				selfMemberId: "66666666-6666-4666-8666-666666666666",
@@ -196,7 +196,7 @@ describe("the meta dialog's venue picker", () => {
 	// fails_when=a failed read is treated as "No venue";
 	// no_claim=the failure message wording.
 	it("leaves the place alone when the venues fail to load", async () => {
-		vi.mocked(listClubVenues).mockRejectedValue(new Error("nope"));
+		vi.mocked(listMeetingVenues).mockRejectedValue(new Error("nope"));
 		render(
 			<MeetingMetaDialog
 				open
