@@ -1,7 +1,9 @@
-// Venue server fns (#1703, part of #1700). Thin `createServerFn` wrappers ONLY:
-// the gates and the db logic live in `venue-admin-logic.ts`, which takes the
-// caller's user id (so the Start compiler strips it from the client bundle and
-// a test can call the gated function directly).
+// Venue server fns (#1703, part of #1700). `createServerFn` wrappers. The four
+// WRITE fns delegate to `venue-admin-logic.ts`, which holds their gates and takes
+// the caller's user id (so the Start compiler strips it from the client bundle
+// and a test can call the gated function directly). The two LIST fns are reads:
+// they gate in their own handler, with the READ guards (a read-only
+// impersonation session may list), then call `loadClubVenues`.
 //
 //  - `createVenue` / `updateVenue` / `archiveVenue` / `unarchiveVenue`: officer
 //    writes (admin or VPE), club-scoped by the venue's own row.
@@ -15,9 +17,9 @@ import { z } from "zod";
 import { db } from "#/db";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
 import {
-	requireClubRole,
+	requireClubAdminView,
+	requireClubViewAccess,
 	requireMeetingAgendaEditor,
-	requireMembership,
 	requireUser,
 } from "./guards";
 import {
@@ -97,9 +99,9 @@ export const listClubVenues = createServerFn({ method: "GET" })
 	.handler(async ({ data }) => {
 		const user = await requireUser();
 		if (data.includeArchived) {
-			await requireClubRole(user.id, data.clubId, ["admin"]);
+			await requireClubAdminView(user.id, data.clubId);
 		} else {
-			await requireMembership(user.id, data.clubId);
+			await requireClubViewAccess(user.id, data.clubId);
 		}
 		return loadClubVenues(db, data.clubId, {
 			includeArchived: data.includeArchived,

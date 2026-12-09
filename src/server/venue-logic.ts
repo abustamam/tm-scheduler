@@ -13,6 +13,7 @@ import {
 	venueLabel,
 	venueShort,
 } from "#/lib/venue";
+import { VENUE_ADDRESS_MAX } from "#/lib/venue-limits";
 
 export type VenueConn =
 	| typeof db
@@ -141,13 +142,19 @@ export type VenueWrite = {
 export async function venueWriteValues(
 	conn: VenueConn,
 	ref: VenueRef,
+	opts: { lock?: boolean } = {},
 ): Promise<VenueWrite> {
 	if (!ref.venueId) return { venueId: null, room: null, location: null };
-	const [v] = await conn
+	const q = conn
 		.select({ name: venues.name, address: venues.address })
 		.from(venues)
 		.where(eq(venues.id, ref.venueId))
 		.limit(1);
+	// A write path reads the venue FOR SHARE (callers pass their transaction):
+	// a concurrent rename or archive waits for this write to commit, so the text
+	// written beside the pair is the venue's current one. A pure read passes
+	// `lock: false` (a read-only transaction refuses a locking read).
+	const [v] = await (opts.lock === false ? q : q.for("share"));
 	return {
 		venueId: ref.venueId,
 		room: ref.room,
@@ -195,7 +202,7 @@ export async function loadVenueShort(
 	conn: VenueConn,
 	ref: VenueRef,
 ): Promise<string | null> {
-	return (await venueWriteValues(conn, ref)).location;
+	return (await venueWriteValues(conn, ref, { lock: false })).location;
 }
 
 /** The names of the given venues by id (nulls ignored), for a caller that renders pairs. */
@@ -237,7 +244,7 @@ export async function previewVenueLabel(
 // ---------------------------------------------------------------------------
 
 /** A venue's address is one free-text field, capped here (the column has no cap). */
-export const VENUE_ADDRESS_MAX = 500;
+export { VENUE_ADDRESS_MAX };
 
 /** A refusal tied to one input, so a form can show it beside that input. */
 export class VenueFieldError extends VenueValidationError {
@@ -298,11 +305,14 @@ export async function resolveVenuePick(
 	if (pick.venueId === null) {
 		return { venueId: null, room: null, location: null };
 	}
+	// FOR SHARE: an archive (FOR UPDATE) cannot slip between this check and the
+	// write that follows in the caller's transaction.
 	const [venue] = await conn
 		.select({ clubId: venues.clubId, archivedAt: venues.archivedAt })
 		.from(venues)
 		.where(eq(venues.id, pick.venueId))
-		.limit(1);
+		.limit(1)
+		.for("share");
 	if (!venue || venue.clubId !== clubId) {
 		throw new VenueValidationError(
 			"That venue is not one of this club's venues.",

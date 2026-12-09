@@ -249,8 +249,10 @@ export async function applyArchiveVenue(
 	const clubId = await venueClub(input.venueId);
 	await requireClubRole(userId, clubId, ["admin"]);
 	await db.transaction(async (tx) => {
-		// The pointing rows hold a key-share lock on the venue, so this lock waits
-		// for a writer that is in the middle of pointing at it.
+		// Every writer that points a row at a venue reads it FOR SHARE in its own
+		// transaction (`resolveVenuePick`, `venueWriteValues`), which conflicts with
+		// this FOR UPDATE: the archive waits for a writer in flight, and a writer
+		// that starts after it waits, then sees `archivedAt` and refuses.
 		const [venue] = await tx
 			.select({ archivedAt: venues.archivedAt })
 			.from(venues)

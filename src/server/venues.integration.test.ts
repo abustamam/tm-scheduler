@@ -14,6 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
+import { PgUpdateBuilder } from "drizzle-orm/pg-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	activityLog,
@@ -92,6 +93,9 @@ const { applyClubProfileUpdate, clubProfileSchema } = await import(
 );
 const { saveRecurrenceRule } = await import("./recurrence-rule-logic");
 const { loadNextMeetingSummary } = await import("./meetings-logic");
+
+// What `requireClubAdminView` (the includeArchived arm's read guard) throws.
+const ADMIN_VIEW_REFUSED = "You don't have permission to view this club.";
 
 type Actor = { userId: string; memberId: string | null };
 
@@ -311,7 +315,7 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 		for (const who of [member, tmod]) {
 			await expect(
 				listAs(who.userId, { clubId: club.clubId, includeArchived: true }),
-			).rejects.toThrow(NO_PERMISSION_MESSAGE);
+			).rejects.toThrow(ADMIN_VIEW_REFUSED);
 		}
 		const all = await listAs(vpe.userId, {
 			clubId: club.clubId,
@@ -333,7 +337,7 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
 		await expect(
 			listAs(outsider.userId, { clubId: club.clubId, includeArchived: true }),
-		).rejects.toThrow(NOT_A_MEMBER_MESSAGE);
+		).rejects.toThrow(ADMIN_VIEW_REFUSED);
 	});
 
 	// protects=the signed-out self-asserted TMOD of a meeting gets THAT club's active venues through the meeting;
@@ -791,6 +795,172 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 			venueId: v,
 			room: "A",
 		});
+	});
+
+	// protects=an unchanged resubmit of the pair writes nothing even when the stored legacy text differs from the derived short label (the #1702 backfill set venue_id and left the text as typed);
+	// fails_when=change detection compares the derived text instead of the (venueId, room) pair, so " hall " vs "hall" UPDATEs and logs a meeting_edit;
+	// no_claim=a real change of the pair (the tests around it).
+	it("an unchanged pair writes nothing when the legacy text merely differs", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		await testDb
+			.update(meetings)
+			.set({ venueId: v, room: null, location: " hall " })
+			.where(eq(meetings.id, club.meetingId));
+		const sets: Record<string, unknown>[] = [];
+		const real = PgUpdateBuilder.prototype.set;
+		const spy = vi
+			.spyOn(PgUpdateBuilder.prototype, "set")
+			.mockImplementation(function (this: unknown, values: never) {
+				sets.push(values as Record<string, unknown>);
+				return real.call(this as never, values);
+			} as never);
+		try {
+			await applyMeetingMetaPatch({
+				meetingId: club.meetingId,
+				actorMemberId: null,
+				venueId: v,
+				room: null,
+			});
+		} finally {
+			spy.mockRestore();
+		}
+		expect(sets.filter((x) => "venueId" in x || "location" in x)).toEqual([]);
+		const logs = await testDb
+			.select({ id: activityLog.id })
+			.from(activityLog)
+			.where(
+				and(
+					eq(activityLog.targetId, club.meetingId),
+					eq(activityLog.action, "meeting_edit"),
+				),
+			);
+		expect(logs).toHaveLength(0);
+		expect((await rowOf(club.meetingId)).location).toBe(" hall ");
+	});
+
+	// protects=the venue columns are written TOGETHER: a room-only edit's UPDATE carries venueId, room and location, never a subset;
+	// fails_when=per-column pruning drops venueId (equal to stored) while room and location are written;
+	// no_claim=the activity entry's content (it names the text only).
+	it("a room edit writes venueId, room and location together", async () => {
+		const v = await mkVenue(club.clubId, "Hall");
+		await testDb
+			.update(meetings)
+			.set({ venueId: v, room: "A", location: "Hall · A" })
+			.where(eq(meetings.id, club.meetingId));
+		const sets: Record<string, unknown>[] = [];
+		const real = PgUpdateBuilder.prototype.set;
+		const spy = vi
+			.spyOn(PgUpdateBuilder.prototype, "set")
+			.mockImplementation(function (this: unknown, values: never) {
+				sets.push(values as Record<string, unknown>);
+				return real.call(this as never, values);
+			} as never);
+		try {
+			await applyMeetingMetaPatch({
+				meetingId: club.meetingId,
+				actorMemberId: null,
+				venueId: v,
+				room: "B",
+			});
+		} finally {
+			spy.mockRestore();
+		}
+		const write = sets.find((x) => "room" in x);
+		expect(write).toMatchObject({
+			venueId: v,
+			room: "B",
+			location: "Hall · B",
+		});
+	});
+
+	// protects=a bare room (no venueId) applies to the meeting's CURRENT venue, and an omitted room is kept when the venue is unchanged and cleared when it changes;
+	// fails_when=a bare room clears the venue, an omitted room is dropped on a venue-unchanged save, or survives onto a different venue;
+	// no_claim=the picker UI that sends these.
+	it("a bare room edits the current venue; an omitted room follows the venue", async () => {
+		const a = await mkVenue(club.clubId, "Hall");
+		const b = await mkVenue(club.clubId, "Library");
+		await testDb
+			.update(meetings)
+			.set({ venueId: a, room: "A", location: "Hall · A" })
+			.where(eq(meetings.id, club.meetingId));
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: null,
+			room: "B",
+		});
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: "Hall · B",
+			venueId: a,
+			room: "B",
+		});
+		// Same venue, room omitted: the room stays.
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: null,
+			venueId: a,
+		});
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: "Hall · B",
+			venueId: a,
+			room: "B",
+		});
+		// A different venue, room omitted: the room is cleared.
+		await applyMeetingMetaPatch({
+			meetingId: club.meetingId,
+			actorMemberId: null,
+			venueId: b,
+		});
+		expect(await rowOf(club.meetingId)).toEqual({
+			location: "Library",
+			venueId: b,
+			room: null,
+		});
+	});
+
+	// protects=an archived venue that is NOT the row's current one is refused by every writer that takes a pick;
+	// fails_when=any of the four writers skips the archived check;
+	// no_claim=an archived CURRENT venue (kept, tested separately).
+	it.each([
+		"create",
+		"batch",
+		"schedule rule",
+		"club default",
+	])("refuses an archived, non-current venue on %s", async (writer) => {
+		const gone = await mkVenue(club.clubId, "Old Hall", {
+			archivedAt: new Date(),
+		});
+		const run = {
+			create: () =>
+				applyCreateMeeting({
+					clubId: club.clubId,
+					scheduledAt: "2031-03-04T19:00",
+					venueId: gone,
+				}),
+			batch: () =>
+				applyBatchCreateMeetings({
+					clubId: club.clubId,
+					wallTimes: ["2031-04-01T19:00"],
+					venueId: gone,
+				}),
+			"schedule rule": () =>
+				saveRecurrenceRule(club.clubId, {
+					mode: "interval",
+					weekday: 2,
+					intervalWeeks: 1,
+					anchorDate: "2031-01-07",
+					ordinals: null,
+					timeOfDay: "19:00",
+					location: null,
+					venueId: gone,
+					keepAhead: 1,
+					enabled: false,
+				}),
+			"club default": () =>
+				applyClubProfileUpdate({ clubId: club.clubId, defaultVenueId: gone }),
+		}[writer as "create"] as () => Promise<unknown>;
+		const err = await run().catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(VenueValidationError);
+		expect((err as Error).message).toMatch(/archived/);
 	});
 
 	// protects=a TMOD (canReschedule false) can move their meeting to another active venue and change the room, with the legacy text following;

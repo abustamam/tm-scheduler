@@ -668,6 +668,28 @@ async function applyMeetingMetaPatchIn(
 		// edit, and every reader of these columns already treats "" as absent.
 		if (value !== undefined) next[field] = value?.trim() || null;
 	}
+	// The venue columns move TOGETHER (#1703): the (venueId, room) pair is what
+	// is compared, not the legacy `location` text derived from it (the #1702
+	// backfill never rewrote that text, so " hall " vs "hall" is not an edit).
+	// When the pair changed all three are written, and the prune below never
+	// drops one of them on its own.
+	let venueWrite = false;
+	const setVenueFields = (venue: {
+		venueId: string | null;
+		room: string | null;
+		location: string | null;
+	}) => {
+		const pairChanged =
+			venue.venueId !== meeting.venueId || venue.room !== meeting.room;
+		// With no venue the text IS the whole value, so compare it too.
+		const textChanged =
+			venue.venueId === null && venue.location !== meeting.location;
+		if (!pairChanged && !textChanged) return;
+		venueWrite = true;
+		next.location = venue.location;
+		next.venueId = venue.venueId;
+		next.room = venue.room;
+	};
 	if (input.venueId !== undefined || input.room !== undefined) {
 		// A picker's pair (#1703) wins over typed text. A bare room edits the
 		// room of the venue the meeting already has.
@@ -688,9 +710,7 @@ async function applyMeetingMetaPatchIn(
 			},
 			{ venueId: meeting.venueId, room: meeting.room },
 		);
-		next.location = venue.location;
-		next.venueId = venue.venueId;
-		next.room = venue.room;
+		setVenueFields(venue);
 	} else if (input.location !== undefined) {
 		// The venue (#1702): the one resolver, with the caller's role. An admin
 		// (`canReschedule`) is an officer and may mint a venue from new text; the
@@ -704,9 +724,7 @@ async function applyMeetingMetaPatchIn(
 			input.canReschedule === false ? "tmod" : "officer",
 			{ venueId: meeting.venueId, room: meeting.room },
 		);
-		next.location = venue.location;
-		next.venueId = venue.venueId;
-		next.room = venue.room;
+		setVenueFields(venue);
 	}
 	if (input.joinUrl !== undefined) {
 		// Server-authoritative (#731). Reuses the `speeches.presentation_url`
@@ -778,6 +796,11 @@ async function applyMeetingMetaPatchIn(
 	// location could not tell which entry did it. It also stops the UPDATE naming
 	// columns nothing changed.
 	for (const key of Object.keys(next) as (keyof typeof next)[]) {
+		if (
+			venueWrite &&
+			(key === "location" || key === "venueId" || key === "room")
+		)
+			continue;
 		const proposed = next[key];
 		const stored = meeting[key as keyof typeof meeting];
 		const unchanged =
@@ -812,7 +835,12 @@ async function applyMeetingMetaPatchIn(
 		// The venue pair (#1702) moves with the `location` text beside it and is
 		// not named in the entry: the activity feed reads the text, and an id
 		// would only be noise there. The entry keeps the shape it always had.
-		const logged = changed.filter((k) => k !== "venueId" && k !== "room");
+		const logged = changed.filter(
+			(k) =>
+				k !== "venueId" &&
+				k !== "room" &&
+				!(k === "location" && next.location === meeting.location),
+		);
 		const before: Record<string, unknown> = {};
 		const after: Record<string, unknown> = {};
 		for (const key of logged) {

@@ -9,6 +9,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
+import { VENUE_ADDRESS_MAX } from "#/lib/venue-limits";
 import {
 	archiveVenue,
 	createVenue,
@@ -24,8 +25,6 @@ export type VenueRow = {
 	label: string;
 	archived: boolean;
 };
-
-const ADDRESS_MAX = 500;
 
 const errMessage = (err: unknown) =>
 	err instanceof Error ? err.message : "Something went wrong.";
@@ -60,7 +59,7 @@ function VenueFields({
 				<Input
 					id={`${idPrefix}-address`}
 					value={address}
-					maxLength={ADDRESS_MAX}
+					maxLength={VENUE_ADDRESS_MAX}
 					placeholder="e.g. 124 Main St, Springfield"
 					onChange={(e) => onAddress(e.target.value)}
 				/>
