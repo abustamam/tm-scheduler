@@ -664,7 +664,7 @@ function openText(role: NextMeetingRole): string | null {
 	return role.openCount === 1 ? "open" : `${role.openCount} open`;
 }
 
-function rosterRow(role: NextMeetingRole): RosterRow {
+export function rosterRow(role: NextMeetingRole): RosterRow {
 	return {
 		label: role.label,
 		names: role.names.length > 0 ? role.names.join(", ") : null,

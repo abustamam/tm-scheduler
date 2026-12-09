@@ -92,10 +92,10 @@ describe("buildLineupBlast (#1024)", () => {
 		expect(full.text).not.toContain("Still open");
 		expect(full.html).not.toContain("Still open");
 
-		const none = buildLineupBlast(
+		const allOpen = buildLineupBlast(
 			data([slot("Timer", "open", null), slot("Grammarian", "open", null)]),
 		);
-		expect(none.text.split("\n\n")[1]).toBe(
+		expect(allOpen.text.split("\n\n")[1]).toBe(
 			"🙋 Still open (2): Timer, Grammarian",
 		);
 	});
@@ -172,6 +172,7 @@ describe("buildLineupBlast (#1024)", () => {
 		);
 	});
 
+	// protects=a meeting with no slots drafts no lines and still the footer link; fails_when=an empty meeting throws or loses the link; no_claim=the header wording
 	it("an empty meeting still drafts a header and the link", () => {
 		const blast = buildLineupBlast(data([]));
 		expect(blast.lines).toEqual([]);
@@ -216,6 +217,7 @@ describe("openRolesLine (#1719)", () => {
 });
 
 describe("the builder's line parts (what the sheet's preview renders)", () => {
+	// protects=each line's label, name and mark come from the builder, so the sheet never re-decides wording; fails_when=a mark is moved out of the builder or a state's mark changes; no_claim=how the sheet styles them (lineup-blast-sheet.test.tsx)
 	it("carries each line's mark, so no surface re-decides the wording", () => {
 		const blast = buildLineupBlast(LINEUP);
 		expect(blast.lines.map((l) => [l.label, l.name, l.mark])).toEqual([

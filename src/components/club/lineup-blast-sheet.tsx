@@ -143,7 +143,7 @@ export function LineupBlastSheet({
 											key={i}
 										>
 											{/* The builder's own parts, styled by state: the words
-										    are the draft's, never re-decided here. */}
+											    are the draft's, never re-decided here. */}
 											<span className="font-semibold">{line.label}</span>
 											{` – ${line.name}`}
 											{line.mark ? ` ${line.mark}` : null}

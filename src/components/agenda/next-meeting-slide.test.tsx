@@ -79,6 +79,7 @@ function present(deck: Slide[]) {
 }
 
 describe("the next-meeting slide on the projector (#932)", () => {
+	// protects=the projected slide's header, toastmaster and role rows read "Label: open" / "Label: Name" with the short marker; fails_when=the old "Open: grab it!" text or another marker returns; no_claim=geometry (next-meeting-slide-geometry.test.tsx)
 	it("shows the header, the line-up and the open marker", () => {
 		present(deckWith(SIGNUP));
 		expect(screen.getByText("What’s on tap for next meeting")).toBeTruthy();

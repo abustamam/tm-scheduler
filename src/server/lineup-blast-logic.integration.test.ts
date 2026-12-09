@@ -328,6 +328,7 @@ describe.skipIf(!hasTestDb)("lineup blast (#1024)", () => {
 	});
 
 	describe("the draft", () => {
+		// protects=the DB-loaded slots, in agenda order, draft as filled lines plus one "Still open" line; fails_when=slot order, holder names or the open line's wording change; no_claim=the RSVP/permission paths (other tests)
 		it("lists every slot in agenda order with its status and holder", async () => {
 			const data = await loadPublicLineupBlastData(seed.meetingId);
 			if (!data) throw new Error("expected lineup data");

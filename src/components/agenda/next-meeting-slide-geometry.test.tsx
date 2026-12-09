@@ -10,6 +10,7 @@ import { fitScale } from "#/lib/slide-fit";
 import {
 	MAX_OPEN_ROWS,
 	MAX_ROSTER_ROWS,
+	rosterRow,
 	slideLayout,
 } from "#/lib/slide-layout";
 import {
@@ -32,7 +33,7 @@ import { NextMeetingBodyView, type RosterBody } from "./next-meeting-body";
  * than by stylesheet classes — inside the deck's measured 1280x720 body box,
  * reads its natural height, and asks `fitScale` what the projector would do.
  *
- * The CONTROL is the same fourteen roles listed a row each, which is what the
+ * The CONTROL is the same twenty roles listed a row each, which is what the
  * slide would show without `rosterBody`'s collapsing: it must need a markedly
  * smaller scale, or this suite could not tell the overflow rule from its
  * absence.
@@ -46,11 +47,15 @@ const hasChrome = findChrome() !== null;
  * The smallest scale the projected slide may need, at a realistic worst case
  * and at each cap.
  *
- * MEASURED against this harness's fallback face, which is wider than Manrope
- * (#932, fonts pinned by `CHROME_ENV`): the worst case needs 0.82, a full row
- * cap (10) 0.85, a full open-row cap (8) plus the filled line 0.85 — and one
- * step past either cap 0.79 / 0.78, the all-rows control 0.70. At 0.80 the
- * 1.8cqw role rows still project at 1.44cqw, about 28px on a 1920px-wide
+ * MEASURED (#1719, Playwright chrome-headless-shell, fallback face wider than
+ * Manrope, fonts pinned by `CHROME_ENV`) with the short open markers: the
+ * twenty-role worst case collapsed needs 0.86, the same twenty roles as rows
+ * (the control) 0.71, an all-open line-up 1.00, a full row cap (10) 1.00, a
+ * full open-row cap (8) plus the filled line 0.90. With the short markers
+ * these two cap tests only bite on a large raise (a mutation to a row cap of 16
+ * or an open cap of 12 fails them; 14 and 9 survive), so the layout test's
+ * absolute caps are what pin the caps themselves. At 0.80
+ * the 1.8cqw role rows still project at 1.44cqw, about 28px on a 1920px-wide
  * projector.
  */
 const MIN_SCALE = 0.8;
@@ -65,8 +70,8 @@ const role = (
 	openCount,
 });
 
-/** A full standard meeting plus the extras clubs add: fourteen roles past the
- *  Toastmaster, nineteen places counting it, four roles still open. Names are
+/** A full standard meeting plus the extras a big club adds: twenty roles past
+ *  the Toastmaster, six of them still open (one with two names filled). Names are
  *  long on purpose — "Rehanna Khan", not "Ann". */
 const WORST: NextMeetingRole[] = [
 	role("General Evaluator", ["Saiful Islam"]),
@@ -83,13 +88,6 @@ const WORST: NextMeetingRole[] = [
 	role("Sergeant at Arms", ["Hassan Ali"]),
 	role("Photographer", ["Guadalupe Hernandez"]),
 	role("Greeter", ["Oluwaseun Adeyemi"]),
-];
-
-/** The control lists every role as a row. With the short open markers of #1719
- *  ("open", "+1 open") fourteen rows alone no longer shrink the slide past
- *  `MIN_SCALE`, so the control adds the roles a bigger club has, to keep
- *  measuring "listing every role would not fit". */
-const CONTROL_EXTRA: NextMeetingRole[] = [
 	role("Word Master", ["Bartholomew Featherstone"]),
 	role("Hospitality", [], 1),
 	role("Mentor Coordinator", ["Alexandria Papadopoulos"]),
@@ -221,6 +219,9 @@ describe.skipIf(!hasChrome)(
 	"the next-meeting slide fits one slide legibly (#932)",
 	{ timeout: CHROME_TEST_TIMEOUT_MS },
 	() => {
+		// protects=twenty roles collapse to a slide at or above MIN_SCALE where the same twenty as rows would not;
+		// fails_when=rosterBody stops collapsing, or the open text grows long enough to shrink the collapsed slide below the floor;
+		// no_claim=the Manrope face (the harness pins a wider fallback), or the row cap itself
 		it("at a realistic worst case, where listing every role would not", () => {
 			const worst = bodyOf(WORST);
 			// Not vacuous: this case really is past the row cap, so the collapsing
@@ -228,11 +229,9 @@ describe.skipIf(!hasChrome)(
 			expect(worst.filled).not.toBeNull();
 			const control: RosterBody = {
 				...worst,
-				rows: [...WORST, ...CONTROL_EXTRA].map((r) => ({
-					label: r.label,
-					names: r.names.join(", ") || null,
-					open: r.openCount > 0 ? `+${r.openCount} open` : null,
-				})),
+				// Production's own row builder, so the control's open markers are
+				// whatever the slide really prints.
+				rows: WORST.map(rosterRow),
 				filled: null,
 			};
 			const allOpen = bodyOf(
@@ -251,7 +250,7 @@ describe.skipIf(!hasChrome)(
 			// A next meeting nobody has signed up for yet — the common case a week
 			// out — collapses the open roles too, and stays as legible.
 			expect(scale(o)).toBeGreaterThanOrEqual(MIN_SCALE);
-			// The control: fourteen rows would have shrunk the slide well past it.
+			// The control: twenty rows would have shrunk the slide well past it.
 			expect(scale(c)).toBeLessThan(MIN_SCALE);
 		});
 

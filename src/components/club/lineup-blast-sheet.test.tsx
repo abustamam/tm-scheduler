@@ -62,9 +62,11 @@ describe("LineupBlastSheet preview (#1719)", () => {
 			"Toastmaster – Lauren Keeler ✅",
 			"Timer – Mari Wondimu",
 		]);
-		expect(
-			screen.getAllByText("🙋 Still open (2): Speaker ×2").length,
-		).toBeGreaterThan(0);
+		// The open line is rendered once, in the destructive-coloured element.
+		const red = [...document.body.querySelectorAll(".text-destructive")];
+		expect(red.map((el) => el.textContent)).toEqual([
+			"🙋 Still open (2): Speaker ×2",
+		]);
 		const doc = container.ownerDocument.body;
 		expect(doc.textContent).not.toContain("Confirmed");
 		expect(doc.querySelector(".bg-warning-soft")).toBeNull();
