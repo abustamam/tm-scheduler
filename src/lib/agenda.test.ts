@@ -87,6 +87,82 @@ describe("buildRosterEntries", () => {
 			]);
 		});
 
+		it("a role after a trailing speaker-only pair starts a new row in the left column", () => {
+			const entries = buildRosterEntries([
+				sp(0),
+				sp(1),
+				sp(2),
+				ev(0),
+				ev(1),
+				rosterSlot("Timer", 0, "functionary"),
+			]);
+			expect(entries.map((e) => (e.spacer ? "_" : e.name))).toEqual([
+				"S0",
+				"E0",
+				"S1",
+				"E1",
+				"S2",
+				"_",
+				null,
+			]);
+			expect(rosterGridPositions(entries).map((p) => p.col)).toEqual([
+				0, 1, 0, 1, 0, 1, 0,
+			]);
+		});
+
+		describe("pairs by evaluatesSlotId when the slots carry it", () => {
+			const linked = (
+				roleName: string,
+				slotIndex: number,
+				category: "speaker" | "evaluator",
+				id: string,
+				name: string,
+				evaluatesSlotId: string | null = null,
+			) => ({
+				...rosterSlot(
+					roleName,
+					slotIndex,
+					category,
+					category === "speaker",
+					name,
+				),
+				id,
+				evaluatesSlotId,
+			});
+
+			it("two speaker roles that both number from 0 still pair by link", () => {
+				const slots = [
+					linked("Speaker", 0, "speaker", "a0", "A0"),
+					linked("Speaker", 1, "speaker", "a1", "A1"),
+					linked("Prepared Speaker", 0, "speaker", "b0", "B0"),
+					linked("Evaluator", 0, "evaluator", "e0", "EA0", "a0"),
+					linked("Evaluator", 1, "evaluator", "e1", "EA1", "a1"),
+					linked("Evaluator", 2, "evaluator", "e2", "EB0", "b0"),
+				];
+				expect(shape(slots)).toEqual(["A0", "EA0", "A1", "EA1", "B0", "EB0"]);
+			});
+
+			it("a link beats the number: a swapped link pairs with the named speaker", () => {
+				const slots = [
+					linked("Speaker", 0, "speaker", "a0", "A0"),
+					linked("Speaker", 1, "speaker", "a1", "A1"),
+					linked("Evaluator", 0, "evaluator", "e0", "E0", "a1"),
+					linked("Evaluator", 1, "evaluator", "e1", "E1", "a0"),
+				];
+				expect(shape(slots)).toEqual(["A0", "E1", "A1", "E0"]);
+			});
+
+			it("an evaluator without a link pairs by slotIndex", () => {
+				const slots = [
+					linked("Speaker", 0, "speaker", "a0", "A0"),
+					linked("Speaker", 1, "speaker", "a1", "A1"),
+					linked("Evaluator", 0, "evaluator", "e0", "E0", "a0"),
+					linked("Evaluator", 1, "evaluator", "e1", "E1"),
+				];
+				expect(shape(slots)).toEqual(["A0", "E0", "A1", "E1"]);
+			});
+		});
+
 		it("falls back to list position when a role's numbers repeat", () => {
 			expect(shape([sp(0), sp(0), ev(0), ev(1)])).toEqual([
 				"S0",
