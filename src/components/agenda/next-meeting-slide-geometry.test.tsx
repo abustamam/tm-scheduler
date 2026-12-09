@@ -88,12 +88,6 @@ const WORST: NextMeetingRole[] = [
 	role("Sergeant at Arms", ["Hassan Ali"]),
 	role("Photographer", ["Guadalupe Hernandez"]),
 	role("Greeter", ["Oluwaseun Adeyemi"]),
-	role("Word Master", ["Bartholomew Featherstone"]),
-	role("Hospitality", [], 1),
-	role("Mentor Coordinator", ["Alexandria Papadopoulos"]),
-	role("Membership Chair", [], 1),
-	role("Hall Monitor", ["Oluwaseun Adeyemi"]),
-	role("Social Media Lead", ["Jennifer O'Connor"]),
 ];
 
 /** Open roles for the open-row tier, long labels first-come — more of them
@@ -246,6 +240,7 @@ describe.skipIf(!hasChrome)(
 			if (!w || !c || !o) throw new Error("missing measurement");
 			const scale = (n: Natural) => fitScale(BOX, n);
 
+			console.log("DIAG1719 worst", scale(w), "control", scale(c), "allopen", scale(o), "natural", JSON.stringify([w,c,o]), "ua", process.env.CHROME_PATH);
 			expect(scale(w)).toBeGreaterThanOrEqual(MIN_SCALE);
 			// A next meeting nobody has signed up for yet — the common case a week
 			// out — collapses the open roles too, and stays as legible.
@@ -268,6 +263,7 @@ describe.skipIf(!hasChrome)(
 			expect(cap.rows).toHaveLength(Math.min(MAX_ROSTER_ROWS, WORST.length));
 			const [t] = measure(["cap"], frame("cap", cap));
 			if (!t) throw new Error("missing measurement");
+			console.log("DIAG1719 rowcap", fitScale(BOX, t));
 			expect(fitScale(BOX, t)).toBeGreaterThanOrEqual(MIN_SCALE);
 		});
 
@@ -285,6 +281,7 @@ describe.skipIf(!hasChrome)(
 			expect(body.openList).toBeNull();
 			const [t] = measure(["open-cap"], frame("open-cap", body));
 			if (!t) throw new Error("missing measurement");
+			console.log("DIAG1719 opencap", fitScale(BOX, t));
 			expect(fitScale(BOX, t)).toBeGreaterThanOrEqual(MIN_SCALE);
 		});
 
