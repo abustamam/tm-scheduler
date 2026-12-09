@@ -30,7 +30,9 @@ describe("PresentDemo", () => {
 		expect(live()).toBe("Slide 3 of 5: Vote for Best Speaker");
 		fireEvent.click(next());
 		expect(screen.getByText("Scan to grab a role")).toBeTruthy();
-		expect(screen.getAllByText(/Open: grab it!/)).toHaveLength(3);
+		// protects=the tour slide shows "open" on its three open rows; fails_when=the old "Open: grab it!" wording returns or a row loses its marker; no_claim=none beyond protects
+		expect(screen.getAllByText("open")).toHaveLength(3);
+		expect(screen.queryByText(/grab it/)).toBeNull();
 		fireEvent.click(prev());
 		expect(screen.getByText("3 / 5")).toBeTruthy();
 	});

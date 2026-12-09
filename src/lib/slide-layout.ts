@@ -661,9 +661,7 @@ type NextMeetingRole = NextMeetingSlide["roles"][number];
 function openText(role: NextMeetingRole): string | null {
 	if (role.openCount === 0) return null;
 	if (role.names.length > 0) return `+${role.openCount} open`;
-	return role.openCount === 1
-		? "Open: grab it!"
-		: `${role.openCount} open: grab one!`;
+	return role.openCount === 1 ? "open" : `${role.openCount} open`;
 }
 
 function rosterRow(role: NextMeetingRole): RosterRow {
@@ -721,7 +719,7 @@ function rosterBody(slide: NextMeetingSlide): BodyCore {
 	} else {
 		rows = [];
 		openList = `Still open: ${open
-			.map((r) => (r.openCount > 1 ? `${r.label} (${r.openCount})` : r.label))
+			.map((r) => (r.openCount > 1 ? `${r.label} ×${r.openCount}` : r.label))
 			.join(", ")}`;
 		filled = filledLine(all.filter((r) => r.names.length > 0));
 	}

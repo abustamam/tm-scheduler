@@ -86,12 +86,12 @@ describe("the next-meeting slide on the projector (#932)", () => {
 			screen.getByText("Thursday, July 9, 2026 · 6:45 PM · Library Room B"),
 		).toBeTruthy();
 		expect(screen.getByTestId("next-meeting-toastmaster").textContent).toBe(
-			"Toastmaster of the Day: Open: grab it!",
+			"Toastmaster of the Day: open",
 		);
 		const roles = screen
 			.getAllByTestId("next-meeting-role")
 			.map((r) => r.textContent);
-		expect(roles).toEqual(["Timer: Open: grab it!", "Grammarian: Mona"]);
+		expect(roles).toEqual(["Timer: open", "Grammarian: Mona"]);
 		expect(screen.getByText("Meeting #57 · Theme: “Momentum”")).toBeTruthy();
 	});
 

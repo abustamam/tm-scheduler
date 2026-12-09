@@ -85,6 +85,19 @@ const WORST: NextMeetingRole[] = [
 	role("Greeter", ["Oluwaseun Adeyemi"]),
 ];
 
+/** The control lists every role as a row. With the short open markers of #1719
+ *  ("open", "+1 open") fourteen rows alone no longer shrink the slide past
+ *  `MIN_SCALE`, so the control adds the roles a bigger club has, to keep
+ *  measuring "listing every role would not fit". */
+const CONTROL_EXTRA: NextMeetingRole[] = [
+	role("Word Master", ["Bartholomew Featherstone"]),
+	role("Hospitality", [], 1),
+	role("Mentor Coordinator", ["Alexandria Papadopoulos"]),
+	role("Membership Chair", [], 1),
+	role("Hall Monitor", ["Oluwaseun Adeyemi"]),
+	role("Social Media Lead", ["Jennifer O'Connor"]),
+];
+
 /** Open roles for the open-row tier, long labels first-come — more of them
  *  than any sane `MAX_OPEN_ROWS`, so raising the cap is measured, not clipped. */
 const OPEN_POOL = [
@@ -215,10 +228,10 @@ describe.skipIf(!hasChrome)(
 			expect(worst.filled).not.toBeNull();
 			const control: RosterBody = {
 				...worst,
-				rows: WORST.map((r) => ({
+				rows: [...WORST, ...CONTROL_EXTRA].map((r) => ({
 					label: r.label,
 					names: r.names.join(", ") || null,
-					open: r.openCount > 0 ? "Open: grab it!" : null,
+					open: r.openCount > 0 ? `+${r.openCount} open` : null,
 				})),
 				filled: null,
 			};

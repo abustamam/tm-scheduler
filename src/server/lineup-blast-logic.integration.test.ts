@@ -340,12 +340,9 @@ describe.skipIf(!hasTestDb)("lineup blast (#1024)", () => {
 				["Timer", "open", null],
 			]);
 			const blast = buildLineupBlast(data);
-			expect(blast.text).toContain(
-				"Toastmaster – Lauren Keeler – ✅ Confirmed",
-			);
-			expect(blast.text).toContain("Speaker 1 – Member User –\n");
-			expect(blast.text).toContain("Speaker 2 – 🙋 Need a Speaker");
-			expect(blast.text).toContain("2 roles still open");
+			expect(blast.text).toContain("Toastmaster – Lauren Keeler ✅");
+			expect(blast.text).toContain("Speaker 1 – Member User\n");
+			expect(blast.text).toContain("🙋 Still open (2): Speaker, Timer");
 			expect(blast.text).toContain(
 				`/club/${`test-club-${seed.clubId}`}/meeting/${data.meeting.urlKey}`,
 			);

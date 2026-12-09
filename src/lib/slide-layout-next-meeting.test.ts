@@ -68,7 +68,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 		).toEqual({
 			label: "Toastmaster of the Day",
 			names: null,
-			open: "Open: grab it!",
+			open: "open",
 		});
 		expect(roster(slide({ toastmaster: null })).body.toastmaster).toBeNull();
 	});
@@ -81,6 +81,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 		).toBeNull();
 	});
 
+	// protects=an empty single-slot role reads "open", an empty 3-slot role "3 open", a partly filled one "+2 open"; fails_when=the "Open: grab it!" / "grab one!" wording returns or the count form changes; no_claim=none beyond protects
 	it("lists filled roles with names and open ones with a call to action", () => {
 		const rows: RosterRow[] = roster(
 			slide({
@@ -93,10 +94,10 @@ describe("the next-meeting slide's layout (#932)", () => {
 			}),
 		).body.rows;
 		expect(rows).toEqual([
-			{ label: "Timer", names: null, open: "Open: grab it!" },
+			{ label: "Timer", names: null, open: "open" },
 			{ label: "Grammarian", names: "Mona", open: null },
 			{ label: "Speaker", names: "Rehanna", open: "+2 open" },
-			{ label: "Evaluator", names: null, open: "3 open: grab one!" },
+			{ label: "Evaluator", names: null, open: "3 open" },
 		]);
 	});
 
@@ -169,7 +170,7 @@ describe("the next-meeting slide's layout (#932)", () => {
 			expect(body.rows).toEqual([]);
 			for (let i = 1; i <= 20; i++)
 				expect(body.openList).toContain(`Open ${i}`);
-			expect(body.openList).toContain("Evaluator (2)");
+			expect(body.openList).toContain("Evaluator ×2");
 			// A partly filled role keeps its holder on the filled line.
 			expect(body.filled).toContain("Evaluator: Ana");
 		});
