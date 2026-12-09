@@ -7,7 +7,11 @@
  * single seconds either side of them.
  */
 import { describe, expect, it } from "vitest";
-import { TIMING_VERDICT_LABEL, timingVerdict } from "./timing-verdict";
+import {
+	TIMING_VERDICT_LABEL,
+	timingVerdict,
+	timingVerdictForRow,
+} from "./timing-verdict";
 import { qualifyingWindow, TIMING_GRACE_MINUTES } from "./timing-window";
 
 /** A standard 5–7 speech. Qualifying window 4:30–7:30. */
@@ -115,5 +119,61 @@ describe("TIMING_VERDICT_LABEL", () => {
 		for (const label of Object.values(TIMING_VERDICT_LABEL)) {
 			expect(label.trim()).not.toBe("");
 		}
+	});
+});
+
+describe("a Table Topics answer against the club's window (#1696)", () => {
+	const WINDOW = { windowMinSeconds: 60, windowMaxSeconds: 120 };
+
+	it("qualifies AT the minimum and AT the maximum", () => {
+		// protects=both ends of the club window are inclusive; fails_when=< or > becomes <= or >= at either end; no_claim=the speech rule's 0:30 grace
+		expect(timingVerdict(60, WINDOW, "tableTopics")).toBe("qualified");
+		expect(timingVerdict(120, WINDOW, "tableTopics")).toBe("qualified");
+	});
+
+	it("is under one second below the minimum and over one second above the maximum", () => {
+		// protects=the one-second-either-side boundary; fails_when=a grace is applied to the window; no_claim=rounding of a fractional measurement
+		expect(timingVerdict(59, WINDOW, "tableTopics")).toBe("under");
+		expect(timingVerdict(121, WINDOW, "tableTopics")).toBe("over");
+	});
+
+	it("is unknown with no window, and with a half-stated one", () => {
+		// protects=an absent window is reported, not invented; fails_when=null bounds are read as 0 or as open; no_claim=a club's default window
+		const none = { windowMinSeconds: null, windowMaxSeconds: null };
+		expect(timingVerdict(90, none, "tableTopics")).toBe("unknown");
+		expect(
+			timingVerdict(
+				90,
+				{ windowMinSeconds: 60, windowMaxSeconds: null },
+				"tableTopics",
+			),
+		).toBe("unknown");
+	});
+
+	it("does not apply the speech grace: 4:30 on a 1:00-2:00 window is over", () => {
+		// protects=the two rules stay separate; fails_when=tableTopics falls through to the speech path; no_claim=the speech rule itself
+		expect(timingVerdict(270, WINDOW, "tableTopics")).toBe("over");
+	});
+});
+
+describe("timingVerdictForRow picks the kind from the row", () => {
+	it("judges a row with a Table Topics speaker by its window, never its marks", () => {
+		// protects=the three callers share one decision; fails_when=a speaker row is judged as a speech (marks null = unknown) or a slot row as Table Topics; no_claim=the labels
+		const tt = {
+			tableTopicsSpeakerId: "s",
+			markGreen: null,
+			markRed: null,
+			windowMinSeconds: 60,
+			windowMaxSeconds: 120,
+		};
+		expect(timingVerdictForRow(120, tt)).toBe("qualified");
+		expect(timingVerdictForRow(121, tt)).toBe("over");
+		const slotRow = { tableTopicsSpeakerId: null, markGreen: 5, markRed: 7 };
+		expect(timingVerdictForRow(450, slotRow)).toBe("qualified");
+		expect(timingVerdictForRow(451, slotRow)).toBe("over");
+		// An offline snapshot with no Table Topics fields at all is a slot row.
+		expect(timingVerdictForRow(300, { markGreen: 5, markRed: 7 })).toBe(
+			"qualified",
+		);
 	});
 });

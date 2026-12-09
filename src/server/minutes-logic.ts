@@ -169,7 +169,16 @@ export interface MinutesAwardRow {
  * it. See that module's header.
  */
 export interface MinutesTimingRow {
-	slotId: string;
+	/** Null on a Table Topics speaker's row (#1696): exactly one subject. */
+	slotId: string | null;
+	/** The Table Topics speaker timed, null on a slot row. OPTIONAL with the two
+	 *  window fields because an offline snapshot written by an earlier deploy
+	 *  has none of them; absent reads as null. */
+	tableTopicsSpeakerId?: string | null;
+	/** The club's Table Topics window in force when measured, in seconds. Set on
+	 *  a Table Topics row only. */
+	windowMinSeconds?: number | null;
+	windowMaxSeconds?: number | null;
 	roleName: string;
 	/** The slot's holder, or null for an unassigned slot somebody timed anyway. */
 	assigneeName: string | null;
@@ -725,15 +734,62 @@ export async function loadMinutes(meetingId: string): Promise<MinutesData> {
 		.leftJoin(timingGuest, eq(timingGuest.id, roleSlots.assignedGuestId))
 		.where(eq(meetingTimings.meetingId, meetingId))
 		.orderBy(asc(roleDefinitions.sortOrder), asc(roleSlots.slotIndex));
-	const timings: MinutesTimingRow[] = timingRows.map((r) => ({
-		slotId: r.slotId,
-		roleName: r.roleName,
-		assigneeName: r.assigneeName,
-		isGuest: r.guestId != null,
-		elapsedSeconds: r.elapsedSeconds,
-		markGreen: r.markGreen,
-		markRed: r.markRed,
-	}));
+	// The Table Topics speakers' times (#1696), a SECOND query because their
+	// subject is a speaker row, not a slot: the inner join above drops them by
+	// construction. Listed AFTER the program rows, in the speakers' own order.
+	const ttTimingMember = alias(members, "tt_timing_member");
+	const ttTimingGuest = alias(guests, "tt_timing_guest");
+	const ttTimingRows = await db
+		.select({
+			tableTopicsSpeakerId: meetingTimings.tableTopicsSpeakerId,
+			elapsedSeconds: meetingTimings.elapsedSeconds,
+			windowMinSeconds: meetingTimings.windowMinSeconds,
+			windowMaxSeconds: meetingTimings.windowMaxSeconds,
+			assigneeName: sql<
+				string | null
+			>`coalesce(${ttTimingMember.name}, ${ttTimingGuest.name})`,
+			guestId: ttTimingGuest.id,
+		})
+		.from(meetingTimings)
+		.innerJoin(
+			tableTopicsSpeakers,
+			eq(tableTopicsSpeakers.id, meetingTimings.tableTopicsSpeakerId),
+		)
+		.leftJoin(
+			ttTimingMember,
+			eq(ttTimingMember.id, tableTopicsSpeakers.memberId),
+		)
+		.leftJoin(ttTimingGuest, eq(ttTimingGuest.id, tableTopicsSpeakers.guestId))
+		.where(eq(meetingTimings.meetingId, meetingId))
+		.orderBy(asc(tableTopicsSpeakers.sortOrder), asc(tableTopicsSpeakers.id));
+	const timings: MinutesTimingRow[] = [
+		...timingRows.map((r) => ({
+			slotId: r.slotId,
+			tableTopicsSpeakerId: null,
+			windowMinSeconds: null,
+			windowMaxSeconds: null,
+			roleName: r.roleName,
+			assigneeName: r.assigneeName,
+			isGuest: r.guestId != null,
+			elapsedSeconds: r.elapsedSeconds,
+			markGreen: r.markGreen,
+			markRed: r.markRed,
+		})),
+		...ttTimingRows.map((r) => ({
+			slotId: null,
+			tableTopicsSpeakerId: r.tableTopicsSpeakerId,
+			windowMinSeconds: r.windowMinSeconds,
+			windowMaxSeconds: r.windowMaxSeconds,
+			// The label the minutes and PDF print: "Table Topics: <name>".
+			roleName: "Table Topics",
+			assigneeName: r.assigneeName,
+			isGuest: r.guestId != null,
+			elapsedSeconds: r.elapsedSeconds,
+			// A speaker's verdict reads the WINDOW, never marks.
+			markGreen: null,
+			markRed: null,
+		})),
+	];
 
 	return {
 		meetingId,

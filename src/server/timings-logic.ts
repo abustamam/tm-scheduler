@@ -65,19 +65,26 @@
  *
  * This module touches `db` and must never be imported by client code.
  */
-import { eq } from "drizzle-orm";
+import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "#/db";
 import {
+	clubs,
+	guests,
+	meetingAttendance,
 	meetings,
 	meetingTimings,
+	members,
 	roleDefinitions,
 	roleSlots,
+	tableTopicsSpeakers,
 	type timingGrantedViaEnum,
 } from "#/db/schema";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
 import { findTimerSlot, findTmodSlot } from "#/lib/meeting-roles";
+import { hasTableTopicsLimits } from "#/lib/table-topics-limits";
 import { isTimeableRole, TimingNotRecordableError } from "#/lib/timeable-roles";
 import { logActivity } from "./activity";
+import { listUnavailableWithNames } from "./attendance-plan-logic";
 import {
 	assertClubNotArchived,
 	getSessionUser,
@@ -86,6 +93,7 @@ import {
 	type ResolvedMembership,
 	requireClubRole,
 } from "./guards";
+import { addTableTopicsSpeaker } from "./minutes-logic";
 import { resolveWriteActor } from "./write-actor-logic";
 
 /** Which arm admitted the write — the pgEnum's own union, DERIVED so the two
@@ -252,7 +260,12 @@ export interface TimingMarksInput {
 
 export interface RecordTimingInput {
 	meetingId: string;
-	slotId: string;
+	/** The subject (#1696): EXACTLY ONE of these two. An agenda slot, or a Table
+	 *  Topics speaker of this meeting. The server fn validates it at the edge and
+	 *  this function checks it again, because a caller other than the server fn
+	 *  can reach it. */
+	slotId?: string;
+	tableTopicsSpeakerId?: string;
 	elapsedSeconds: number;
 	marks?: TimingMarksInput | null;
 	/**
@@ -269,15 +282,34 @@ export interface RecordTimingInput {
 }
 
 export interface RecordedTiming {
-	slotId: string;
+	/** Null on a Table Topics speaker's row — exactly one subject (#1696). */
+	slotId: string | null;
+	/** OPTIONAL on the TYPE only so the component tests that mock this seam's
+	 *  return value (written before #1696) keep compiling; the server always
+	 *  sends all three. Absent reads as null. */
+	tableTopicsSpeakerId?: string | null;
 	roleName: string;
 	elapsedSeconds: number;
 	markGreen: number | null;
 	markYellow: number | null;
 	markRed: number | null;
+	/** The Table Topics window in force when measured, in seconds. Set on a
+	 *  Table Topics row, null on a slot row. */
+	windowMinSeconds?: number | null;
+	windowMaxSeconds?: number | null;
 	grantedVia: TimingGrantedVia;
 	recordedByMemberId: string | null;
 }
+
+/** The name a Table Topics timing is recorded under, where a slot's role name
+ *  would otherwise go. */
+export const TABLE_TOPICS_TIMING_LABEL = "Table Topics";
+
+/** A meeting may carry at most this many Table Topics speakers through the
+ *  Timer. Bounds what a claimed (honour-system) identity can mint. */
+export const MAX_TABLE_TOPICS_SPEAKERS = 20;
+
+export const TABLE_TOPICS_CAP_MESSAGE = `This meeting already has ${MAX_TABLE_TOPICS_SPEAKERS} Table Topics speakers.`;
 
 /**
  * Record (or correct) one measured time.
@@ -317,15 +349,42 @@ export async function recordMeetingTiming(
 		messages: { cancelled: MEETING_CANCELLED_MESSAGE },
 	});
 
+	if (
+		(input.slotId === undefined) ===
+		(input.tableTopicsSpeakerId === undefined)
+	) {
+		throw new Error("Record a time against a segment or a speaker, not both.");
+	}
+
 	const slots = await loadMeetingSlots(meeting.id);
 	// Scoped to THIS meeting by construction: `loadMeetingSlots` only returns
 	// its slots, so a hand-made request naming another meeting's slot — or no
 	// slot at all — finds nothing here rather than inserting a row whose
 	// `meeting_id` and `slot_id` disagree.
-	const slot = slots.find((s) => s.slotId === input.slotId);
-	if (!slot) throw new Error("That segment isn't part of this meeting.");
-	if (!isTimeableRole(slot)) {
-		throw new TimingNotRecordableError(slot.roleName);
+	let slot: MeetingSlotRow | null = null;
+	let speakerId: string | null = null;
+	if (input.tableTopicsSpeakerId !== undefined) {
+		// The speaker must belong to THIS meeting, and that is checked BEFORE the
+		// actor: a Timer of meeting A naming a speaker of meeting B must not be
+		// told anything about B beyond "not part of this meeting".
+		const [speaker] = await db
+			.select({ id: tableTopicsSpeakers.id })
+			.from(tableTopicsSpeakers)
+			.where(
+				and(
+					eq(tableTopicsSpeakers.id, input.tableTopicsSpeakerId),
+					eq(tableTopicsSpeakers.meetingId, meeting.id),
+				),
+			)
+			.limit(1);
+		if (!speaker) throw new Error("That speaker isn't part of this meeting.");
+		speakerId = speaker.id;
+	} else {
+		slot = slots.find((s) => s.slotId === input.slotId) ?? null;
+		if (!slot) throw new Error("That segment isn't part of this meeting.");
+		if (!isTimeableRole(slot)) {
+			throw new TimingNotRecordableError(slot.roleName);
+		}
 	}
 
 	const actor = await resolveTimingActor({
@@ -333,6 +392,30 @@ export async function recordMeetingTiming(
 		slots,
 		claimedActorMemberId: input.claimedActorMemberId ?? null,
 	});
+
+	// The club's Table Topics window, copied onto the row for the same reason
+	// the marks are (#1696). Only a Table Topics row carries it, and only an
+	// invalid or unstated window reads as null.
+	let windowMin: number | null = null;
+	let windowMax: number | null = null;
+	if (speakerId !== null) {
+		const [club] = await db
+			.select({
+				min: clubs.tableTopicsMinSeconds,
+				max: clubs.tableTopicsMaxSeconds,
+			})
+			.from(clubs)
+			.where(eq(clubs.id, meeting.clubId))
+			.limit(1);
+		const stated = {
+			minSeconds: club?.min ?? null,
+			maxSeconds: club?.max ?? null,
+		};
+		if (hasTableTopicsLimits(stated)) {
+			windowMin = stated.minSeconds;
+			windowMax = stated.maxSeconds;
+		}
+	}
 
 	// THE FLOOR, and it is a PREDICATE — nothing else.
 	//
@@ -377,7 +460,10 @@ export async function recordMeetingTiming(
 			.insert(meetingTimings)
 			.values({
 				meetingId: meeting.id,
-				slotId: slot.slotId,
+				slotId: slot?.slotId ?? null,
+				tableTopicsSpeakerId: speakerId,
+				windowMinSeconds: windowMin,
+				windowMaxSeconds: windowMax,
 				elapsedSeconds: input.elapsedSeconds,
 				markGreen: marks?.markGreen ?? null,
 				markYellow: marks?.markYellow ?? null,
@@ -390,7 +476,9 @@ export async function recordMeetingTiming(
 			// second recording an UPDATE of the same row rather than an error the
 			// Timer cannot get past.
 			.onConflictDoUpdate({
-				target: meetingTimings.slotId,
+				target: slot
+					? meetingTimings.slotId
+					: meetingTimings.tableTopicsSpeakerId,
 				set: {
 					elapsedSeconds: input.elapsedSeconds,
 					recordedByMemberId: actor.actorMemberId,
@@ -399,6 +487,11 @@ export async function recordMeetingTiming(
 					// Spread, so an omitted `marks` leaves the stored columns untouched
 					// rather than nulling them — see above.
 					...(marks ?? {}),
+					// The window travels with the marks: a CORRECTION (no marks) leaves
+					// it alone, a measurement re-states it.
+					...(marks && speakerId !== null
+						? { windowMinSeconds: windowMin, windowMaxSeconds: windowMax }
+						: {}),
 				},
 				// `undefined` on the manager arms: an officer or the Toastmaster may
 				// correct anyone's row, and a predicate here would floor them too.
@@ -409,6 +502,8 @@ export async function recordMeetingTiming(
 				markGreen: meetingTimings.markGreen,
 				markYellow: meetingTimings.markYellow,
 				markRed: meetingTimings.markRed,
+				windowMinSeconds: meetingTimings.windowMinSeconds,
+				windowMaxSeconds: meetingTimings.windowMaxSeconds,
 				grantedVia: meetingTimings.grantedVia,
 				recordedByMemberId: meetingTimings.recordedByMemberId,
 			});
@@ -432,10 +527,11 @@ export async function recordMeetingTiming(
 			clubId: meeting.clubId,
 			actorMemberId: actor.actorMemberId,
 			action: "timing_record",
-			targetType: "slot",
-			targetId: slot.slotId,
+			targetType: slot ? "slot" : "meeting",
+			targetId: slot ? slot.slotId : meeting.id,
 			detail: {
-				roleName: slot.roleName,
+				roleName: slot ? slot.roleName : TABLE_TOPICS_TIMING_LABEL,
+				...(speakerId ? { tableTopicsSpeakerId: speakerId } : {}),
 				elapsedSeconds: written.elapsedSeconds,
 				grantedVia: actor.via,
 			},
@@ -443,7 +539,220 @@ export async function recordMeetingTiming(
 		return written;
 	});
 
-	return { slotId: slot.slotId, roleName: slot.roleName, ...row };
+	return {
+		slotId: slot?.slotId ?? null,
+		tableTopicsSpeakerId: speakerId,
+		roleName: slot ? slot.roleName : TABLE_TOPICS_TIMING_LABEL,
+		...row,
+	};
+}
+
+/** The gates every Timer-side Table Topics call shares, in `recordMeetingTiming`'s
+ *  order: the meeting exists, ARCHIVE, the meeting window, then WHO. Returns the
+ *  meeting's own club, read from the row. */
+export async function admitTableTopicsTimer(args: {
+	meetingId: string;
+	claimedActorMemberId?: string | null;
+}) {
+	const [meeting] = await db
+		.select({
+			id: meetings.id,
+			clubId: meetings.clubId,
+			status: meetings.status,
+		})
+		.from(meetings)
+		.where(eq(meetings.id, args.meetingId))
+		.limit(1);
+	if (!meeting) throw new Error("Meeting not found.");
+	await assertClubNotArchived(meeting.clubId);
+	assertMeetingAccepts(meeting.status, "record", {
+		messages: { cancelled: MEETING_CANCELLED_MESSAGE },
+	});
+	const slots = await loadMeetingSlots(meeting.id);
+	const actor = await resolveTimingActor({
+		clubId: meeting.clubId,
+		slots,
+		claimedActorMemberId: args.claimedActorMemberId ?? null,
+	});
+	return { meeting, actor };
+}
+
+export interface AddTimerSpeakerInput {
+	meetingId: string;
+	/** The speaker row's id, minted by the client so a replay is a no-op. */
+	id: string;
+	memberId?: string | null;
+	guestId?: string | null;
+	/** A brand-new guest, by NAME ONLY: no email or phone crosses this seam. */
+	newGuest?: { name: string };
+	/** The client-minted id of the new guest row, so a replay reuses it. */
+	newGuestId?: string;
+	claimedActorMemberId?: string | null;
+}
+
+/**
+ * Add a Table Topics speaker from the timer page (#1696).
+ *
+ * A NEW session-less writer that can mint a PII row (a guest), so it is on the
+ * `CLAUDE.md` "Which review" list. What bounds it: the Timer/TMOD/officer
+ * ladder, a 20-speaker cap per meeting, and a name-only guest.
+ *
+ * The order inside the transaction is load-bearing: the meeting row lock
+ * serialises concurrent adds; the REPLAY check comes before the cap and before
+ * any guest is created, so a replay at capacity succeeds and never mints a
+ * guest; the cap comes before the guest is created, so a refused 21st writes
+ * nothing.
+ */
+export async function addTableTopicsSpeakerAsTimer(
+	input: AddTimerSpeakerInput,
+): Promise<{ id: string }> {
+	const { meeting } = await admitTableTopicsTimer(input);
+	const subjects = [
+		input.memberId ? 1 : 0,
+		input.guestId ? 1 : 0,
+		input.newGuest ? 1 : 0,
+	].reduce((a, b) => a + b, 0);
+	if (subjects !== 1) {
+		throw new Error("Pick a member, a guest, or a new guest's name.");
+	}
+	if (input.newGuest && !input.newGuestId) {
+		throw new Error("A new guest needs an id so a retry does not add twice.");
+	}
+
+	return db.transaction(async (tx) => {
+		await tx
+			.select({ id: meetings.id })
+			.from(meetings)
+			.where(eq(meetings.id, meeting.id))
+			.for("update");
+
+		const [existing] = await tx
+			.select({ id: tableTopicsSpeakers.id })
+			.from(tableTopicsSpeakers)
+			.where(
+				and(
+					eq(tableTopicsSpeakers.id, input.id),
+					eq(tableTopicsSpeakers.meetingId, meeting.id),
+				),
+			)
+			.limit(1);
+		if (existing) return { id: existing.id };
+
+		const [{ n }] = await tx
+			.select({ n: sql<number>`count(*)::int` })
+			.from(tableTopicsSpeakers)
+			.where(eq(tableTopicsSpeakers.meetingId, meeting.id));
+		if (n >= MAX_TABLE_TOPICS_SPEAKERS) {
+			throw new Error(TABLE_TOPICS_CAP_MESSAGE);
+		}
+
+		if (input.guestId) {
+			const [onList] = await tx
+				.select({ id: meetingAttendance.id })
+				.from(meetingAttendance)
+				.where(
+					and(
+						eq(meetingAttendance.meetingId, meeting.id),
+						eq(meetingAttendance.guestId, input.guestId),
+					),
+				)
+				.limit(1);
+			if (!onList) {
+				throw new Error("That guest isn't on this meeting's guest list.");
+			}
+		}
+
+		return addTableTopicsSpeaker(
+			{
+				meetingId: meeting.id,
+				id: input.id,
+				memberId: input.memberId ?? null,
+				guestId: input.guestId ?? null,
+				// Rebuilt with the name alone, never passed through: whatever else a
+				// caller put on the object stops here.
+				...(input.newGuest ? { newGuest: { name: input.newGuest.name } } : {}),
+				newGuestId: input.newGuestId,
+			},
+			tx,
+		);
+	});
+}
+
+export interface TimerSpeakers {
+	speakers: {
+		id: string;
+		name: string;
+		timing: { elapsedSeconds: number } | null;
+	}[];
+	candidates: {
+		members: { id: string; name: string }[];
+		guests: { id: string; name: string }[];
+	};
+}
+
+/**
+ * The Timer's Table Topics view (#1696): this meeting's speakers with their
+ * times, and who can be added. NAMES ONLY — no email, phone or any other
+ * contact field crosses this seam.
+ */
+export async function listTableTopicsSpeakersForTimer(args: {
+	meetingId: string;
+	claimedActorMemberId?: string | null;
+}): Promise<TimerSpeakers> {
+	const { meeting } = await admitTableTopicsTimer(args);
+
+	const speakerRows = await db
+		.select({
+			id: tableTopicsSpeakers.id,
+			memberName: members.name,
+			guestName: guests.name,
+			elapsedSeconds: meetingTimings.elapsedSeconds,
+		})
+		.from(tableTopicsSpeakers)
+		.leftJoin(members, eq(members.id, tableTopicsSpeakers.memberId))
+		.leftJoin(guests, eq(guests.id, tableTopicsSpeakers.guestId))
+		.leftJoin(
+			meetingTimings,
+			eq(meetingTimings.tableTopicsSpeakerId, tableTopicsSpeakers.id),
+		)
+		.where(eq(tableTopicsSpeakers.meetingId, meeting.id))
+		.orderBy(asc(tableTopicsSpeakers.sortOrder), asc(tableTopicsSpeakers.id));
+
+	const unavailable = new Set(
+		(await listUnavailableWithNames(db, meeting.id)).map((m) => m.id),
+	);
+	const memberRows = await db
+		.select({ id: members.id, name: members.name })
+		.from(members)
+		.where(
+			and(eq(members.clubId, meeting.clubId), eq(members.status, "active")),
+		)
+		.orderBy(asc(members.name));
+	const guestRows = await db
+		.select({ id: guests.id, name: guests.name })
+		.from(meetingAttendance)
+		.innerJoin(guests, eq(guests.id, meetingAttendance.guestId))
+		.where(
+			and(
+				eq(meetingAttendance.meetingId, meeting.id),
+				isNotNull(meetingAttendance.guestId),
+				eq(guests.clubId, meeting.clubId),
+			),
+		)
+		.orderBy(asc(guests.name));
+
+	return {
+		speakers: speakerRows.map((r) => ({
+			id: r.id,
+			name: r.memberName ?? r.guestName ?? "Speaker",
+			timing:
+				r.elapsedSeconds === null ? null : { elapsedSeconds: r.elapsedSeconds },
+		})),
+		candidates: {
+			members: memberRows.filter((m) => !unavailable.has(m.id)),
+			guests: guestRows,
+		},
+	};
 }
 
 // The READS live where their consumers do, deliberately, rather than being

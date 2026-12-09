@@ -26,7 +26,10 @@ import {
 import { formatCalendarDay } from "#/lib/format";
 import { projectMinutes } from "#/lib/project-minutes";
 import { formatElapsedSeconds, parseStopwatch } from "#/lib/timer-state";
-import { TIMING_VERDICT_LABEL, timingVerdict } from "#/lib/timing-verdict";
+import {
+	TIMING_VERDICT_LABEL,
+	timingVerdictForRow,
+} from "#/lib/timing-verdict";
 import type { MinutesActionItems } from "#/server/action-items-logic";
 import {
 	addTableTopics,
@@ -540,21 +543,23 @@ function TimingSection({
 				</p>
 			</div>
 			<ul className="space-y-1 text-sm">
-				{rows.map((t) => (
-					<TimingRow
-						key={t.slotId}
-						meetingId={meetingId}
-						timing={
-							t.slotId in corrected
-								? { ...t, elapsedSeconds: corrected[t.slotId] }
-								: t
-						}
-						canEdit={canEdit}
-						onCorrected={(seconds) =>
-							setCorrected((prev) => ({ ...prev, [t.slotId]: seconds }))
-						}
-					/>
-				))}
+				{rows.map((t) => {
+					// One subject per row (#1696): a slot, or a Table Topics speaker.
+					const key = t.slotId ?? t.tableTopicsSpeakerId ?? "";
+					return (
+						<TimingRow
+							key={key}
+							meetingId={meetingId}
+							timing={
+								key in corrected ? { ...t, elapsedSeconds: corrected[key] } : t
+							}
+							canEdit={canEdit}
+							onCorrected={(seconds) =>
+								setCorrected((prev) => ({ ...prev, [key]: seconds }))
+							}
+						/>
+					);
+				})}
 			</ul>
 		</section>
 	);
@@ -576,9 +581,7 @@ function TimingRow({
 	const [busy, setBusy] = useState(false);
 	const clock = formatElapsedSeconds(timing.elapsedSeconds);
 	const verdict =
-		TIMING_VERDICT_LABEL[
-			timingVerdict(timing.elapsedSeconds, timing, "speech")
-		];
+		TIMING_VERDICT_LABEL[timingVerdictForRow(timing.elapsedSeconds, timing)];
 
 	const save = useCallback(async () => {
 		const seconds = parseStopwatch(text);
@@ -596,7 +599,16 @@ function TimingRow({
 			// and rewriting that here would let a typo fix silently re-decide
 			// whether the speech qualified.
 			const written = await recordTiming({
-				data: { meetingId, slotId: timing.slotId, elapsedSeconds: seconds },
+				data: {
+					meetingId,
+					// Exactly one subject (#1696).
+					...(timing.slotId
+						? { slotId: timing.slotId }
+						: {
+								tableTopicsSpeakerId: timing.tableTopicsSpeakerId ?? undefined,
+							}),
+					elapsedSeconds: seconds,
+				},
 			});
 			onCorrected(written.elapsedSeconds);
 			setEditing(false);
@@ -608,7 +620,13 @@ function TimingRow({
 		} finally {
 			setBusy(false);
 		}
-	}, [meetingId, onCorrected, text, timing.slotId]);
+	}, [
+		meetingId,
+		onCorrected,
+		text,
+		timing.slotId,
+		timing.tableTopicsSpeakerId,
+	]);
 
 	return (
 		<li className="flex flex-wrap items-center gap-x-2 gap-y-1">

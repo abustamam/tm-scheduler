@@ -2803,12 +2803,18 @@ export const meetingAwards = pgTable(
  *   `officer_training_periods` being a sparse override rather than a live read.
  *   Nullable, because a beat can carry a partial or absent trio and the honest
  *   record of "measured against no window" is null.
- * - **`slot_id` NOT NULL and plainly unique.** No XOR, no nullable subject, no
- *   partial index: one timing per slot, enforced by the simplest constraint
- *   that says so. A timing with no subject is not a record of anything, and the
- *   plain (non-partial) unique index is also what `ON CONFLICT` can infer as an
- *   arbiter for the upsert — the same reason `meeting_attendance`'s two unique
- *   indexes are plain.
+ * - **Exactly ONE subject (#1696).** A timing is about an agenda slot OR a
+ *   Table Topics speaker, never both and never neither: `slot_id` and
+ *   `table_topics_speaker_id` are each nullable and a CHECK says exactly one is
+ *   set. A timing with no subject is not a record of anything. Each subject has
+ *   its own plain (non-partial) unique index, which is also what `ON CONFLICT`
+ *   can infer as an arbiter for the upsert — the same reason
+ *   `meeting_attendance`'s two unique indexes are plain. Deleting the speaker
+ *   deletes their time.
+ * - **The Table Topics window is COPIED too.** `window_min_seconds` /
+ *   `window_max_seconds` are set only on Table Topics rows (null on slot rows),
+ *   copied from the club's window at write time for the same reason the marks
+ *   are: editing the club's window next month must not re-decide a past answer.
  * - **`granted_via` NOT NULL, and a pgEnum** — see that enum's own comment.
  * - **`recorded_by_member_id` is `set null` on member delete**, which has a
  *   consequence the overwrite floor has to STATE rather than discover: after a
@@ -2827,10 +2833,17 @@ export const meetingTimings = pgTable(
 		meetingId: uuid("meeting_id")
 			.notNull()
 			.references(() => meetings.id, { onDelete: "cascade" }),
-		/** The agenda row timed. NOT NULL — see the docblock. */
-		slotId: uuid("slot_id")
-			.notNull()
-			.references(() => roleSlots.id, { onDelete: "cascade" }),
+		/** The agenda row timed. Null on a Table Topics speaker's row — see the
+		 *  docblock: exactly one subject. */
+		slotId: uuid("slot_id").references(() => roleSlots.id, {
+			onDelete: "cascade",
+		}),
+		/** The Table Topics speaker timed (#1696). Null on a slot row. */
+		tableTopicsSpeakerId: uuid("table_topics_speaker_id"),
+		/** The club's Table Topics qualifying window in force when measured, in
+		 *  SECONDS (as `clubs.table_topics_*_seconds`). Table Topics rows only. */
+		windowMinSeconds: integer("window_min_seconds"),
+		windowMaxSeconds: integer("window_max_seconds"),
 		/** Measured duration. SECONDS, integer. */
 		elapsedSeconds: integer("elapsed_seconds").notNull(),
 		/** The marks in force WHEN MEASURED, in minutes — byte-identical columns
@@ -2849,6 +2862,17 @@ export const meetingTimings = pgTable(
 	(t) => [
 		index("meeting_timings_meeting_idx").on(t.meetingId),
 		uniqueIndex("meeting_timings_slot_unique").on(t.slotId),
+		uniqueIndex("meeting_timings_tt_speaker_unique").on(t.tableTopicsSpeakerId),
+		// Named explicitly: the generated name would run past Postgres's 63 bytes.
+		foreignKey({
+			name: "meeting_timings_tt_speaker_fk",
+			columns: [t.tableTopicsSpeakerId],
+			foreignColumns: [tableTopicsSpeakers.id],
+		}).onDelete("cascade"),
+		check(
+			"meeting_timings_one_subject",
+			sql`(${t.slotId} is null) <> (${t.tableTopicsSpeakerId} is null)`,
+		),
 		// A negative duration is not a slow speech, it is a corrupt row — and the
 		// write path takes a number off a public request, so the floor belongs in
 		// the database as well as in the validator.

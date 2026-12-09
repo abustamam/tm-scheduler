@@ -28,7 +28,7 @@
 // a phone that dimmed — therefore costs a stale pixel and never a stale
 // measurement. See that module's header for why the obvious shape drifts.
 import { Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
 	type RecordOutcome,
 	SegmentClock,
@@ -36,6 +36,8 @@ import {
 	type UnrecordableReason,
 	useWakeLock,
 } from "#/components/timer/timer-clock";
+import { Button } from "#/components/ui/button";
+import { Input } from "#/components/ui/input";
 import type { AgendaRow, AgendaSlot } from "#/lib/agenda-runsheet";
 import {
 	hasTableTopicsLimits,
@@ -45,13 +47,21 @@ import {
 import { isTimeableRole } from "#/lib/timeable-roles";
 import {
 	elapsedSeconds,
+	formatElapsedSeconds,
 	IDLE_TIMER,
 	type TimerAction,
 	type TimerState,
 	timerReducer,
 } from "#/lib/timer-state";
-import { TIMING_VERDICT_LABEL, timingVerdict } from "#/lib/timing-verdict";
-import { recordTiming } from "#/server/timings";
+import {
+	TIMING_VERDICT_LABEL,
+	timingVerdictForRow,
+} from "#/lib/timing-verdict";
+import {
+	addTableTopicsSpeakerAsTimerFn,
+	listTableTopicsSpeakersForTimerFn,
+	recordTiming,
+} from "#/server/timings";
 
 // The clock/display half lives in `#/components/timer/timer-clock` (#1248) so
 // the public `/timer` page can render it without reaching `#/server`. These
@@ -116,6 +126,14 @@ export function buildTimerSegments(
 	return segments;
 }
 
+/** A clock that may be about a Table Topics speaker rather than an agenda slot
+ *  (#1696). Still a `TimerSegment` to `SegmentClock`. */
+type SpeakerAwareSegment = TimerSegment & { tableTopicsSpeakerId?: string };
+
+/** The most Table Topics speakers a meeting carries; the server's own bound,
+ *  restated only to say so in the UI. */
+const SPEAKER_NAME_MAX = 80;
+
 export type MeetingTimerProps = {
 	/** The meeting's date line, for the page's eyebrow. */
 	when: string;
@@ -161,6 +179,29 @@ export function MeetingTimer({
 	recording,
 }: MeetingTimerProps) {
 	const segments = buildTimerSegments(rows, slots);
+	const canRecord = recording?.canRecord ?? false;
+	// The Table Topics segment's card carries the speakers list (#1696). The
+	// FIRST one only: the list is per meeting, not per card.
+	const ttSegment = segments.find((s) => s.kind === "tableTopics") ?? null;
+	const speakers = useTableTopicsSpeakers(
+		canRecord && ttSegment ? (recording?.meetingId ?? null) : null,
+		recording?.actorMemberId ?? null,
+	);
+	const speakerSegments: SpeakerAwareSegment[] = ttSegment
+		? speakers.list.speakers.map((sp) => ({
+				key: `tt:${sp.id}`,
+				slotId: null,
+				tableTopicsSpeakerId: sp.id,
+				roleLabel: sp.name,
+				holder: null,
+				// The Table Topics segment's own marks: the window this club's
+				// speakers are judged by, and what the server copies onto the row.
+				marks: ttSegment.marks,
+				kind: "tableTopics" as const,
+				recordable: true,
+				unrecordableReason: null,
+			}))
+		: [];
 	const [states, setStates] = useState<Record<string, TimerState>>({});
 	/**
 	 * The authoritative clock store; `states` is its render mirror.
@@ -176,7 +217,7 @@ export function MeetingTimer({
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
-	const running = segments.some(
+	const running = [...segments, ...speakerSegments].some(
 		(s) => (states[s.key] ?? IDLE_TIMER).phase === "running",
 	);
 
@@ -208,16 +249,20 @@ export function MeetingTimer({
 	 */
 	const record = useCallback(
 		async (
-			segment: TimerSegment,
+			segment: SpeakerAwareSegment,
 			elapsedSeconds: number,
 			// A typed time (#1694) shows a refusal in its own editor, so the card's
 			// outcome line must not repeat it. Returns the refusal, or null.
 			typed = false,
 		): Promise<string | null> => {
-			if (!recording?.canRecord || !segment.recordable || !segment.slotId) {
+			const subject = segment.tableTopicsSpeakerId
+				? { tableTopicsSpeakerId: segment.tableTopicsSpeakerId }
+				: segment.slotId
+					? { slotId: segment.slotId }
+					: null;
+			if (!recording?.canRecord || !segment.recordable || !subject) {
 				return null;
 			}
-			const slotId = segment.slotId;
 			// A typed time keeps the receipt it is about to replace until the server
 			// answers, so a refusal leaves the card as it was.
 			if (!typed) {
@@ -230,7 +275,8 @@ export function MeetingTimer({
 				const saved = await recordTiming({
 					data: {
 						meetingId: recording.meetingId,
-						slotId,
+						// Exactly one subject (#1696): a slot, or a Table Topics speaker.
+						...subject,
 						elapsedSeconds,
 						// The marks the clock was JUDGED against travel with the
 						// measurement, so the row records the window in force at the time
@@ -251,9 +297,11 @@ export function MeetingTimer({
 						// Derived from what the SERVER stored, not from what this render
 						// happens to hold: if the two ever differ, the record is the
 						// truth and the Timer should be reading it.
+						// The kind comes from the stored ROW: a Table Topics speaker is
+						// judged against the window stored on it, not against marks.
 						verdict:
 							TIMING_VERDICT_LABEL[
-								timingVerdict(saved.elapsedSeconds, saved, "speech")
+								timingVerdictForRow(saved.elapsedSeconds, saved)
 							],
 					},
 				}));
@@ -276,7 +324,7 @@ export function MeetingTimer({
 	);
 
 	const dispatch = useCallback(
-		(segment: TimerSegment, action: TimerAction) => {
+		(segment: SpeakerAwareSegment, action: TimerAction) => {
 			const key = segment.key;
 			// The reducer runs OUTSIDE the state updater, against the ref.
 			//
@@ -327,7 +375,7 @@ export function MeetingTimer({
 	// A typed time goes through the same `record` as Stop. On success the clock
 	// returns to idle WITHOUT clearing the receipt (`dispatch`'s reset would).
 	const enterTime = useCallback(
-		async (segment: TimerSegment, seconds: number) => {
+		async (segment: SpeakerAwareSegment, seconds: number) => {
 			const refusal = await record(segment, seconds, true);
 			if (refusal === null) {
 				statesRef.current = {
@@ -382,10 +430,24 @@ export function MeetingTimer({
 								now={now}
 								limits={limits}
 								outcome={outcomes[segment.key]}
-								canRecord={recording?.canRecord ?? false}
+								canRecord={canRecord}
 								onAction={(action) => dispatch(segment, action)}
 								onEnterTime={(seconds) => enterTime(segment, seconds)}
 							/>
+							{canRecord && segment === ttSegment && recording ? (
+								<TableTopicsSpeakersPanel
+									speakers={speakers}
+									segments={speakerSegments}
+									states={states}
+									outcomes={outcomes}
+									now={now}
+									limits={limits}
+									meetingId={recording.meetingId}
+									actorMemberId={recording.actorMemberId}
+									onAction={dispatch}
+									onEnterTime={enterTime}
+								/>
+							) : null}
 						</li>
 					))}
 				</ul>
@@ -408,5 +470,271 @@ export function MeetingTimer({
 				</Link>
 			</div>
 		</div>
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Table Topics speakers (#1696)
+// ---------------------------------------------------------------------------
+
+type SpeakersList = Awaited<
+	ReturnType<typeof listTableTopicsSpeakersForTimerFn>
+>;
+
+const NO_SPEAKERS: SpeakersList = {
+	speakers: [],
+	candidates: { members: [], guests: [] },
+};
+
+/**
+ * Load this meeting's Table Topics speakers for the Timer. `null` meetingId
+ * means "not this viewer's surface": nothing is fetched. The server re-runs the
+ * whole actor ladder, so a refusal arrives as `error` and the list stays empty.
+ */
+function useTableTopicsSpeakers(
+	meetingId: string | null,
+	actorMemberId: string | null,
+) {
+	const [list, setList] = useState<SpeakersList>(NO_SPEAKERS);
+	const [error, setError] = useState<string | null>(null);
+	const refresh = useCallback(async () => {
+		if (!meetingId) return;
+		try {
+			const next = await listTableTopicsSpeakersForTimerFn({
+				data: {
+					meetingId,
+					...(actorMemberId ? { actorMemberId } : {}),
+				},
+			});
+			setList(next);
+			setError(null);
+		} catch (err) {
+			setError(
+				err instanceof Error ? err.message : "Couldn't load the speakers.",
+			);
+		}
+	}, [meetingId, actorMemberId]);
+	useEffect(() => {
+		void refresh();
+	}, [refresh]);
+	return { list, error, refresh };
+}
+
+function TableTopicsSpeakersPanel({
+	speakers,
+	segments,
+	states,
+	outcomes,
+	now,
+	limits,
+	meetingId,
+	actorMemberId,
+	onAction,
+	onEnterTime,
+}: {
+	speakers: ReturnType<typeof useTableTopicsSpeakers>;
+	segments: SpeakerAwareSegment[];
+	states: Record<string, TimerState>;
+	outcomes: Record<string, RecordOutcome>;
+	now: number;
+	limits: TableTopicsLimits | null;
+	meetingId: string;
+	actorMemberId: string;
+	onAction: (segment: SpeakerAwareSegment, action: TimerAction) => void;
+	onEnterTime: (
+		segment: SpeakerAwareSegment,
+		seconds: number,
+	) => Promise<string | null>;
+}) {
+	const [adding, setAdding] = useState(false);
+	return (
+		<section
+			className="mt-2 space-y-2 rounded-md border border-border p-3"
+			aria-label="Table Topics speakers"
+		>
+			<h2 className="font-semibold text-sm">Speakers</h2>
+			{speakers.error ? (
+				<p className="text-destructive text-xs">{speakers.error}</p>
+			) : null}
+			{segments.length === 0 && !speakers.error ? (
+				<p className="text-muted-foreground text-xs">
+					No speakers yet. Add each one as they stand up, then time them.
+				</p>
+			) : null}
+			<ul className="space-y-2">
+				{segments.map((segment) => {
+					const stored = speakers.list.speakers.find(
+						(sp) => sp.id === segment.tableTopicsSpeakerId,
+					)?.timing;
+					return (
+						<li key={segment.key}>
+							<SegmentClock
+								segment={segment}
+								state={states[segment.key] ?? IDLE_TIMER}
+								now={now}
+								limits={limits}
+								outcome={outcomes[segment.key]}
+								canRecord
+								onAction={(action) => onAction(segment, action)}
+								onEnterTime={(seconds) => onEnterTime(segment, seconds)}
+							/>
+							{stored && !outcomes[segment.key] ? (
+								<p className="text-muted-foreground text-xs">
+									Already recorded {formatElapsedSeconds(stored.elapsedSeconds)}
+								</p>
+							) : null}
+						</li>
+					);
+				})}
+			</ul>
+			{adding ? (
+				<AddSpeakerForm
+					candidates={speakers.list.candidates}
+					meetingId={meetingId}
+					actorMemberId={actorMemberId}
+					onDone={async (added) => {
+						if (added) await speakers.refresh();
+						setAdding(false);
+					}}
+				/>
+			) : (
+				<Button
+					type="button"
+					variant="outline"
+					className="min-h-11"
+					onClick={() => setAdding(true)}
+				>
+					Add speaker
+				</Button>
+			)}
+		</section>
+	);
+}
+
+/** The three sources the Timer may add from (#1696): a club member, a guest
+ *  already on this meeting's list, or a new guest by NAME ONLY. */
+function AddSpeakerForm({
+	candidates,
+	meetingId,
+	actorMemberId,
+	onDone,
+}: {
+	candidates: SpeakersList["candidates"];
+	meetingId: string;
+	actorMemberId: string;
+	onDone: (added: boolean) => Promise<void>;
+}) {
+	const nameId = useId();
+	const [pick, setPick] = useState("");
+	const [newName, setNewName] = useState("");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	// Minted ONCE per attempt and kept across a failure, so a retry of a lost
+	// ack replays the same ids and the server adds nothing twice.
+	const ids = useRef({
+		id: crypto.randomUUID(),
+		newGuestId: crypto.randomUUID(),
+	});
+
+	const submit = async () => {
+		const name = newName.trim();
+		const [kind, id] = pick.split(":");
+		if (!name && !pick) {
+			setError("Pick someone, or type a new guest's name.");
+			return;
+		}
+		if (name && pick) {
+			setError("Pick someone OR type a new guest's name, not both.");
+			return;
+		}
+		setBusy(true);
+		setError(null);
+		try {
+			await addTableTopicsSpeakerAsTimerFn({
+				data: {
+					meetingId,
+					id: ids.current.id,
+					actorMemberId,
+					...(name
+						? { newGuest: { name }, newGuestId: ids.current.newGuestId }
+						: kind === "member"
+							? { memberId: id }
+							: { guestId: id }),
+				},
+			});
+			await onDone(true);
+		} catch (err) {
+			setError(
+				err instanceof Error ? err.message : "Couldn't add that speaker.",
+			);
+			setBusy(false);
+		}
+	};
+
+	return (
+		<form
+			className="space-y-2"
+			onSubmit={(e) => {
+				e.preventDefault();
+				void submit();
+			}}
+		>
+			<label className="block space-y-1 text-sm">
+				<span className="font-semibold">Member or guest</span>
+				<select
+					className="min-h-11 w-full rounded-md border border-input bg-background px-2 text-base"
+					value={pick}
+					disabled={busy}
+					onChange={(e) => setPick(e.target.value)}
+				>
+					<option value="">Choose…</option>
+					<optgroup label="Club members">
+						{candidates.members.map((m) => (
+							<option key={m.id} value={`member:${m.id}`}>
+								{m.name}
+							</option>
+						))}
+					</optgroup>
+					{candidates.guests.length > 0 ? (
+						<optgroup label="Guests here tonight">
+							{candidates.guests.map((g) => (
+								<option key={g.id} value={`guest:${g.id}`}>
+									{g.name}
+								</option>
+							))}
+						</optgroup>
+					) : null}
+				</select>
+			</label>
+			<div className="space-y-1 text-sm">
+				<label className="block font-semibold" htmlFor={nameId}>
+					Or a new guest
+				</label>
+				<Input
+					id={nameId}
+					className="min-h-11"
+					value={newName}
+					maxLength={SPEAKER_NAME_MAX}
+					placeholder="Name"
+					disabled={busy}
+					onChange={(e) => setNewName(e.target.value)}
+				/>
+			</div>
+			{error ? <p className="text-destructive text-xs">{error}</p> : null}
+			<div className="flex gap-2">
+				<Button type="submit" className="min-h-11" disabled={busy}>
+					Add
+				</Button>
+				<Button
+					type="button"
+					variant="ghost"
+					className="min-h-11"
+					disabled={busy}
+					onClick={() => void onDone(false)}
+				>
+					Cancel
+				</Button>
+			</div>
+		</form>
 	);
 }
