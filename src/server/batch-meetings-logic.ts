@@ -15,9 +15,14 @@ import {
 	type MeetingFormDefaults,
 	meetingFormDefaults,
 } from "#/lib/meeting-form-defaults";
+import { effectiveVenue, type VenueRef } from "#/lib/venue";
 import { insertMeetingWithSlots } from "./meeting-create-logic";
 import { getRecurrenceRule } from "./recurrence-rule-logic";
-import { loadVenueNames, resolveVenueWrite } from "./venue-logic";
+import {
+	loadVenueNames,
+	resolveVenuePick,
+	resolveVenueWrite,
+} from "./venue-logic";
 
 type DbOrTx =
 	| typeof db
@@ -31,6 +36,9 @@ export interface BatchCreateInput {
 	 */
 	wallTimes: string[];
 	location?: string | null;
+	/** A venue picker's pair (#1703): `venueId` (null is "No venue") wins over `location`. */
+	venueId?: string | null;
+	room?: string | null;
 	/**
 	 * Run inside the caller's transaction instead of opening one. The caller
 	 * then owns the commit (and any club write lock it already holds), so the
@@ -128,12 +136,20 @@ export async function applyBatchCreateMeetings(
 		// Typed text only, no club default applied here (#1702): batch create is
 		// an officer's, so an unknown name mints a venue. Nothing is minted when
 		// every date was skipped (the early return above).
-		const venue = await resolveVenueWrite(
-			conn,
-			input.clubId,
-			input.location,
-			"officer",
-		);
+		const venue =
+			input.venueId !== undefined
+				? await resolveVenuePick(
+						conn,
+						input.clubId,
+						{ venueId: input.venueId, room: input.room },
+						null,
+					)
+				: await resolveVenueWrite(
+						conn,
+						input.clubId,
+						input.location,
+						"officer",
+					);
 		for (const { scheduledAt, date } of toCreate) {
 			const id = await insertMeetingWithSlots(
 				conn,
@@ -187,7 +203,7 @@ export async function listClubMeetingDates(clubId: string): Promise<string[]> {
 export async function getMeetingFormDefaultsLogic(
 	clubId: string,
 	now: Date = new Date(),
-): Promise<MeetingFormDefaults> {
+): Promise<MeetingFormDefaults & VenueRef> {
 	const club = await db.query.clubs.findFirst({ where: eq(clubs.id, clubId) });
 	if (!club) throw new Error("Club not found.");
 	const rule = await getRecurrenceRule(clubId);
@@ -197,14 +213,21 @@ export async function getMeetingFormDefaultsLogic(
 		.where(eq(meetings.clubId, clubId))
 		.orderBy(desc(meetings.scheduledAt))
 		.limit(1);
-	return meetingFormDefaults({
+	const clubDefaultVenue = {
+		venueId: club.defaultVenueId,
+		room: club.defaultRoom,
+	};
+	// The picker's starting pair (#1703): the schedule's, else the club default's.
+	const pair = effectiveVenue(rule, clubDefaultVenue);
+	const defaults = meetingFormDefaults({
 		rule,
 		latestMeetingWall: latest
 			? utcToZonedWallTime(latest.scheduledAt, club.timezone)
 			: null,
-		clubDefaultVenue: { venueId: club.defaultVenueId, room: club.defaultRoom },
+		clubDefaultVenue,
 		venues: await loadVenueNames(db, [club.defaultVenueId, rule?.venueId]),
 		today: utcToZonedWallTime(now, club.timezone).slice(0, 10),
 		nowTime: utcToZonedWallTime(now, club.timezone).slice(11, 16),
 	});
+	return { ...defaults, venueId: pair.venueId, room: pair.room };
 }

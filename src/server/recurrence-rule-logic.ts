@@ -28,7 +28,7 @@ import {
 	ensureScheduleToppedUp,
 	newMeetingDefaults,
 } from "./schedule-topup-logic";
-import { resolveVenueWriteKeeping } from "./venue-logic";
+import { resolveVenuePick, resolveVenueWriteKeeping } from "./venue-logic";
 
 /** The rule shape the CRUD accepts (pre-normalization). */
 export interface RecurrenceRuleInput {
@@ -39,6 +39,10 @@ export interface RecurrenceRuleInput {
 	ordinals: string[] | null;
 	timeOfDay: string;
 	location: string | null;
+	/** A venue picker's pair (#1703). When `venueId` is present (null is "No
+	 *  venue") it wins over `location`; `room` rides with it. */
+	venueId?: string | null;
+	room?: string | null;
 	keepAhead: number;
 	enabled: boolean;
 }
@@ -424,13 +428,21 @@ export async function saveRecurrenceRuleIn(
 	// The rule's venue (#1702). The text the form round-trips keeps the stored
 	// pair, room included; anything else is typed text, so it goes through the
 	// resolver as an officer (the rule is an admin write) and the room is null.
-	const venue = await resolveVenueWriteKeeping(
-		conn,
-		clubId,
-		n.location,
-		"officer",
-		existing,
-	);
+	const venue =
+		n.venueId !== undefined
+			? await resolveVenuePick(
+					conn,
+					clubId,
+					{ venueId: n.venueId, room: n.room },
+					existing,
+				)
+			: await resolveVenueWriteKeeping(
+					conn,
+					clubId,
+					n.location,
+					"officer",
+					existing,
+				);
 	const values = {
 		mode: n.mode,
 		weekday: n.weekday,

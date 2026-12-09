@@ -368,6 +368,13 @@ const MEETING_WRITERS: Record<string, Entry> = {
 		reason: SPEECH_REQUEST_ROW,
 	},
 
+	// -- venues (#1703): a club-level edit, not a meeting's plan or record
+	"src/server/venue-admin-logic.ts#rewriteLegacyText": {
+		class: "exempt",
+		reason:
+			"A venue rename or address change mirrors the venue's label into the legacy `location` text column of every row pointing at that venue, completed and cancelled meetings included, because the venue is a live reference (#1703). It is a club-level venue edit, not a plan or record edit.",
+	},
+
 	// -- club-level agendas: no meeting involved
 	"src/server/club-agendas-logic.ts#adoptStandardAgenda": {
 		class: "exempt",

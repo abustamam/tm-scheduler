@@ -70,4 +70,34 @@ describe("meetingUpdateFromForm", () => {
 		expect(data.scheduledAt).toBe("2026-07-22T19:00");
 		expect(data.meetingId).toBe("m1");
 	});
+
+	// protects=the dialog sends the picker's pair (`venueId`, `room`) and never `location`, and No venue clears both;
+	// fails_when=the form still reads a `location` input, a blank venue is sent as "" instead of null, or a room survives No venue;
+	// no_claim=the server's handling of the pair (venues.integration.test.ts).
+	it("maps the venue picker to venueId and room, never location (#1703)", () => {
+		const picked = meetingUpdateFromForm(
+			form({ venueId: "v1", room: "  Room B " }),
+			ctx,
+		);
+		expect(picked.venueId).toBe("v1");
+		expect(picked.room).toBe("Room B");
+		expect(picked).not.toHaveProperty("location");
+		const none = meetingUpdateFromForm(form({ venueId: "" }), ctx);
+		expect(none.venueId).toBeNull();
+		expect(none.room).toBeNull();
+		const blankRoom = meetingUpdateFromForm(
+			form({ venueId: "v1", room: "  " }),
+			ctx,
+		);
+		expect(blankRoom.room).toBeNull();
+	});
+
+	// protects=a form with no picker (still loading, or the venue read failed) says nothing about the place, so the stored one stays;
+	// fails_when=an absent picker is read as "No venue" and clears the meeting's venue;
+	// no_claim=the dialog's loading state itself (venue-picker.test.tsx).
+	it("omits venueId and room when the picker was not rendered (#1703)", () => {
+		const data = meetingUpdateFromForm(form({ theme: "x" }), ctx);
+		expect(data.venueId).toBeUndefined();
+		expect(data.room).toBeUndefined();
+	});
 });

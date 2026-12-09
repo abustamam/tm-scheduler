@@ -2,6 +2,7 @@ import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { Loader2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { VenuePicker } from "#/components/club/venue-picker";
 import { NavTabs, NEW_MEETINGS_TABS } from "#/components/nav-tabs";
 import { PageContainer } from "#/components/page-container";
 import { Button } from "#/components/ui/button";
@@ -25,6 +26,7 @@ import {
 	getClubMeetingDates,
 	getMeetingFormDefaults,
 } from "#/server/batch-meetings";
+import { listClubVenues } from "#/server/venues";
 
 export const Route = createFileRoute("/_authed/admin/meetings/batch")({
 	beforeLoad: ({ context }) => {
@@ -35,11 +37,12 @@ export const Route = createFileRoute("/_authed/admin/meetings/batch")({
 		return { adminClub };
 	},
 	loader: async ({ context }) => {
-		const [existingDates, defaults] = await Promise.all([
+		const [existingDates, defaults, venues] = await Promise.all([
 			getClubMeetingDates({ data: context.adminClub.clubId }),
 			getMeetingFormDefaults({ data: context.adminClub.clubId }),
+			listClubVenues({ data: { clubId: context.adminClub.clubId } }),
 		]);
-		return { existingDates, defaults };
+		return { existingDates, defaults, venues };
 	},
 	component: BatchMeetings,
 	head: ({ match }) => ({
@@ -59,7 +62,7 @@ type BoundKind = "count" | "until";
 
 function BatchMeetings() {
 	const { adminClub } = Route.useRouteContext();
-	const { existingDates, defaults } = Route.useLoaderData();
+	const { existingDates, defaults, venues } = Route.useLoaderData();
 	const router = useRouter();
 	const existing = useMemo(() => new Set(existingDates), [existingDates]);
 
@@ -72,7 +75,10 @@ function BatchMeetings() {
 	const [boundKind, setBoundKind] = useState<BoundKind>("count");
 	const [count, setCount] = useState(12);
 	const [until, setUntil] = useState("");
-	const [location, setLocation] = useState(defaults.location);
+	const [pair, setPair] = useState<{
+		venueId: string | null;
+		room: string | null;
+	}>({ venueId: defaults.venueId, room: defaults.room });
 
 	const [preview, setPreview] = useState<Occurrence[] | null>(null);
 	const [clamped, setClamped] = useState(false);
@@ -153,7 +159,8 @@ function BatchMeetings() {
 				data: {
 					clubId: adminClub.clubId,
 					wallTimes: toCreate.map((o) => o.wallTime),
-					location: location.trim() || undefined,
+					venueId: pair.venueId,
+					room: pair.room,
 				},
 			});
 			const skipMsg = result.skippedDates.length
@@ -330,15 +337,13 @@ function BatchMeetings() {
 						</div>
 					</div>
 
-					<div className="space-y-2">
-						<Label htmlFor="location">Location (optional)</Label>
-						<Input
-							id="location"
-							value={location}
-							onChange={(e) => setLocation(e.target.value)}
-							placeholder="Community Hall, Room B"
-						/>
-					</div>
+					<VenuePicker
+						idPrefix="batch"
+						venues={venues}
+						defaultVenueId={defaults.venueId}
+						defaultRoom={defaults.room}
+						onChange={setPair}
+					/>
 
 					<Button type="button" variant="secondary" onClick={onGenerate}>
 						Generate preview

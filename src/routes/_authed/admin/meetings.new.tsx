@@ -2,6 +2,7 @@ import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { VenuePicker } from "#/components/club/venue-picker";
 import { NavTabs, NEW_MEETINGS_TABS } from "#/components/nav-tabs";
 import { PageContainer } from "#/components/page-container";
 import { Button } from "#/components/ui/button";
@@ -12,6 +13,7 @@ import { navDestination } from "#/lib/nav-destinations";
 import { navPageTitle } from "#/lib/page-title";
 import { getMeetingFormDefaults } from "#/server/batch-meetings";
 import { createMeeting } from "#/server/meetings";
+import { listClubVenues } from "#/server/venues";
 
 export const Route = createFileRoute("/_authed/admin/meetings/new")({
 	beforeLoad: ({ context }) => {
@@ -21,8 +23,13 @@ export const Route = createFileRoute("/_authed/admin/meetings/new")({
 		}
 		return { adminClub };
 	},
-	loader: ({ context }) =>
-		getMeetingFormDefaults({ data: context.adminClub.clubId }),
+	loader: async ({ context }) => {
+		const [defaults, venues] = await Promise.all([
+			getMeetingFormDefaults({ data: context.adminClub.clubId }),
+			listClubVenues({ data: { clubId: context.adminClub.clubId } }),
+		]);
+		return { defaults, venues };
+	},
 	component: NewMeeting,
 	head: ({ match }) => ({
 		meta: [{ title: navPageTitle("/admin/meetings/new", match.context) }],
@@ -31,7 +38,7 @@ export const Route = createFileRoute("/_authed/admin/meetings/new")({
 
 function NewMeeting() {
 	const { adminClub } = Route.useRouteContext();
-	const defaults = Route.useLoaderData();
+	const { defaults, venues } = Route.useLoaderData();
 	const router = useRouter();
 	const [submitting, setSubmitting] = useState(false);
 
@@ -49,7 +56,8 @@ function NewMeeting() {
 				data: {
 					clubId: adminClub.clubId,
 					scheduledAt,
-					location: String(form.get("location") ?? "").trim() || undefined,
+					venueId: String(form.get("venueId") ?? "") || null,
+					room: String(form.get("room") ?? "").trim() || null,
 					theme: String(form.get("theme") ?? "").trim() || undefined,
 					wordOfTheDay:
 						String(form.get("wordOfTheDay") ?? "").trim() || undefined,
@@ -95,15 +103,12 @@ function NewMeeting() {
 					<Label htmlFor="theme">Theme</Label>
 					<Input id="theme" name="theme" placeholder="e.g. New Beginnings" />
 				</div>
-				<div className="space-y-2">
-					<Label htmlFor="location">Location</Label>
-					<Input
-						id="location"
-						name="location"
-						defaultValue={defaults.location}
-						placeholder="Community Hall, Room B"
-					/>
-				</div>
+				<VenuePicker
+					idPrefix="new"
+					venues={venues}
+					defaultVenueId={defaults.venueId}
+					defaultRoom={defaults.room}
+				/>
 				<div className="space-y-2">
 					<Label htmlFor="wordOfTheDay">Word of the day</Label>
 					<Input

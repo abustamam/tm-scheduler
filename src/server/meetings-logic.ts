@@ -64,6 +64,7 @@ import { meetingRowAccepts } from "./meeting-write-gate";
 import { loadPublicClubRoster } from "./members-logic";
 import {
 	joinedLocation,
+	resolveVenuePick,
 	resolveVenueWrite,
 	resolveVenueWriteKeeping,
 	VENUE_JOIN_COLUMNS,
@@ -318,6 +319,10 @@ export interface MeetingCreateInput {
 	scheduledAt: string;
 	theme?: string | null;
 	location?: string | null;
+	/** What a venue picker sent (#1703). When `venueId` is present (null is "No
+	 *  venue") it wins over `location`, and `room` rides with it. */
+	venueId?: string | null;
+	room?: string | null;
 	/** Raw video-call join link (#731) — normalized here, never trusted as typed. */
 	joinUrl?: string | null;
 	wordOfTheDay?: string | null;
@@ -358,12 +363,15 @@ export async function applyCreateMeeting(input: MeetingCreateInput) {
 	return db.transaction(async (tx) => {
 		// Typed text only: no club default is applied on the server (#1702). The
 		// create is an officer's, so an unknown name mints a venue.
-		const venue = await resolveVenueWrite(
-			tx,
-			input.clubId,
-			input.location,
-			"officer",
-		);
+		const venue =
+			input.venueId !== undefined
+				? await resolveVenuePick(
+						tx,
+						input.clubId,
+						{ venueId: input.venueId, room: input.room },
+						null,
+					)
+				: await resolveVenueWrite(tx, input.clubId, input.location, "officer");
 		const [meeting] = await tx
 			.insert(meetings)
 			.values({
@@ -443,6 +451,13 @@ export interface MeetingMetaPatchInput {
 	lengthMinutes?: number;
 	theme?: string | null;
 	location?: string | null;
+	/** What a venue picker sent (#1703). `venueId` (null is "No venue") wins over
+	 *  `location`; `room` rides with it. Omit both to leave the place alone. A
+	 *  `room` sent without a `venueId` is applied to the meeting's CURRENT venue.
+	 *  The same rule for the admin and the self-asserted TMOD: an archived venue
+	 *  is accepted only when it is the meeting's current one. */
+	venueId?: string | null;
+	room?: string | null;
 	/** Raw video-call join link (#731). Normalized by
 	 *  `normalizePresentationUrl`, so `"tbd"`, `"n/a"` and
 	 *  `"javascript:alert(1)"` all clear it — but OMITTING it now preserves the
@@ -653,7 +668,50 @@ async function applyMeetingMetaPatchIn(
 		// edit, and every reader of these columns already treats "" as absent.
 		if (value !== undefined) next[field] = value?.trim() || null;
 	}
-	if (input.location !== undefined) {
+	// The venue columns move TOGETHER (#1703): the (venueId, room) pair is what
+	// is compared, not the legacy `location` text derived from it (the #1702
+	// backfill never rewrote that text, so " hall " vs "hall" is not an edit).
+	// When the pair changed all three are written, and the prune below never
+	// drops one of them on its own.
+	let venueWrite = false;
+	const setVenueFields = (venue: {
+		venueId: string | null;
+		room: string | null;
+		location: string | null;
+	}) => {
+		const pairChanged =
+			venue.venueId !== meeting.venueId || venue.room !== meeting.room;
+		// With no venue the text IS the whole value, so compare it too.
+		const textChanged =
+			venue.venueId === null && venue.location !== meeting.location;
+		if (!pairChanged && !textChanged) return;
+		venueWrite = true;
+		next.location = venue.location;
+		next.venueId = venue.venueId;
+		next.room = venue.room;
+	};
+	if (input.venueId !== undefined || input.room !== undefined) {
+		// A picker's pair (#1703) wins over typed text. A bare room edits the
+		// room of the venue the meeting already has.
+		const pickedVenueId =
+			input.venueId === undefined ? meeting.venueId : input.venueId;
+		const venue = await resolveVenuePick(
+			conn,
+			meeting.clubId,
+			{
+				venueId: pickedVenueId,
+				// An omitted room stays only with the venue it was set on.
+				room:
+					input.room === undefined
+						? pickedVenueId === meeting.venueId
+							? meeting.room
+							: null
+						: input.room,
+			},
+			{ venueId: meeting.venueId, room: meeting.room },
+		);
+		setVenueFields(venue);
+	} else if (input.location !== undefined) {
 		// The venue (#1702): the one resolver, with the caller's role. An admin
 		// (`canReschedule`) is an officer and may mint a venue from new text; the
 		// ADR-0010 self-asserted TMOD may only name an active one. The text the
@@ -666,9 +724,7 @@ async function applyMeetingMetaPatchIn(
 			input.canReschedule === false ? "tmod" : "officer",
 			{ venueId: meeting.venueId, room: meeting.room },
 		);
-		next.location = venue.location;
-		next.venueId = venue.venueId;
-		next.room = venue.room;
+		setVenueFields(venue);
 	}
 	if (input.joinUrl !== undefined) {
 		// Server-authoritative (#731). Reuses the `speeches.presentation_url`
@@ -740,6 +796,11 @@ async function applyMeetingMetaPatchIn(
 	// location could not tell which entry did it. It also stops the UPDATE naming
 	// columns nothing changed.
 	for (const key of Object.keys(next) as (keyof typeof next)[]) {
+		if (
+			venueWrite &&
+			(key === "location" || key === "venueId" || key === "room")
+		)
+			continue;
 		const proposed = next[key];
 		const stored = meeting[key as keyof typeof meeting];
 		const unchanged =
@@ -774,7 +835,12 @@ async function applyMeetingMetaPatchIn(
 		// The venue pair (#1702) moves with the `location` text beside it and is
 		// not named in the entry: the activity feed reads the text, and an id
 		// would only be noise there. The entry keeps the shape it always had.
-		const logged = changed.filter((k) => k !== "venueId" && k !== "room");
+		const logged = changed.filter(
+			(k) =>
+				k !== "venueId" &&
+				k !== "room" &&
+				!(k === "location" && next.location === meeting.location),
+		);
 		const before: Record<string, unknown> = {};
 		const after: Record<string, unknown> = {};
 		for (const key of logged) {

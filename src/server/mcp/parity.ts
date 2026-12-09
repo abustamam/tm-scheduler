@@ -114,6 +114,34 @@ function row(
 }
 
 export const PARITY_ROWS: ParityRow[] = [
+	row("venues", "createVenue", "admin", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not adding a venue",
+		},
+	}),
+	row("venues", "updateVenue", "admin", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not renaming or re-addressing a venue",
+		},
+	}),
+	row("venues", "archiveVenue", "admin", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not archiving a venue",
+		},
+	}),
+	row("venues", "unarchiveVenue", "admin", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not restoring a venue",
+		},
+	}),
 	row("attendance-plan", "setPlannedAttendance", "member", {
 		tool: ["set_my_attendance", "set_attendance"],
 	}),
