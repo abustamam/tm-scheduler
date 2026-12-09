@@ -377,6 +377,23 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 
 	// ---- uniqueness and the archive guard -------------------------------------
 
+	// protects=an archived venue cannot be renamed or re-addressed until it is unarchived, and the row is left as it was;
+	// fails_when=the archived-edit guard in applyUpdateVenue is gone;
+	// no_claim=an active venue's edit (covered by the rename tests).
+	it("refuses to edit an archived venue", async () => {
+		const v = await mkVenue(club.clubId, "Old Hall", {
+			archivedAt: new Date(),
+		});
+		await expect(
+			applyUpdateVenue(club.adminUserId, { venueId: v, name: "New Hall" }),
+		).rejects.toThrow(VenueValidationError);
+		const [row] = await testDb
+			.select({ name: venues.name })
+			.from(venues)
+			.where(eq(venues.id, v));
+		expect(row.name).toBe("Old Hall");
+	});
+
 	// protects=two active venues cannot share a label, ignoring case, and the refusal is a field error on name;
 	// fails_when=the pre-check or the index is gone, or the error is not a VenueFieldError;
 	// no_claim=an archived venue's label is free (covered by the unarchive test).
