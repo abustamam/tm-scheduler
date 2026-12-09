@@ -18,17 +18,21 @@
  *     bunx vitest run src/server/timings.integration.test.ts
  */
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	activityLog,
 	clubs,
+	guests,
+	meetingAttendance,
+	meetingAttendancePlan,
 	meetings,
 	meetingTimings,
 	members,
 	roleDefinitions,
 	roleSlots,
 	speeches,
+	tableTopicsSpeakers,
 	user,
 } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
@@ -72,11 +76,18 @@ vi.mock("#/lib/auth", () => ({
 
 const { collapseMemberships } = await import("./membership-collapse-logic");
 const {
+	addTableTopicsSpeakerAsTimer,
+	listTableTopicsSpeakersForTimer,
 	MEETING_CANCELLED_MESSAGE,
 	recordMeetingTiming,
 	TIMING_NOT_PERMITTED_MESSAGE,
 	TIMING_OVERWRITE_MESSAGE,
 } = await import("./timings-logic");
+const { MAX_TABLE_TOPICS_SPEAKERS, TABLE_TOPICS_CAP_MESSAGE } = await import(
+	"#/lib/table-topics-timer-speakers"
+);
+const { createGuestRecord } = await import("./guests-logic");
+const { loadMinutes } = await import("./minutes-logic");
 
 const MARKS = { green: 5, yellow: 6, red: 7 };
 
@@ -920,5 +931,613 @@ describe.skipIf(!hasTestDb)("recording a measured time", () => {
 		const row = await rowFor(speakerSlotId);
 		expect(row.elapsedSeconds).toBe(371);
 		expect(row.recordedByMemberId).toBeNull();
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Table Topics speakers on the Timer (#1696)
+// ---------------------------------------------------------------------------
+
+describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
+	let club: SeededClub;
+	let timerMemberId: string;
+	let strangerMemberId: string;
+	const otherClubs: SeededClub[] = [];
+
+	/** A speaker row inserted directly, the way the minutes' own writer does. */
+	const speakerRow = async (
+		meetingId: string,
+		memberId: string | null,
+		sortOrder = 0,
+	): Promise<string> => {
+		const [row] = await testDb
+			.insert(tableTopicsSpeakers)
+			.values({ meetingId, memberId, sortOrder })
+			.returning({ id: tableTopicsSpeakers.id });
+		return row.id;
+	};
+	const ttTimings = () =>
+		testDb
+			.select()
+			.from(meetingTimings)
+			.where(eq(meetingTimings.meetingId, club.meetingId));
+	const speakers = () =>
+		testDb
+			.select()
+			.from(tableTopicsSpeakers)
+			.where(eq(tableTopicsSpeakers.meetingId, club.meetingId));
+	const asTimer = <T extends object>(extra: T) => ({
+		meetingId: club.meetingId,
+		claimedActorMemberId: timerMemberId,
+		...extra,
+	});
+
+	beforeEach(async () => {
+		sessionUserId = null;
+		club = await seedClub();
+		timerMemberId = await addMember(club.clubId, "Tarek the Timer");
+		strangerMemberId = await addMember(club.clubId, "Sam Somebody");
+		await addSlot(club, {
+			name: "Timer",
+			key: "timer",
+			category: "functionary",
+			assignedMemberId: timerMemberId,
+			sortOrder: 60,
+		});
+		await testDb
+			.update(clubs)
+			.set({ tableTopicsMinSeconds: 60, tableTopicsMaxSeconds: 120 })
+			.where(eq(clubs.id, club.clubId));
+	});
+
+	afterEach(async () => {
+		await cleanup(club.clubId, [club.adminUserId, club.memberUserId]);
+		for (const other of otherClubs.splice(0)) {
+			await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+		}
+	});
+
+	it("the Timer adds four speakers and records each, as the self arm, with the club window copied", async () => {
+		// protects=4 individually timed TT speakers land as 4 rows with the self arm and the window in force; fails_when=the subject, the arm or the window copy is lost; no_claim=the verdict wording (timing-verdict.test.ts)
+		const names = ["Ann", "Bo", "Cy", "Di"];
+		for (const [i, name] of names.entries()) {
+			const memberId = await addMember(club.clubId, name);
+			const id = randomUUID();
+			await addTableTopicsSpeakerAsTimer(asTimer({ id, memberId }));
+			const written = await recordMeetingTiming(
+				asTimer({
+					tableTopicsSpeakerId: id,
+					elapsedSeconds: 50 + i * 30,
+					marks: { green: 1, yellow: 1.5, red: 2 },
+				}),
+			);
+			expect(written.slotId).toBeNull();
+			expect(written.tableTopicsSpeakerId).toBe(id);
+		}
+		const rows = await ttTimings();
+		expect(rows).toHaveLength(4);
+		for (const r of rows) {
+			expect(r.grantedVia).toBe("self");
+			expect(r.slotId).toBeNull();
+			expect(r.tableTopicsSpeakerId).not.toBeNull();
+			expect(r.windowMinSeconds).toBe(60);
+			expect(r.windowMaxSeconds).toBe(120);
+			expect(r.recordedByMemberId).toBe(timerMemberId);
+		}
+		expect(rows.map((r) => r.elapsedSeconds).sort((a, b) => a - b)).toEqual([
+			50, 80, 110, 140,
+		]);
+	});
+
+	it("a club that stated no window copies the default 1:00-2:00 onto the row", async () => {
+		// protects=an unstated window is judged against the standard 1:00-2:00, not stored null; fails_when=the fallback to resolveTableTopicsLimits is dropped; no_claim=the verdict wording
+		await testDb
+			.update(clubs)
+			.set({ tableTopicsMinSeconds: null, tableTopicsMaxSeconds: null })
+			.where(eq(clubs.id, club.clubId));
+		const memberId = await addMember(club.clubId, "Unstated Una");
+		const id = randomUUID();
+		await addTableTopicsSpeakerAsTimer(asTimer({ id, memberId }));
+		await recordMeetingTiming(
+			asTimer({
+				tableTopicsSpeakerId: id,
+				elapsedSeconds: 70,
+				marks: { green: 1, yellow: 1.5, red: 2 },
+			}),
+		);
+		const [row] = await ttTimings();
+		expect(row.windowMinSeconds).toBe(60);
+		expect(row.windowMaxSeconds).toBe(120);
+	});
+
+	it("refuses a speaker of ANOTHER meeting before it asks who is calling", async () => {
+		// protects=a Timer of meeting A cannot write a time onto meeting B's speaker; fails_when=the meeting-scope check is dropped or moved after the actor ladder; no_claim=the ladder itself
+		const other = await seedClub();
+		otherClubs.push(other);
+		const foreign = await speakerRow(other.meetingId, other.memberId);
+		// The STRANGER is not permitted anywhere, so the message proves which
+		// gate fired: the subject one, first.
+		const attempt = recordMeetingTiming({
+			meetingId: club.meetingId,
+			tableTopicsSpeakerId: foreign,
+			elapsedSeconds: 90,
+			claimedActorMemberId: strangerMemberId,
+		});
+		await expect(attempt).rejects.toThrow(/isn't part of this meeting/);
+		await expect(attempt).rejects.not.toThrow(TIMING_NOT_PERMITTED_MESSAGE);
+		expect(
+			await testDb
+				.select()
+				.from(meetingTimings)
+				.where(eq(meetingTimings.tableTopicsSpeakerId, foreign)),
+		).toHaveLength(0);
+	});
+
+	describe.each([
+		[
+			"record",
+			(
+				asStranger: { meetingId: string; claimedActorMemberId: string },
+				id: string,
+			) =>
+				recordMeetingTiming({
+					...asStranger,
+					tableTopicsSpeakerId: id,
+					elapsedSeconds: 90,
+				}),
+		],
+		[
+			"add",
+			(asStranger: { meetingId: string; claimedActorMemberId: string }) =>
+				addTableTopicsSpeakerAsTimer({
+					...asStranger,
+					id: randomUUID(),
+					newGuest: { name: "Mallory" },
+					newGuestId: randomUUID(),
+				}),
+		],
+		[
+			"list",
+			(asStranger: { meetingId: string; claimedActorMemberId: string }) =>
+				listTableTopicsSpeakersForTimer(asStranger),
+		],
+	])("a stranger on %s", (_name, call) => {
+		it("is refused and writes nothing", async () => {
+			// protects=only officer/TMOD/Timer reach each Table Topics fn; fails_when=this fn skips the actor ladder; no_claim=the Timer arm resolving by key
+			const id = await speakerRow(club.meetingId, club.memberId);
+			await expect(
+				call(
+					{
+						meetingId: club.meetingId,
+						claimedActorMemberId: strangerMemberId,
+					},
+					id,
+				),
+			).rejects.toThrow(TIMING_NOT_PERMITTED_MESSAGE);
+			expect(await ttTimings()).toHaveLength(0);
+			expect(await speakers()).toHaveLength(1);
+			expect(
+				await testDb
+					.select()
+					.from(guests)
+					.where(eq(guests.clubId, club.clubId)),
+			).toHaveLength(0);
+		});
+	});
+
+	it("the Timer cannot overwrite a time an officer recorded", async () => {
+		// protects=the self-arm overwrite floor holds on a speaker row; fails_when=setWhere is not applied to the Table Topics target; no_claim=the floor on slot rows (covered above)
+		const id = await speakerRow(club.meetingId, club.memberId);
+		sessionUserId = club.adminUserId;
+		await recordMeetingTiming({
+			meetingId: club.meetingId,
+			tableTopicsSpeakerId: id,
+			elapsedSeconds: 100,
+		});
+		sessionUserId = null;
+		await expect(
+			recordMeetingTiming(
+				asTimer({ tableTopicsSpeakerId: id, elapsedSeconds: 30 }),
+			),
+		).rejects.toThrow(TIMING_OVERWRITE_MESSAGE);
+		const [row] = await ttTimings();
+		expect(row.elapsedSeconds).toBe(100);
+		expect(row.grantedVia).toBe("officer");
+	});
+
+	it("a second recording updates the speaker's row, and a correction leaves the window alone", async () => {
+		// protects=one row per speaker, and a no-marks correction keeps the stored window; fails_when=the upsert targets the wrong index or the window is rewritten by a correction; no_claim=who may correct
+		const id = await speakerRow(club.meetingId, club.memberId);
+		await recordMeetingTiming(
+			asTimer({
+				tableTopicsSpeakerId: id,
+				elapsedSeconds: 40,
+				marks: { green: 1, yellow: 1.5, red: 2 },
+			}),
+		);
+		await testDb
+			.update(clubs)
+			.set({ tableTopicsMinSeconds: 30, tableTopicsMaxSeconds: 90 })
+			.where(eq(clubs.id, club.clubId));
+		sessionUserId = club.adminUserId;
+		await recordMeetingTiming({
+			meetingId: club.meetingId,
+			tableTopicsSpeakerId: id,
+			elapsedSeconds: 75,
+		});
+		const rows = await ttTimings();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].elapsedSeconds).toBe(75);
+		expect(rows[0].windowMinSeconds).toBe(60);
+		expect(rows[0].windowMaxSeconds).toBe(120);
+	});
+
+	it("the database rejects a row with both subjects or with neither", async () => {
+		// protects=exactly one subject per timing at the table; fails_when=meeting_timings_one_subject is dropped or loosened; no_claim=the validators in front of it
+		const slot = await addSlot(club, {
+			name: "Speaker",
+			key: "speaker",
+			category: "speaker",
+			isSpeakerRole: true,
+		});
+		const id = await speakerRow(club.meetingId, club.memberId);
+		for (const subject of [
+			{ slotId: slot, tableTopicsSpeakerId: id },
+			{ slotId: null, tableTopicsSpeakerId: null },
+		]) {
+			const err = await testDb
+				.insert(meetingTimings)
+				.values({
+					meetingId: club.meetingId,
+					...subject,
+					elapsedSeconds: 10,
+					grantedVia: "self",
+				})
+				.then(
+					() => null,
+					(e: unknown) => e,
+				);
+			expect(err).not.toBeNull();
+			expect(
+				(err as { cause?: { constraint?: string } }).cause?.constraint,
+			).toBe("meeting_timings_one_subject");
+		}
+	});
+
+	it("refuses neither and both subjects in the writer itself", async () => {
+		// protects=the writer enforces one subject for a caller that skips the server fn; fails_when=the exactly-one check is removed; no_claim=the zod edge
+		await expect(
+			recordMeetingTiming(asTimer({ elapsedSeconds: 10 })),
+		).rejects.toThrow(/segment or a speaker/);
+		await expect(
+			recordMeetingTiming(
+				asTimer({
+					elapsedSeconds: 10,
+					slotId: randomUUID(),
+					tableTopicsSpeakerId: randomUUID(),
+				}),
+			),
+		).rejects.toThrow(/segment or a speaker/);
+	});
+
+	it("adds a club member, a guest already on the list, and a new guest by name only", async () => {
+		// protects=the three sources all land in table_topics_speakers, and a new guest carries no contact detail; fails_when=a source is refused, or an email/phone is stored; no_claim=the picker UI
+		const memberId = await addMember(club.clubId, "Mia Member");
+		const { id: listedGuest } = await createGuestRecord(testDb, {
+			clubId: club.clubId,
+			name: "Gus Listed",
+			email: null,
+			phone: null,
+		});
+		await testDb.insert(meetingAttendance).values({
+			meetingId: club.meetingId,
+			guestId: listedGuest,
+			status: "present",
+		});
+		const newGuestId = randomUUID();
+		await addTableTopicsSpeakerAsTimer(asTimer({ id: randomUUID(), memberId }));
+		await addTableTopicsSpeakerAsTimer(
+			asTimer({ id: randomUUID(), guestId: listedGuest }),
+		);
+		const newSpeaker = randomUUID();
+		await addTableTopicsSpeakerAsTimer(
+			asTimer({
+				id: newSpeaker,
+				newGuest: { name: "  Nia New  " },
+				newGuestId,
+			}),
+		);
+		expect(await speakers()).toHaveLength(3);
+		const [created] = await testDb
+			.select()
+			.from(guests)
+			.where(eq(guests.id, newGuestId));
+		expect(created.name).toBe("Nia New");
+		const withContact = await testDb.execute(
+			`select p.email, p.phone from guests g join people p on p.id = g.person_id where g.id = '${newGuestId}'`,
+		);
+		expect(withContact.rows[0]).toEqual({ email: null, phone: null });
+	});
+
+	it("refuses a guest who is not on this meeting's list", async () => {
+		// protects=a guest id from the club's wider list (or another meeting) cannot be added from the Timer; fails_when=the meeting_attendance check is removed; no_claim=guests of other clubs (resolveGuestId's own rule)
+		const { id: stranger } = await createGuestRecord(testDb, {
+			clubId: club.clubId,
+			name: "Off List",
+			email: null,
+			phone: null,
+		});
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({ id: randomUUID(), guestId: stranger }),
+			),
+		).rejects.toThrow(/guest list/);
+		expect(await speakers()).toHaveLength(0);
+	});
+
+	it("refuses an add on a cancelled meeting", async () => {
+		// protects=nothing is added to a meeting that did not happen; fails_when=the window gate is skipped by the add fn; no_claim=archive handling
+		await testDb
+			.update(meetings)
+			.set({ status: "cancelled" })
+			.where(eq(meetings.id, club.meetingId));
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({ id: randomUUID(), memberId: club.memberId }),
+			),
+		).rejects.toThrow(MEETING_CANCELLED_MESSAGE);
+		expect(await speakers()).toHaveLength(0);
+	});
+
+	it("a replay of the same id and newGuestId adds no second speaker and no second guest", async () => {
+		// protects=a lost-ack retry through the Timer's add returns the same speaker and leaves exactly one speaker row and one guest row; fails_when=the replay check is dropped (a second speaker row appears, or the second call throws on the duplicate id); no_claim=at capacity (the 21st-speaker test) and an id from another meeting (the next test)
+		const input = asTimer({
+			id: randomUUID(),
+			newGuest: { name: "Rae Replay" },
+			newGuestId: randomUUID(),
+		});
+		const first = await addTableTopicsSpeakerAsTimer(input);
+		const again = await addTableTopicsSpeakerAsTimer(input);
+		expect(again.id).toBe(first.id);
+		expect(await speakers()).toHaveLength(1);
+		expect(
+			await testDb.select().from(guests).where(eq(guests.clubId, club.clubId)),
+		).toHaveLength(1);
+	});
+
+	it("refuses the 21st speaker and writes nothing, but a replay at 20 succeeds", async () => {
+		// protects=a claimed identity cannot mint unbounded guests; fails_when=the cap is removed, or the replay is refused at capacity; no_claim=concurrency (next test)
+		const ids: string[] = [];
+		for (let i = 0; i < MAX_TABLE_TOPICS_SPEAKERS; i++) {
+			ids.push(await speakerRow(club.meetingId, null, i));
+		}
+		const guestsBefore = await testDb
+			.select()
+			.from(guests)
+			.where(eq(guests.clubId, club.clubId));
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({
+					id: randomUUID(),
+					newGuest: { name: "Number Twenty-One" },
+					newGuestId: randomUUID(),
+				}),
+			),
+		).rejects.toThrow(TABLE_TOPICS_CAP_MESSAGE);
+		expect(await speakers()).toHaveLength(MAX_TABLE_TOPICS_SPEAKERS);
+		expect(
+			await testDb.select().from(guests).where(eq(guests.clubId, club.clubId)),
+		).toHaveLength(guestsBefore.length);
+		const replay = await addTableTopicsSpeakerAsTimer(
+			asTimer({ id: ids[3], memberId: club.memberId }),
+		);
+		expect(replay.id).toBe(ids[3]);
+	});
+
+	it("two concurrent adds at 19 speakers leave exactly 20", async () => {
+		// protects=the meeting row lock serialises adds so the cap holds under a race; fails_when=the FOR UPDATE is removed (both pass the count at 19); no_claim=more than two writers
+		for (let i = 0; i < MAX_TABLE_TOPICS_SPEAKERS - 1; i++) {
+			await speakerRow(club.meetingId, null, i);
+		}
+		const results = await Promise.allSettled(
+			[0, 1].map((n) =>
+				addTableTopicsSpeakerAsTimer(
+					asTimer({
+						id: randomUUID(),
+						newGuest: { name: `Racer ${n}` },
+						newGuestId: randomUUID(),
+					}),
+				),
+			),
+		);
+		expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+		expect(await speakers()).toHaveLength(MAX_TABLE_TOPICS_SPEAKERS);
+	});
+
+	it("an add parked behind a concurrent writer re-counts after it commits", async () => {
+		// protects=the meeting row lock makes an add wait for a concurrent adder and then SEE its row, so the cap holds; fails_when=the FOR UPDATE is removed (the add counts 19 before the other commit and writes a 21st); no_claim=the lock-wait proof depends on pg_stat_activity of this database
+		for (let i = 0; i < MAX_TABLE_TOPICS_SPEAKERS - 1; i++) {
+			await speakerRow(club.meetingId, null, i);
+		}
+		const writer = await openBlockingTx(async (tx) => {
+			await tx
+				.select({ id: meetings.id })
+				.from(meetings)
+				.where(eq(meetings.id, club.meetingId))
+				.for("update");
+			await tx
+				.insert(tableTopicsSpeakers)
+				.values({ meetingId: club.meetingId, sortOrder: 99 });
+		});
+		const subject = addTableTopicsSpeakerAsTimer(
+			asTimer({
+				id: randomUUID(),
+				newGuest: { name: "Late Lenny" },
+				newGuestId: randomUUID(),
+			}),
+		).then(
+			() => null,
+			(e: unknown) => e,
+		);
+		await waitForLockWait('from "meetings"', writer.pid);
+		await writer.commit();
+		expect(String(await subject)).toContain(TABLE_TOPICS_CAP_MESSAGE);
+		expect(await speakers()).toHaveLength(MAX_TABLE_TOPICS_SPEAKERS);
+	});
+
+	it("an id that is a speaker on ANOTHER meeting is refused before a guest is minted", async () => {
+		// protects=a client id already used on another meeting cannot be paired with a fresh newGuestId to mint guests past the cap; fails_when=the id check is scoped to this meeting again (the guest row is created, then the speaker insert conflicts silently); no_claim=a replay on this meeting (the test above)
+		const other = await seedClub();
+		otherClubs.push(other);
+		const foreignId = await speakerRow(other.meetingId, null);
+		const countGuests = async () => {
+			const { rows } = await testDb.execute(
+				sql`select (select count(*) from guests where club_id = ${club.clubId})::int as g, (select count(*) from people where name = 'Mallory Minted')::int as p`,
+			);
+			return `${rows[0]?.g}/${rows[0]?.p}`;
+		};
+		const before = await countGuests();
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({
+					id: foreignId,
+					newGuest: { name: "Mallory Minted" },
+					newGuestId: randomUUID(),
+				}),
+			),
+		).rejects.toThrow(/already in use/);
+		expect(await countGuests()).toBe(before);
+		expect(await speakers()).toHaveLength(0);
+	});
+
+	it("a member marked Absent on the roll with no Not-coming plan is offered and can be added by the Timer", async () => {
+		// protects=the session-less Timer does not reveal the roll: an Absent mark neither hides a candidate nor refuses an add (#1257); fails_when=the Timer path goes back to the roll-aware check (listUnavailableWithNames / isMemberUnavailable); no_claim=the officer path (next test)
+		const absent = await addMember(club.clubId, "Abe Absent");
+		await testDb.insert(meetingAttendance).values({
+			meetingId: club.meetingId,
+			memberId: absent,
+			status: "absent",
+		});
+		const listed = await listTableTopicsSpeakersForTimer({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+		});
+		expect(listed.candidates.members.map((m) => m.name)).toContain(
+			"Abe Absent",
+		);
+		const id = randomUUID();
+		await expect(
+			addTableTopicsSpeakerAsTimer(asTimer({ id, memberId: absent })),
+		).resolves.toEqual({ id });
+	});
+
+	it("the Timer refuses a member with a Not-coming plan, and the officer path still refuses the Absent member", async () => {
+		// protects=the plan-only check still refuses a Not-coming member on the Timer path, while the roll-aware core keeps refusing an Absent member for the officer-gated callers; fails_when=the Timer's refuseUnavailableBy is dropped, or the core's default stops being roll-aware; no_claim=the officer fn's own gate (minutes.integration.test.ts)
+		const notComing = await addMember(club.clubId, "Nina NotComing");
+		await testDb.insert(meetingAttendancePlan).values({
+			memberId: notComing,
+			meetingId: club.meetingId,
+			status: "not_coming",
+		});
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({ id: randomUUID(), memberId: notComing }),
+			),
+		).rejects.toThrow(/not available for this meeting/);
+
+		const absent = await addMember(club.clubId, "Olga Absent");
+		await testDb.insert(meetingAttendance).values({
+			meetingId: club.meetingId,
+			memberId: absent,
+			status: "absent",
+		});
+		const { addTableTopicsSpeaker } = await import("./minutes-logic");
+		await expect(
+			addTableTopicsSpeaker({
+				meetingId: club.meetingId,
+				id: randomUUID(),
+				memberId: absent,
+			}),
+		).rejects.toThrow(/not available for this meeting/);
+		expect(await speakers()).toHaveLength(0);
+	});
+
+	it("a status change committed after the pre-check but before the lock writes nothing", async () => {
+		// protects=the meeting status is re-read under the FOR UPDATE, so a cancel that lands between the pre-check and the lock stops the add and mints no guest; fails_when=the status gate under the lock is removed; no_claim=the archive re-check
+		const writer = await openBlockingTx(async (tx) => {
+			await tx
+				.update(meetings)
+				.set({ status: "cancelled" })
+				.where(eq(meetings.id, club.meetingId));
+		});
+		const subject = addTableTopicsSpeakerAsTimer(
+			asTimer({
+				id: randomUUID(),
+				newGuest: { name: "Late Larry" },
+				newGuestId: randomUUID(),
+			}),
+		).then(
+			() => null,
+			(e: unknown) => e,
+		);
+		await waitForLockWait('from "meetings"', writer.pid);
+		await writer.commit();
+		expect(String(await subject)).toContain(MEETING_CANCELLED_MESSAGE);
+		expect(await speakers()).toHaveLength(0);
+		expect(
+			await testDb.select().from(guests).where(eq(guests.clubId, club.clubId)),
+		).toHaveLength(0);
+	});
+
+	it("the list carries names and times only, and offers who can be added", async () => {
+		// protects=the Timer's list shows speakers with times and candidates without contact fields, and leaves out a member with a Not-coming plan; fails_when=a contact field is added to the payload or the Not-coming member is offered; no_claim=the roll (next tests) and the route gating
+		const notComing = await addMember(club.clubId, "Nora NotComing");
+		await testDb.insert(meetingAttendancePlan).values({
+			memberId: notComing,
+			meetingId: club.meetingId,
+			status: "not_coming",
+		});
+		const id = await speakerRow(club.meetingId, club.memberId);
+		await recordMeetingTiming(
+			asTimer({ tableTopicsSpeakerId: id, elapsedSeconds: 88 }),
+		);
+		const listed = await listTableTopicsSpeakersForTimer({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+		});
+		expect(listed.speakers).toEqual([
+			{ id, name: "Member User", timing: { elapsedSeconds: 88 } },
+		]);
+		const everything = JSON.stringify(listed);
+		expect(everything).not.toMatch(/@|email|phone/i);
+		const candidates = listed.candidates.members.map((m) => m.name);
+		expect(candidates).toContain("Sam Somebody");
+		expect(candidates).not.toContain("Nora NotComing");
+	});
+
+	it("the minutes load returns the speaker's time with the name, and the cascade removes it", async () => {
+		// protects=a Timer-added speaker's time reaches the minutes and goes with the speaker; fails_when=loadMinutes drops Table Topics rows or the FK stops cascading; no_claim=PDF layout
+		const id = await speakerRow(club.meetingId, club.memberId);
+		await recordMeetingTiming(
+			asTimer({
+				tableTopicsSpeakerId: id,
+				elapsedSeconds: 121,
+				marks: { green: 1, yellow: 1.5, red: 2 },
+			}),
+		);
+		const minutes = await loadMinutes(club.meetingId);
+		const row = minutes.timings?.find((t) => t.tableTopicsSpeakerId === id);
+		expect(row).toMatchObject({
+			slotId: null,
+			roleName: "Table Topics",
+			assigneeName: "Member User",
+			elapsedSeconds: 121,
+			windowMinSeconds: 60,
+			windowMaxSeconds: 120,
+		});
+		await testDb
+			.delete(tableTopicsSpeakers)
+			.where(eq(tableTopicsSpeakers.id, id));
+		expect(await ttTimings()).toHaveLength(0);
 	});
 });

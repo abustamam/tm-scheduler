@@ -44,7 +44,10 @@ import { formatMeetingDate } from "#/lib/format";
 import { MINUTES_RENDER_CAPS } from "#/lib/minutes-render-caps";
 import { SPEAKER_LIMITS } from "#/lib/speaker-limits";
 import { formatElapsedSeconds } from "#/lib/timer-state";
-import { TIMING_VERDICT_LABEL, timingVerdict } from "#/lib/timing-verdict";
+import {
+	TIMING_VERDICT_LABEL,
+	timingVerdictForRow,
+} from "#/lib/timing-verdict";
 import {
 	type AttendanceStatus,
 	type AwardCategory,
@@ -287,7 +290,7 @@ export function buildTimingSection(minutes: {
 				}`
 			: "—";
 		const verdict =
-			TIMING_VERDICT_LABEL[timingVerdict(t.elapsedSeconds, t, "speech")];
+			TIMING_VERDICT_LABEL[timingVerdictForRow(t.elapsedSeconds, t)];
 		// Through the one MEASUREMENT formatter, so this row, the Timer's own
 		// receipt and the minutes screen cannot render the same stored number
 		// three ways. Deliberately NOT `formatTimingClock`, which formats a MARK

@@ -51,7 +51,7 @@
  * phone or email — `loadTmodPanelData` is the precedent. `personal-meeting.integration.test.ts`
  * asserts the absence rather than trusting this comment.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "#/db";
 import {
@@ -354,7 +354,14 @@ export async function loadPublicPersonalMeetingView(args: {
 	const [anyTiming] = await db
 		.select({ slotId: meetingTimings.slotId })
 		.from(meetingTimings)
-		.where(eq(meetingTimings.meetingId, meetingId))
+		// A Table Topics speaker's time (#1696) has no slot, and this duty asks
+		// about the Timer's slot-backed measurements.
+		.where(
+			and(
+				eq(meetingTimings.meetingId, meetingId),
+				isNotNull(meetingTimings.slotId),
+			),
+		)
 		.limit(1);
 
 	// Through the seam, not an inline query: `attendance-plan-logic.ts` is where

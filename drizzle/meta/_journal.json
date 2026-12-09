@@ -953,6 +953,13 @@
       "when": 1796759170611,
       "tag": "0135_quiet_loa",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1796843854773,
+      "tag": "0136_clumsy_maverick",
+      "breakpoints": true
     }
   ]
 }

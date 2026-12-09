@@ -14,7 +14,13 @@
 // sleeps. `elapsedMs` reads `Date.now()` on every render, so moving the system
 // clock and advancing the interval is a real measurement of a real duration,
 // with none of the flake a wall-clock wait brings on a loaded CI box.
-import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	screen,
+	within,
+} from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgendaRow, AgendaSlot } from "#/lib/agenda-runsheet";
@@ -24,9 +30,17 @@ import { renderUnderMemoryRouter } from "#/test/router-harness";
 // `DATABASE_URL is not set` at module load. Mocked at the SERVER-FN boundary —
 // what is faked is the RPC, so everything this file asserts about the payload,
 // the refusals and the receipt is the component's own behaviour.
-vi.mock("#/server/timings", () => ({ recordTiming: vi.fn() }));
+vi.mock("#/server/timings", () => ({
+	recordTiming: vi.fn(),
+	addTableTopicsSpeakerAsTimerFn: vi.fn(),
+	listTableTopicsSpeakersForTimerFn: vi.fn(),
+}));
 
-const { recordTiming } = await import("#/server/timings");
+const {
+	recordTiming,
+	addTableTopicsSpeakerAsTimerFn,
+	listTableTopicsSpeakersForTimerFn,
+} = await import("#/server/timings");
 const { buildTimerSegments, MeetingTimer } = await import("./meeting-timer");
 
 const T0 = new Date("2026-09-15T18:00:00.000Z").getTime();
@@ -161,6 +175,12 @@ async function advance(ms: number) {
 beforeEach(() => {
 	vi.mocked(recordTiming).mockReset();
 	vi.mocked(recordTiming).mockResolvedValue(saved());
+	vi.mocked(addTableTopicsSpeakerAsTimerFn).mockReset();
+	vi.mocked(listTableTopicsSpeakersForTimerFn).mockReset();
+	vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+		speakers: [],
+		candidates: { members: [], guests: [] },
+	});
 });
 
 afterEach(() => {
@@ -915,5 +935,173 @@ describe("StrictMode", () => {
 		await tap(screen.getAllByRole("button", { name: "Start" })[0]);
 		await advance(9_000);
 		expect(screen.getAllByText("0:09").length).toBeGreaterThan(0);
+	});
+});
+
+describe("Table Topics speakers on the Timer (#1696)", () => {
+	const TT_ROW = row({
+		roleLabel: "Table Topics Master",
+		holder: "Tomas",
+		roleKey: "table_topics_master",
+		slotId: "ttm-slot",
+		marks: { green: 1, yellow: 1.5, red: 2 },
+	});
+	const TT_SLOTS = [
+		slot({ id: "ttm-slot", isSpeakerRole: false, category: "leadership" }),
+	];
+	const ANN = { id: "speaker-ann", name: "Ann Speaker", timing: null };
+
+	it("lists the speakers under the Table Topics card and records each against its own id", async () => {
+		// protects=a speaker's clock records with the speaker id (no slotId) and the TT marks; fails_when=the speaker's clock posts a slotId, no subject, or another speaker's id; no_claim=the server's meeting scope
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+			speakers: [ANN],
+			candidates: { members: [], guests: [] },
+		});
+		vi.mocked(recordTiming).mockResolvedValue(
+			saved({
+				slotId: null,
+				tableTopicsSpeakerId: "speaker-ann",
+				roleName: "Table Topics",
+				elapsedSeconds: 151,
+				markGreen: 1,
+				markYellow: 1.5,
+				markRed: 2,
+				windowMinSeconds: 60,
+				windowMaxSeconds: 120,
+			}),
+		);
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		const panel = screen.getByLabelText("Table Topics speakers");
+		expect(within(panel).getByText("Ann Speaker")).toBeTruthy();
+
+		await tap(within(panel).getByRole("button", { name: "Start" }));
+		await advance(151_000);
+		await tap(within(panel).getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+
+		expect(recordTiming).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(recordTiming).mock.calls[0][0]).toEqual({
+			data: {
+				meetingId: RECORDING.meetingId,
+				tableTopicsSpeakerId: "speaker-ann",
+				elapsedSeconds: 151,
+				marks: { green: 1, yellow: 1.5, red: 2 },
+				actorMemberId: RECORDING.actorMemberId,
+			},
+		});
+		// The receipt judges by the stored WINDOW: 151s on 1:00-2:00 is over (2:30 is the last qualifying second).
+		expect(within(panel).getByText(/Over time/)).toBeTruthy();
+	});
+
+	it("adds a club member from the picker, with a client id, then shows them", async () => {
+		// protects=Add speaker posts one member subject with a client-minted uuid and refreshes the list; fails_when=no id is sent (a retry would add twice) or the list is not refreshed; no_claim=the server's cap and gates
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce({
+				speakers: [],
+				candidates: {
+					members: [{ id: "member-ann", name: "Ann Speaker" }],
+					guests: [],
+				},
+			})
+			.mockResolvedValue({
+				speakers: [ANN],
+				candidates: { members: [], guests: [] },
+			});
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({
+			id: "speaker-ann",
+		});
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Add speaker" }));
+		await act(async () => {
+			fireEvent.change(screen.getByLabelText("Member or guest"), {
+				target: { value: "member:member-ann" },
+			});
+		});
+		await tap(screen.getByRole("button", { name: "Add" }));
+		await act(async () => {});
+
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(addTableTopicsSpeakerAsTimerFn).mock.calls[0][0]).toEqual({
+			data: {
+				meetingId: RECORDING.meetingId,
+				id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+				actorMemberId: RECORDING.actorMemberId,
+				memberId: "member-ann",
+			},
+		});
+		const panel = screen.getByLabelText("Table Topics speakers");
+		expect(within(panel).getByText("Ann Speaker")).toBeTruthy();
+	});
+
+	it("adds a new guest by NAME ONLY, with both client ids", async () => {
+		// protects=a new guest posts a trimmed name and newGuestId and nothing else; fails_when=an email/phone field appears or newGuestId is missing; no_claim=server-side strictness
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({
+			id: "speaker-new",
+		});
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Add speaker" }));
+		expect(screen.queryByLabelText(/email|phone/i)).toBeNull();
+		await act(async () => {
+			fireEvent.change(screen.getByLabelText("Or a new guest"), {
+				target: { value: "  Nia New " },
+			});
+		});
+		await tap(screen.getByRole("button", { name: "Add" }));
+		await act(async () => {});
+		const data = (
+			vi.mocked(addTableTopicsSpeakerAsTimerFn).mock.calls[0][0] as {
+				data: Record<string, unknown>;
+			}
+		).data;
+		expect(data.newGuest).toEqual({ name: "Nia New" });
+		expect(data.newGuestId).toMatch(/^[0-9a-f-]{36}$/);
+		expect(data.id).toMatch(/^[0-9a-f-]{36}$/);
+		expect(Object.keys(data).sort()).toEqual([
+			"actorMemberId",
+			"id",
+			"meetingId",
+			"newGuest",
+			"newGuestId",
+		]);
+	});
+
+	it("shows the server's refusal and keeps the form, retrying with the SAME ids", async () => {
+		// protects=a refused add (the 21st) is shown and a retry replays the same ids; fails_when=the error is swallowed or fresh ids are minted per attempt; no_claim=the cap itself
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValue(
+			new Error("This meeting already has 20 Table Topics speakers."),
+		);
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Add speaker" }));
+		await act(async () => {
+			fireEvent.change(screen.getByLabelText("Or a new guest"), {
+				target: { value: "Nia" },
+			});
+		});
+		await tap(screen.getByRole("button", { name: "Add" }));
+		await act(async () => {});
+		expect(screen.getByText(/already has 20/)).toBeTruthy();
+		await tap(screen.getByRole("button", { name: "Add" }));
+		await act(async () => {});
+		const [a, b] = vi
+			.mocked(addTableTopicsSpeakerAsTimerFn)
+			.mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data);
+		expect(b.id).toBe(a.id);
+		expect(b.newGuestId).toBe(a.newGuestId);
+	});
+
+	it("is hidden, and never fetched, when the viewer cannot record", async () => {
+		// protects=a viewer with no capability sees no speakers list and triggers no list call; fails_when=the panel renders or the list fn is called for !canRecord; no_claim=server-side refusal for a hand-made call
+		await mount([TT_ROW], LIMITS, {
+			slots: TT_SLOTS,
+			recording: { ...RECORDING, canRecord: false },
+		});
+		await act(async () => {});
+		expect(screen.queryByLabelText("Table Topics speakers")).toBeNull();
+		expect(screen.queryByRole("button", { name: "Add speaker" })).toBeNull();
+		expect(listTableTopicsSpeakersForTimerFn).not.toHaveBeenCalled();
 	});
 });

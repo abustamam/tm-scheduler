@@ -225,8 +225,10 @@ describe("the writer runs every gate, in this order", () => {
 		// A unique index alone only proves an insert FAILS; naming `slot_id` as
 		// the conflict target is what makes a second recording an UPDATE rather
 		// than an error the Timer cannot get past.
+		// Each subject has its own plain unique index (#1696), and the target is
+		// chosen by which subject is being written.
 		expect(writerBody()).toMatch(
-			/onConflictDoUpdate\(\{[\s\S]{0,80}target: meetingTimings\.slotId/,
+			/onConflictDoUpdate\(\{[\s\S]{0,120}meetingTimings\.slotId[\s\S]{0,60}meetingTimings\.tableTopicsSpeakerId/,
 		);
 	});
 
@@ -262,10 +264,14 @@ describe("the server-fn module is a wrapper and nothing else", () => {
 		}
 	});
 
-	it("requires a slot id, so a subject-less request never reaches the writer", () => {
-		expect(FN_SOURCE).toMatch(/slotId: uuid,/);
-		expect(FN_SOURCE).not.toMatch(/slotId: uuid\.optional\(\)/);
+	it("requires EXACTLY ONE subject, so a subject-less request never reaches the writer", () => {
+		// Both subjects are optional in the schema and the validator then insists
+		// on exactly one; `nullable` would let a literal null through as "present".
+		expect(FN_SOURCE).toMatch(/slotId: uuid\.optional\(\),/);
+		expect(FN_SOURCE).toMatch(/tableTopicsSpeakerId: uuid\.optional\(\),/);
 		expect(FN_SOURCE).not.toMatch(/slotId: uuid\.nullable\(\)/);
+		expect(FN_SOURCE).not.toMatch(/tableTopicsSpeakerId: uuid\.nullable\(\)/);
+		expect(FN_SOURCE).toContain("oneSubject(data)");
 	});
 
 	it("bounds the duration at BOTH ends before it reaches the column", () => {
@@ -285,5 +291,72 @@ describe("the server-fn module is a wrapper and nothing else", () => {
 		// byte-identical across the deploy while the server enforces the new verb
 		// with a 405 the router surfaces as a blank page (#504).
 		expect(FN_SOURCE).toContain('createServerFn({ method: "POST" })');
+	});
+});
+
+/**
+ * The two Table Topics fns the Timer reaches (#1696): add a speaker, list them.
+ * Both are session-less, and the add one can mint a guest row, so the gate is
+ * the SAME ladder and it is shared, not copied.
+ */
+describe("the Table Topics add and list fns run the timing gates", () => {
+	function bodyOf(name: string): string {
+		const start = LOGIC_SOURCE.indexOf(`export async function ${name}`);
+		expect(start, `${name} must exist`).toBeGreaterThan(-1);
+		const end = LOGIC_SOURCE.indexOf("\nexport ", start + 1);
+		const body = LOGIC_SOURCE.slice(start, end === -1 ? undefined : end);
+		expect(body.length).toBeGreaterThan(200);
+		return body;
+	}
+
+	it("the shared admission runs archive, window, THEN the actor ladder", () => {
+		// protects=the shared admission's order: archive, then the meeting window, then who may act; fails_when=the actor ladder moves ahead of the archive or window gate, or either gate is dropped; no_claim=the gates' own behaviour (timings.integration.test.ts)
+		const body = bodyOf("admitTableTopicsTimer");
+		const archive = body.indexOf("assertClubNotArchived(meeting.clubId)");
+		const cancelled = body.search(WINDOW_CALL);
+		const actor = body.indexOf("resolveTimingActor({");
+		expect(archive).toBeGreaterThan(-1);
+		expect(archive).toBeLessThan(cancelled);
+		expect(cancelled).toBeLessThan(actor);
+	});
+
+	it.each([
+		"addTableTopicsSpeakerAsTimer",
+		"listTableTopicsSpeakersForTimer",
+	])("%s admits through the shared gate before touching a row", (name) => {
+		// protects=both Timer Table Topics fns call the shared admission before any db or tx read; fails_when=a query is added ahead of the admitTableTopicsTimer call; no_claim=what the admission refuses
+		const body = bodyOf(name);
+		const gate = body.indexOf("admitTableTopicsTimer(");
+		expect(gate).toBeGreaterThan(-1);
+		// Nothing is read or written before the gate.
+		const firstQuery = body.search(/\bdb\b|\btx\b/);
+		expect(firstQuery).toBeGreaterThan(gate);
+	});
+
+	it("the add fn bounds what it can mint, in the writer", () => {
+		// protects=the add fn's source keeps the cap, the row lock, the id check before the cap, and the name-only guest rebuild; fails_when=any of those is removed or the id check moves after the cap; no_claim=behaviour under concurrency (timings.integration.test.ts)
+		const body = bodyOf("addTableTopicsSpeakerAsTimer");
+		expect(body).toContain("MAX_TABLE_TOPICS_SPEAKERS");
+		expect(body).toContain('.for("update")');
+		// Replay BEFORE cap, so a replay at capacity succeeds and mints nothing.
+		expect(body.indexOf("existing.meetingId !== meeting.id")).toBeGreaterThan(
+			-1,
+		);
+		expect(body.indexOf("if (existing)")).toBeLessThan(
+			body.indexOf("TABLE_TOPICS_CAP_MESSAGE"),
+		);
+		// A new guest is rebuilt from its NAME alone.
+		expect(body).toContain("newGuest: { name: input.newGuest.name }");
+	});
+
+	it("the server fns delegate, and a new guest schema is strict and name-only", () => {
+		// protects=the server fns delegate to the logic fns with the claimed actor and the new-guest schema stays strict, name-only and bounded by SPEAKER_NAME_MAX; fails_when=a contact field is added to the schema or .strict() is dropped; no_claim=the logic fns' behaviour
+		expect(FN_SOURCE).toContain("addTableTopicsSpeakerAsTimer({");
+		expect(FN_SOURCE).toContain("listTableTopicsSpeakersForTimer({");
+		expect(FN_SOURCE).toContain("claimedActorMemberId: data.actorMemberId");
+		expect(FN_SOURCE).toMatch(
+			/newGuest: z\s*\.object\(\{ name: z\.string\(\)\.trim\(\)\.min\(1\)\.max\(SPEAKER_NAME_MAX\) \}\)\s*\.strict\(\)/,
+		);
+		expect(FN_SOURCE).not.toMatch(/email|phone/i);
 	});
 });

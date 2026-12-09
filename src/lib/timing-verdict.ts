@@ -24,6 +24,7 @@
  * stated in exactly one place in this repo (`TIMING_GRACE_MINUTES`) and this
  * module never restates it.
  */
+import { tableTopicsLastQualifyingSeconds } from "./table-topics-limits";
 import { qualifyingWindow } from "./timing-window";
 
 /**
@@ -41,26 +42,59 @@ export interface StoredTimingMarks {
 	markRed: number | null;
 }
 
+/** A Table Topics row's stored window, in SECONDS (#1696): the club's
+ *  qualifying window copied onto the row when it was measured. */
+export interface StoredTableTopicsWindow {
+	windowMinSeconds: number | null;
+	windowMaxSeconds: number | null;
+}
+
 /**
  * The verdict for a stored measurement.
  *
- * `kind` is a ONE-MEMBER union today, which is the point rather than an
- * oversight: only prepared speeches and evaluations are recordable
- * (`timeable-roles.ts`), so only the speech rule applies — and requiring the
- * argument means a future Table Topics verdict has to add its own member and
- * its own rule rather than silently inheriting this one. That inheritance is
- * the two-walls failure `agenda-template-slides.ts` records.
+ * `kind` is REQUIRED, and each member carries its own rule, so a new kind has
+ * to state its own rule rather than silently inheriting another's (the
+ * two-walls failure `agenda-template-slides.ts` records).
  *
- * The window is INCLUSIVE at both ends: "a speech qualifies from 0:30 before
- * green THROUGH 0:30 after red" (#357), so exactly 4:30 and exactly 7:30 both
- * count, and `qualifyingWindow`'s own bounds are the ones being compared.
+ * - `"speech"`: the window is the marks' green/red with 0:30 grace either side,
+ *   INCLUSIVE at both ends (#357), so exactly 4:30 and 7:30 both count.
+ * - `"tableTopics"` (#1696, maintainer decision 2026-12-09): a response
+ *   qualifies from the CLUB's minimum exactly (no lower grace) to its maximum
+ *   plus the 30 s upper grace (`tableTopicsLastQualifyingSeconds`, the same
+ *   derivation the live clock reads), INCLUSIVE at both ends: on a 1:00-2:00
+ *   window 2:30 qualifies and 2:31 is over. Both bounds null is "unknown"; a
+ *   half-stated window is unknown too, never half-judged.
  */
 export function timingVerdict(
 	elapsedSeconds: number,
 	marks: StoredTimingMarks,
 	kind: "speech",
+): TimingVerdict;
+export function timingVerdict(
+	elapsedSeconds: number,
+	window: StoredTableTopicsWindow,
+	kind: "tableTopics",
+): TimingVerdict;
+export function timingVerdict(
+	elapsedSeconds: number,
+	stored: StoredTimingMarks | StoredTableTopicsWindow,
+	kind: "speech" | "tableTopics",
 ): TimingVerdict {
-	void kind;
+	if (kind === "tableTopics") {
+		const w = stored as StoredTableTopicsWindow;
+		if (w.windowMinSeconds === null || w.windowMaxSeconds === null) {
+			return "unknown";
+		}
+		if (elapsedSeconds < w.windowMinSeconds) return "under";
+		if (
+			elapsedSeconds >
+			tableTopicsLastQualifyingSeconds({ maxSeconds: w.windowMaxSeconds })
+		) {
+			return "over";
+		}
+		return "qualified";
+	}
+	const marks = stored as StoredTimingMarks;
 	// `qualifyingWindow` is null unless BOTH edges are set — `speechWindow`'s
 	// rule, shared with the printed agenda — so a half-stated trio is unknown
 	// here rather than half-judged.
@@ -70,6 +104,41 @@ export function timingVerdict(
 	if (minutes < window.fromMinutes) return "under";
 	if (minutes > window.toMinutes) return "over";
 	return "qualified";
+}
+
+/** A stored timing as the three callers hold it (the timer receipt, the minutes
+ *  screen, the minutes PDF): either a slot row with marks or a Table Topics row
+ *  with a window. The window fields are optional because an offline snapshot
+ *  from an earlier deploy has none. */
+export interface StoredTimingRow {
+	markGreen: number | null;
+	markRed: number | null;
+	tableTopicsSpeakerId?: string | null;
+	windowMinSeconds?: number | null;
+	windowMaxSeconds?: number | null;
+}
+
+/**
+ * The verdict for a stored row, picking the kind FROM THE ROW (#1696): a row
+ * with a Table Topics speaker is judged against its stored window, anything
+ * else by the speech rule. One decision in one place, so the receipt, the
+ * minutes screen and the PDF cannot pick differently.
+ */
+export function timingVerdictForRow(
+	elapsedSeconds: number,
+	row: StoredTimingRow,
+): TimingVerdict {
+	if (row.tableTopicsSpeakerId != null) {
+		return timingVerdict(
+			elapsedSeconds,
+			{
+				windowMinSeconds: row.windowMinSeconds ?? null,
+				windowMaxSeconds: row.windowMaxSeconds ?? null,
+			},
+			"tableTopics",
+		);
+	}
+	return timingVerdict(elapsedSeconds, row, "speech");
 }
 
 /** What the verdict says on a printed record. Sentence case, because these land

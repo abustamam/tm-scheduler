@@ -163,5 +163,6 @@ export const MEETING_WRITE_GATES: Readonly<Record<string, MeetingWriteClass>> =
 		"src/server/meeting-agenda-edit-logic.ts#resolveAgendaDraft": "plan",
 		"src/server/minutes.ts#assertMinutesMeetingRecordable": "record",
 		"src/server/role-feedback-logic.ts#admitNote": "record",
+		"src/server/timings-logic.ts#admitTableTopicsTimer": "record",
 		"src/server/voting-logic.ts#assertVoteMeetingAccepts": "plan",
 	};
