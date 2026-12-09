@@ -606,8 +606,8 @@ describe("table topics limits wiring (#443)", () => {
 describe("one Table Topics disqualification point (#1258)", () => {
 	// A segment is disqualified strictly after red + 0:30, and the Table Topics
 	// cap's own arithmetic lives in `table-topics-limits.ts` alone. The clock
-	// (`timerSignal`) and the printed "N+ disqualified" both read
-	// `tableTopicsLastQualifyingSeconds`; a surface that does its own sum on a
+	// (`timerSignal`), the stored verdict (`timing-verdict.ts`) and the printed
+	// "N+ disqualified" all read `tableTopicsLastQualifyingSeconds`; a surface that does its own sum on a
 	// cap, in either operand order, is the second rule this guards against.
 	// SCOPE, stated plainly: it recognises a cap by NAME (an identifier ending
 	// `Max`/`Cap`/`Limit` + `Seconds`/`Minutes`). A cap renamed to something
@@ -632,6 +632,7 @@ describe("one Table Topics disqualification point (#1258)", () => {
 		expect(readers("TABLE_TOPICS_GRACE_SECONDS")).toEqual([]);
 		expect(readers("tableTopicsLastQualifyingSeconds")).toEqual([
 			"src/lib/timer-signal.ts",
+			"src/lib/timing-verdict.ts",
 		]);
 		expect(readers("tableTopicsDqSeconds")).toEqual([]);
 	});
