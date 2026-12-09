@@ -44,6 +44,7 @@ import {
 	TABLE_TOPICS_ROLE_KEY,
 	type TableTopicsLimits,
 } from "#/lib/table-topics-limits";
+import { SPEAKER_NAME_MAX } from "#/lib/table-topics-timer-speakers";
 import { isTimeableRole } from "#/lib/timeable-roles";
 import {
 	elapsedSeconds,
@@ -129,10 +130,6 @@ export function buildTimerSegments(
 /** A clock that may be about a Table Topics speaker rather than an agenda slot
  *  (#1696). Still a `TimerSegment` to `SegmentClock`. */
 type SpeakerAwareSegment = TimerSegment & { tableTopicsSpeakerId?: string };
-
-/** The most Table Topics speakers a meeting carries; the server's own bound,
- *  restated only to say so in the UI. */
-const SPEAKER_NAME_MAX = 80;
 
 export type MeetingTimerProps = {
 	/** The meeting's date line, for the page's eyebrow. */

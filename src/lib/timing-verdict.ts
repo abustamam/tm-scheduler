@@ -24,6 +24,7 @@
  * stated in exactly one place in this repo (`TIMING_GRACE_MINUTES`) and this
  * module never restates it.
  */
+import { tableTopicsLastQualifyingSeconds } from "./table-topics-limits";
 import { qualifyingWindow } from "./timing-window";
 
 /**
@@ -57,10 +58,12 @@ export interface StoredTableTopicsWindow {
  *
  * - `"speech"`: the window is the marks' green/red with 0:30 grace either side,
  *   INCLUSIVE at both ends (#357), so exactly 4:30 and 7:30 both count.
- * - `"tableTopics"` (#1696): a response qualifies inside the CLUB's window,
- *   which is stated in seconds and has no grace — what the timer card already
- *   shows ("Qualifies 0:30-2:30"). INCLUSIVE at both ends. Both bounds null is
- *   "unknown"; a half-stated window is unknown too, never half-judged.
+ * - `"tableTopics"` (#1696, maintainer decision 2026-12-09): a response
+ *   qualifies from the CLUB's minimum exactly (no lower grace) to its maximum
+ *   plus the 30 s upper grace (`tableTopicsLastQualifyingSeconds`, the same
+ *   derivation the live clock reads), INCLUSIVE at both ends: on a 1:00-2:00
+ *   window 2:30 qualifies and 2:31 is over. Both bounds null is "unknown"; a
+ *   half-stated window is unknown too, never half-judged.
  */
 export function timingVerdict(
 	elapsedSeconds: number,
@@ -83,7 +86,12 @@ export function timingVerdict(
 			return "unknown";
 		}
 		if (elapsedSeconds < w.windowMinSeconds) return "under";
-		if (elapsedSeconds > w.windowMaxSeconds) return "over";
+		if (
+			elapsedSeconds >
+			tableTopicsLastQualifyingSeconds({ maxSeconds: w.windowMaxSeconds })
+		) {
+			return "over";
+		}
 		return "qualified";
 	}
 	const marks = stored as StoredTimingMarks;

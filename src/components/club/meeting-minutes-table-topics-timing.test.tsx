@@ -87,12 +87,12 @@ afterEach(() => cleanup());
 
 describe("Table Topics rows in the Timing section", () => {
 	it("labels the row with the speaker and judges it by the stored window", () => {
-		// protects=the screen reads "Table Topics: <name>" and the verdict from the row's window at 59/60/120/121s; fails_when=the row is judged as a speech (no marks -> "No window set"); no_claim=the PDF (minutes-pdf-logic.test.ts)
+		// protects=the screen reads "Table Topics: <name>" and the verdict from the row's window at 59/60/150/151s (no lower grace, 30 s upper grace); fails_when=the row is judged as a speech (no marks -> "No window set"); no_claim=the PDF (minutes-pdf-logic.test.ts)
 		renderCard([
 			ttTiming({ tableTopicsSpeakerId: "a", elapsedSeconds: 59 }),
 			ttTiming({ tableTopicsSpeakerId: "b", elapsedSeconds: 60 }),
-			ttTiming({ tableTopicsSpeakerId: "c", elapsedSeconds: 120 }),
-			ttTiming({ tableTopicsSpeakerId: "d", elapsedSeconds: 121 }),
+			ttTiming({ tableTopicsSpeakerId: "c", elapsedSeconds: 150 }),
+			ttTiming({ tableTopicsSpeakerId: "d", elapsedSeconds: 151 }),
 		]);
 		expect(screen.getAllByText("Table Topics:")).toHaveLength(4);
 		expect(screen.getAllByText("Ann Speaker")).toHaveLength(4);

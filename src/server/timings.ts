@@ -16,6 +16,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { SPEAKER_NAME_MAX } from "#/lib/table-topics-timer-speakers";
 import {
 	addTableTopicsSpeakerAsTimer,
 	listTableTopicsSpeakersForTimer,
@@ -108,7 +109,7 @@ const addSpeakerSchema = z
 		/** NAME ONLY. `.strict()` so an email or phone sent by a hand-made request
 		 *  is rejected rather than silently dropped. */
 		newGuest: z
-			.object({ name: z.string().trim().min(1).max(80) })
+			.object({ name: z.string().trim().min(1).max(SPEAKER_NAME_MAX) })
 			.strict()
 			.optional(),
 		newGuestId: uuid.optional(),

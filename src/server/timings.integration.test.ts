@@ -18,13 +18,14 @@
  *     bunx vitest run src/server/timings.integration.test.ts
  */
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	activityLog,
 	clubs,
 	guests,
 	meetingAttendance,
+	meetingAttendancePlan,
 	meetings,
 	meetingTimings,
 	members,
@@ -77,13 +78,14 @@ const { collapseMemberships } = await import("./membership-collapse-logic");
 const {
 	addTableTopicsSpeakerAsTimer,
 	listTableTopicsSpeakersForTimer,
-	MAX_TABLE_TOPICS_SPEAKERS,
 	MEETING_CANCELLED_MESSAGE,
 	recordMeetingTiming,
-	TABLE_TOPICS_CAP_MESSAGE,
 	TIMING_NOT_PERMITTED_MESSAGE,
 	TIMING_OVERWRITE_MESSAGE,
 } = await import("./timings-logic");
+const { MAX_TABLE_TOPICS_SPEAKERS, TABLE_TOPICS_CAP_MESSAGE } = await import(
+	"#/lib/table-topics-timer-speakers"
+);
 const { createGuestRecord } = await import("./guests-logic");
 const { loadMinutes } = await import("./minutes-logic");
 
@@ -1288,7 +1290,7 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 	});
 
 	it("a replay of the same id and newGuestId adds no second speaker and no second guest", async () => {
-		// protects=a lost-ack retry is a no-op, including at capacity; fails_when=the replay check moves after the cap or after the guest is minted; no_claim=offline queue replay
+		// protects=a lost-ack retry through the Timer's add returns the same speaker and leaves exactly one speaker row and one guest row; fails_when=the replay check is dropped (a second speaker row appears, or the second call throws on the duplicate id); no_claim=at capacity (the 21st-speaker test) and an id from another meeting (the next test)
 		const input = asTimer({
 			id: randomUUID(),
 			newGuest: { name: "Rae Replay" },
@@ -1383,8 +1385,118 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 		expect(await speakers()).toHaveLength(MAX_TABLE_TOPICS_SPEAKERS);
 	});
 
+	it("an id that is a speaker on ANOTHER meeting is refused before a guest is minted", async () => {
+		// protects=a client id already used on another meeting cannot be paired with a fresh newGuestId to mint guests past the cap; fails_when=the id check is scoped to this meeting again (the guest row is created, then the speaker insert conflicts silently); no_claim=a replay on this meeting (the test above)
+		const other = await seedClub();
+		otherClubs.push(other);
+		const foreignId = await speakerRow(other.meetingId, null);
+		const countGuests = async () => {
+			const { rows } = await testDb.execute(
+				sql`select (select count(*) from guests where club_id = ${club.clubId})::int as g, (select count(*) from people where name = 'Mallory Minted')::int as p`,
+			);
+			return `${rows[0]?.g}/${rows[0]?.p}`;
+		};
+		const before = await countGuests();
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({
+					id: foreignId,
+					newGuest: { name: "Mallory Minted" },
+					newGuestId: randomUUID(),
+				}),
+			),
+		).rejects.toThrow(/already in use/);
+		expect(await countGuests()).toBe(before);
+		expect(await speakers()).toHaveLength(0);
+	});
+
+	it("a member marked Absent on the roll with no Not-coming plan is offered and can be added by the Timer", async () => {
+		// protects=the session-less Timer does not reveal the roll: an Absent mark neither hides a candidate nor refuses an add (#1257); fails_when=the Timer path goes back to the roll-aware check (listUnavailableWithNames / isMemberUnavailable); no_claim=the officer path (next test)
+		const absent = await addMember(club.clubId, "Abe Absent");
+		await testDb.insert(meetingAttendance).values({
+			meetingId: club.meetingId,
+			memberId: absent,
+			status: "absent",
+		});
+		const listed = await listTableTopicsSpeakersForTimer({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+		});
+		expect(listed.candidates.members.map((m) => m.name)).toContain(
+			"Abe Absent",
+		);
+		const id = randomUUID();
+		await expect(
+			addTableTopicsSpeakerAsTimer(asTimer({ id, memberId: absent })),
+		).resolves.toEqual({ id });
+	});
+
+	it("the Timer refuses a member with a Not-coming plan, and the officer path still refuses the Absent member", async () => {
+		// protects=the plan-only check still refuses a Not-coming member on the Timer path, while the roll-aware core keeps refusing an Absent member for the officer-gated callers; fails_when=the Timer's refuseUnavailableBy is dropped, or the core's default stops being roll-aware; no_claim=the officer fn's own gate (minutes.integration.test.ts)
+		const notComing = await addMember(club.clubId, "Nina NotComing");
+		await testDb.insert(meetingAttendancePlan).values({
+			memberId: notComing,
+			meetingId: club.meetingId,
+			status: "not_coming",
+		});
+		await expect(
+			addTableTopicsSpeakerAsTimer(
+				asTimer({ id: randomUUID(), memberId: notComing }),
+			),
+		).rejects.toThrow(/not available for this meeting/);
+
+		const absent = await addMember(club.clubId, "Olga Absent");
+		await testDb.insert(meetingAttendance).values({
+			meetingId: club.meetingId,
+			memberId: absent,
+			status: "absent",
+		});
+		const { addTableTopicsSpeaker } = await import("./minutes-logic");
+		await expect(
+			addTableTopicsSpeaker({
+				meetingId: club.meetingId,
+				id: randomUUID(),
+				memberId: absent,
+			}),
+		).rejects.toThrow(/not available for this meeting/);
+		expect(await speakers()).toHaveLength(0);
+	});
+
+	it("a status change committed after the pre-check but before the lock writes nothing", async () => {
+		// protects=the meeting status is re-read under the FOR UPDATE, so a cancel that lands between the pre-check and the lock stops the add and mints no guest; fails_when=the status gate under the lock is removed; no_claim=the archive re-check
+		const writer = await openBlockingTx(async (tx) => {
+			await tx
+				.update(meetings)
+				.set({ status: "cancelled" })
+				.where(eq(meetings.id, club.meetingId));
+		});
+		const subject = addTableTopicsSpeakerAsTimer(
+			asTimer({
+				id: randomUUID(),
+				newGuest: { name: "Late Larry" },
+				newGuestId: randomUUID(),
+			}),
+		).then(
+			() => null,
+			(e: unknown) => e,
+		);
+		await waitForLockWait('from "meetings"', writer.pid);
+		await writer.commit();
+		expect(String(await subject)).toContain(MEETING_CANCELLED_MESSAGE);
+		expect(await speakers()).toHaveLength(0);
+		expect(
+			await testDb.select().from(guests).where(eq(guests.clubId, club.clubId)),
+		).toHaveLength(0);
+	});
+
 	it("the list carries names and times only, and offers who can be added", async () => {
-		// protects=the Timer's list shows speakers with times and candidates without contact fields; fails_when=a contact field is added to the payload, or an unavailable member is offered; no_claim=the route gating
+		// protects=the Timer's list shows speakers with times and candidates without contact fields, and leaves out a member with a Not-coming plan; fails_when=a contact field is added to the payload or the Not-coming member is offered; no_claim=the roll (next tests) and the route gating
+		const notComing = await addMember(club.clubId, "Nora NotComing");
+		await testDb.insert(meetingAttendancePlan).values({
+			memberId: notComing,
+			meetingId: club.meetingId,
+			status: "not_coming",
+		});
 		const id = await speakerRow(club.meetingId, club.memberId);
 		await recordMeetingTiming(
 			asTimer({ tableTopicsSpeakerId: id, elapsedSeconds: 88 }),
@@ -1398,9 +1510,9 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 		]);
 		const everything = JSON.stringify(listed);
 		expect(everything).not.toMatch(/@|email|phone/i);
-		expect(listed.candidates.members.map((m) => m.name)).toContain(
-			"Sam Somebody",
-		);
+		const candidates = listed.candidates.members.map((m) => m.name);
+		expect(candidates).toContain("Sam Somebody");
+		expect(candidates).not.toContain("Nora NotComing");
 	});
 
 	it("the minutes load returns the speaker's time with the name, and the cascade removes it", async () => {

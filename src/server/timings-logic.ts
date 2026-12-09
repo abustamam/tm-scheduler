@@ -82,9 +82,13 @@ import {
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
 import { findTimerSlot, findTmodSlot } from "#/lib/meeting-roles";
 import { resolveTableTopicsLimits } from "#/lib/table-topics-limits";
+import {
+	MAX_TABLE_TOPICS_SPEAKERS,
+	TABLE_TOPICS_CAP_MESSAGE,
+} from "#/lib/table-topics-timer-speakers";
 import { isTimeableRole, TimingNotRecordableError } from "#/lib/timeable-roles";
 import { logActivity } from "./activity";
-import { listUnavailableWithNames } from "./attendance-plan-logic";
+import { listNotComingWithNames } from "./attendance-plan-logic";
 import {
 	assertClubNotArchived,
 	getSessionUser,
@@ -304,12 +308,6 @@ export interface RecordedTiming {
 /** The name a Table Topics timing is recorded under, where a slot's role name
  *  would otherwise go. */
 export const TABLE_TOPICS_TIMING_LABEL = "Table Topics";
-
-/** A meeting may carry at most this many Table Topics speakers through the
- *  Timer. Bounds what a claimed (honour-system) identity can mint. */
-export const MAX_TABLE_TOPICS_SPEAKERS = 20;
-
-export const TABLE_TOPICS_CAP_MESSAGE = `This meeting already has ${MAX_TABLE_TOPICS_SPEAKERS} Table Topics speakers.`;
 
 /**
  * Record (or correct) one measured time.
@@ -607,12 +605,6 @@ export async function addTableTopicsSpeakerAsTimer(
 	input: AddTimerSpeakerInput,
 ): Promise<{ id: string }> {
 	const { meeting } = await admitTableTopicsTimer(input);
-	// Already refused inside `admitTableTopicsTimer`; named again here because
-	// the meeting-writers guard reads a refusal in the refuser's OWN body (the
-	// helper is not a registered wrapper) and this is the writer's entry point.
-	assertMeetingAccepts(meeting.status, "record", {
-		messages: { cancelled: MEETING_CANCELLED_MESSAGE },
-	});
 	const subjects = [
 		input.memberId ? 1 : 0,
 		input.guestId ? 1 : 0,
@@ -626,23 +618,37 @@ export async function addTableTopicsSpeakerAsTimer(
 	}
 
 	return db.transaction(async (tx) => {
-		await tx
-			.select({ id: meetings.id })
+		// The gates again, UNDER the lock: a cancel or complete committed between
+		// `admitTableTopicsTimer` and here must write nothing.
+		const [locked] = await tx
+			.select({ status: meetings.status, clubId: meetings.clubId })
 			.from(meetings)
 			.where(eq(meetings.id, meeting.id))
 			.for("update");
+		if (!locked) throw new Error("Meeting not found.");
+		await assertClubNotArchived(locked.clubId, tx);
+		assertMeetingAccepts(locked.status, "record", {
+			messages: { cancelled: MEETING_CANCELLED_MESSAGE },
+		});
 
+		// The client id by ITSELF, on any meeting. A replay on THIS meeting returns
+		// the row; an id that belongs to ANOTHER meeting is refused before anything
+		// is written, or the speaker insert would conflict silently while a guest
+		// row had already been minted, past the cap (#1696).
 		const [existing] = await tx
-			.select({ id: tableTopicsSpeakers.id })
+			.select({
+				id: tableTopicsSpeakers.id,
+				meetingId: tableTopicsSpeakers.meetingId,
+			})
 			.from(tableTopicsSpeakers)
-			.where(
-				and(
-					eq(tableTopicsSpeakers.id, input.id),
-					eq(tableTopicsSpeakers.meetingId, meeting.id),
-				),
-			)
+			.where(eq(tableTopicsSpeakers.id, input.id))
 			.limit(1);
-		if (existing) return { id: existing.id };
+		if (existing) {
+			if (existing.meetingId !== meeting.id) {
+				throw new Error("That speaker id is already in use.");
+			}
+			return { id: existing.id };
+		}
 
 		const [{ n }] = await tx
 			.select({ n: sql<number>`count(*)::int` })
@@ -678,6 +684,8 @@ export async function addTableTopicsSpeakerAsTimer(
 				// caller put on the object stops here.
 				...(input.newGuest ? { newGuest: { name: input.newGuest.name } } : {}),
 				newGuestId: input.newGuestId,
+				// Session-less: the plan alone, never the roll (#1257).
+				refuseUnavailableBy: "plan",
 			},
 			tx,
 		);
@@ -725,7 +733,7 @@ export async function listTableTopicsSpeakersForTimer(args: {
 		.orderBy(asc(tableTopicsSpeakers.sortOrder), asc(tableTopicsSpeakers.id));
 
 	const unavailable = new Set(
-		(await listUnavailableWithNames(db, meeting.id)).map((m) => m.id),
+		(await listNotComingWithNames(db, meeting.id)).map((m) => m.id),
 	);
 	const memberRows = await db
 		.select({ id: members.id, name: members.name })

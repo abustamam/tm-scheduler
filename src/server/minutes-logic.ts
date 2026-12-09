@@ -39,6 +39,7 @@ import { writeInKey, writeInNameSchema } from "#/lib/write-in-limits";
 import type { MinutesActionItems } from "./action-items-logic";
 import { loadActionItemsForMinutes } from "./action-items-logic";
 import {
+	isMemberNotComing,
 	isMemberUnavailable,
 	lockMemberAttendance,
 } from "./attendance-plan-logic";
@@ -1171,6 +1172,14 @@ export async function addTableTopicsSpeaker(
 		guestId?: string | null;
 		newGuest?: NewGuestInput;
 		topic?: string | null;
+		/**
+		 * Which "cannot take part" check a MEMBER add refuses by. `"roll"` (the
+		 * default) is `isMemberUnavailable`: a Not-coming plan OR an Absent roll
+		 * mark, for the officer-gated callers. `"plan"` is `isMemberNotComing`,
+		 * the plan alone, for a session-less caller (the Timer, #1696), which
+		 * must not learn the roll through a refusal (#1257).
+		 */
+		refuseUnavailableBy?: "roll" | "plan";
 	},
 	tx?: DbOrTx,
 ): Promise<{ id: string }> {
@@ -1199,8 +1208,12 @@ export async function addTableTopicsSpeaker(
 			}
 			// Insert path only: the same rule the pickers hide by (#1257), so a stale
 			// tab or a queued offline add cannot add an unavailable member.
+			const cannotTakePart =
+				input.refuseUnavailableBy === "plan"
+					? isMemberNotComing
+					: isMemberUnavailable;
 			if (
-				await isMemberUnavailable(conn, {
+				await cannotTakePart(conn, {
 					memberId: input.memberId,
 					meetingId: input.meetingId,
 				})

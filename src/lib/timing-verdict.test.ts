@@ -125,16 +125,18 @@ describe("TIMING_VERDICT_LABEL", () => {
 describe("a Table Topics answer against the club's window (#1696)", () => {
 	const WINDOW = { windowMinSeconds: 60, windowMaxSeconds: 120 };
 
-	it("qualifies AT the minimum and AT the maximum", () => {
-		// protects=both ends of the club window are inclusive; fails_when=< or > becomes <= or >= at either end; no_claim=the speech rule's 0:30 grace
+	it("has no lower grace: 59 is under, 60 qualifies", () => {
+		// protects=the minimum is the window min exactly (maintainer decision 2026-12-09); fails_when=a lower grace is applied or the min comparison becomes <=; no_claim=the upper bound
+		expect(timingVerdict(59, WINDOW, "tableTopics")).toBe("under");
 		expect(timingVerdict(60, WINDOW, "tableTopics")).toBe("qualified");
-		expect(timingVerdict(120, WINDOW, "tableTopics")).toBe("qualified");
 	});
 
-	it("is under one second below the minimum and over one second above the maximum", () => {
-		// protects=the one-second-either-side boundary; fails_when=a grace is applied to the window; no_claim=rounding of a fractional measurement
-		expect(timingVerdict(59, WINDOW, "tableTopics")).toBe("under");
-		expect(timingVerdict(121, WINDOW, "tableTopics")).toBe("over");
+	it("has the 30 s upper grace: 150 qualifies, 151 is over", () => {
+		// protects=the stored verdict agrees with the live clock's tableTopicsLastQualifyingSeconds; fails_when=the grace is dropped (121 over) or widened, or > becomes >=; no_claim=the lower bound
+		expect(timingVerdict(120, WINDOW, "tableTopics")).toBe("qualified");
+		expect(timingVerdict(121, WINDOW, "tableTopics")).toBe("qualified");
+		expect(timingVerdict(150, WINDOW, "tableTopics")).toBe("qualified");
+		expect(timingVerdict(151, WINDOW, "tableTopics")).toBe("over");
 	});
 
 	it("is unknown with no window, and with a half-stated one", () => {
@@ -167,7 +169,8 @@ describe("timingVerdictForRow picks the kind from the row", () => {
 			windowMaxSeconds: 120,
 		};
 		expect(timingVerdictForRow(120, tt)).toBe("qualified");
-		expect(timingVerdictForRow(121, tt)).toBe("over");
+		expect(timingVerdictForRow(150, tt)).toBe("qualified");
+		expect(timingVerdictForRow(151, tt)).toBe("over");
 		const slotRow = { tableTopicsSpeakerId: null, markGreen: 5, markRed: 7 };
 		expect(timingVerdictForRow(450, slotRow)).toBe("qualified");
 		expect(timingVerdictForRow(451, slotRow)).toBe("over");

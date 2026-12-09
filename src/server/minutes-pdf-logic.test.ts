@@ -210,7 +210,7 @@ describe("buildTimingSection (#730)", () => {
 	});
 
 	it("labels a Table Topics speaker's row and judges it by its stored window", () => {
-		// protects=the PDF prints "Table Topics: <name>" with the verdict from the row's window (1:00-2:00: 60s and 120s qualify, 59s under, 121s over); fails_when=the PDF judges a speaker row as a speech (no marks -> "No window set") or by the wrong window; no_claim=the minutes screen (meeting-minutes-timing.test.tsx)
+		// protects=the PDF prints "Table Topics: <name>" with the verdict from the row's window (1:00-2:00: 60s and 150s qualify (no lower grace, 30 s upper grace), 59s under, 151s over); fails_when=the PDF judges a speaker row as a speech (no marks -> "No window set") or by the wrong window; no_claim=the minutes screen (meeting-minutes-timing.test.tsx)
 		const tt = (seconds: number, id: string) =>
 			timing({
 				slotId: null,
@@ -224,13 +224,13 @@ describe("buildTimingSection (#730)", () => {
 				windowMaxSeconds: 120,
 			});
 		const section = buildTimingSection({
-			timings: [tt(59, "a"), tt(60, "b"), tt(120, "c"), tt(121, "d")],
+			timings: [tt(59, "a"), tt(60, "b"), tt(150, "c"), tt(151, "d")],
 		});
 		expect(section?.rows).toEqual([
 			"Table Topics: Ann — 0:59 · Under time",
 			"Table Topics: Ann — 1:00 · Qualified",
-			"Table Topics: Ann — 2:00 · Qualified",
-			"Table Topics: Ann — 2:01 · Over time",
+			"Table Topics: Ann — 2:30 · Qualified",
+			"Table Topics: Ann — 2:31 · Over time",
 		]);
 	});
 

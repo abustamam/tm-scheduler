@@ -962,7 +962,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 				slotId: null,
 				tableTopicsSpeakerId: "speaker-ann",
 				roleName: "Table Topics",
-				elapsedSeconds: 121,
+				elapsedSeconds: 151,
 				markGreen: 1,
 				markYellow: 1.5,
 				markRed: 2,
@@ -976,7 +976,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		expect(within(panel).getByText("Ann Speaker")).toBeTruthy();
 
 		await tap(within(panel).getByRole("button", { name: "Start" }));
-		await advance(121_000);
+		await advance(151_000);
 		await tap(within(panel).getByRole("button", { name: "Stop" }));
 		await act(async () => {});
 
@@ -985,12 +985,12 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 			data: {
 				meetingId: RECORDING.meetingId,
 				tableTopicsSpeakerId: "speaker-ann",
-				elapsedSeconds: 121,
+				elapsedSeconds: 151,
 				marks: { green: 1, yellow: 1.5, red: 2 },
 				actorMemberId: RECORDING.actorMemberId,
 			},
 		});
-		// The receipt judges by the stored WINDOW: 121s on 1:00-2:00 is over.
+		// The receipt judges by the stored WINDOW: 151s on 1:00-2:00 is over (2:30 is the last qualifying second).
 		expect(within(panel).getByText(/Over time/)).toBeTruthy();
 	});
 
