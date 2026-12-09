@@ -240,7 +240,18 @@ describe.skipIf(!hasChrome)(
 			if (!w || !c || !o) throw new Error("missing measurement");
 			const scale = (n: Natural) => fitScale(BOX, n);
 
-			console.log("DIAG1719 worst", scale(w), "control", scale(c), "allopen", scale(o), "natural", JSON.stringify([w,c,o]), "ua", process.env.CHROME_PATH);
+			console.log(
+				"DIAG1719 worst",
+				scale(w),
+				"control",
+				scale(c),
+				"allopen",
+				scale(o),
+				"natural",
+				JSON.stringify([w, c, o]),
+				"ua",
+				process.env.CHROME_PATH,
+			);
 			expect(scale(w)).toBeGreaterThanOrEqual(MIN_SCALE);
 			// A next meeting nobody has signed up for yet — the common case a week
 			// out — collapses the open roles too, and stays as legible.
