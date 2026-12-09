@@ -651,6 +651,7 @@ const MEETING_WRITERS: Record<string, Entry> = {
 		refusedBy: [
 			"src/server/minutes.ts#addTableTopics",
 			"src/server/mcp/tools/record-table-topics.ts#recordTableTopicsTool",
+			"src/server/timings-logic.ts#addTableTopicsSpeakerAsTimer",
 		],
 	},
 	"src/server/minutes-logic.ts#deleteAwardRow": {

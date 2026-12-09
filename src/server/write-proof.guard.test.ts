@@ -631,6 +631,16 @@ const WRITE_PROOF_EXCEPTIONS: Record<
 		class: "console-asserted",
 		reason: "Phase 2 (#747 / #752)",
 	},
+	"timings.ts#listTableTopicsSpeakersForTimerFn": {
+		class: "console-asserted",
+		reason:
+			"the Timer's Table Topics list (#1696): reads behind the same claimed-actor ladder as recordTiming, Phase 2 (#747 / #752)",
+	},
+	"timings.ts#addTableTopicsSpeakerAsTimerFn": {
+		class: "console-asserted",
+		reason:
+			"the Timer's Table Topics add (#1696): the same claimed-actor ladder as recordTiming, Phase 2 (#747 / #752)",
+	},
 
 	// --- Public intake ------------------------------------------------------
 	// Carries no session and no asserted member id. Mints a row from a public
@@ -1268,7 +1278,7 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		).not.toContain(key);
 	});
 
-	it("holds exactly the 25 exceptions: 24 left after #762 and #752, plus #866 and #880, less #763's three, plus #1443's guest RSVP, plus #1690's meeting guest book", () => {
+	it("holds exactly the 27 exceptions: 24 left after #762 and #752, plus #866 and #880, less #763's three, plus #1443's guest RSVP, plus #1690's meeting guest book, plus #1696's two Timer Table Topics fns", () => {
 		// The count is pinned, not just the shape. A twenty-fifth arriving
 		// silently is the thing to notice — either a new session-less write, or a
 		// child issue's row landing without its sibling being retired.
@@ -1309,6 +1319,8 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		//
 		// #1443's guest RSVP and #1690's per-meeting guest book are two more
 		// `public-intake` rows: that class reads 5 and the total 25.
+		//
+		// #1696's two Timer Table Topics fns are `console-asserted`: 17 and 27.
 		const byClass = (c: WriteProofClass) =>
 			Object.values(WRITE_PROOF_EXCEPTIONS).filter((v) => v.class === c).length;
 		expect({
@@ -1318,9 +1330,9 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 			publicIntake: byClass("public-intake"),
 			fillBlank: byClass("fill-blank"),
 		}).toEqual({
-			total: 25,
+			total: 27,
 			pendingProof: 0,
-			consoleAsserted: 15,
+			consoleAsserted: 17,
 			publicIntake: 5,
 			fillBlank: 5,
 		});

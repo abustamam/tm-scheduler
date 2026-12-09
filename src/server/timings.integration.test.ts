@@ -1027,6 +1027,27 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 		]);
 	});
 
+	it("a club that stated no window copies the default 1:00-2:00 onto the row", async () => {
+		// protects=an unstated window is judged against the standard 1:00-2:00, not stored null; fails_when=the fallback to resolveTableTopicsLimits is dropped; no_claim=the verdict wording
+		await testDb
+			.update(clubs)
+			.set({ tableTopicsMinSeconds: null, tableTopicsMaxSeconds: null })
+			.where(eq(clubs.id, club.clubId));
+		const memberId = await addMember(club.clubId, "Unstated Una");
+		const id = randomUUID();
+		await addTableTopicsSpeakerAsTimer(asTimer({ id, memberId }));
+		await recordMeetingTiming(
+			asTimer({
+				tableTopicsSpeakerId: id,
+				elapsedSeconds: 70,
+				marks: { green: 1, yellow: 1.5, red: 2 },
+			}),
+		);
+		const [row] = await ttTimings();
+		expect(row.windowMinSeconds).toBe(60);
+		expect(row.windowMaxSeconds).toBe(120);
+	});
+
 	it("refuses a speaker of ANOTHER meeting before it asks who is calling", async () => {
 		// protects=a Timer of meeting A cannot write a time onto meeting B's speaker; fails_when=the meeting-scope check is dropped or moved after the actor ladder; no_claim=the ladder itself
 		const other = await seedClub();

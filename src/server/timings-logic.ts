@@ -81,7 +81,7 @@ import {
 } from "#/db/schema";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
 import { findTimerSlot, findTmodSlot } from "#/lib/meeting-roles";
-import { hasTableTopicsLimits } from "#/lib/table-topics-limits";
+import { resolveTableTopicsLimits } from "#/lib/table-topics-limits";
 import { isTimeableRole, TimingNotRecordableError } from "#/lib/timeable-roles";
 import { logActivity } from "./activity";
 import { listUnavailableWithNames } from "./attendance-plan-logic";
@@ -395,7 +395,7 @@ export async function recordMeetingTiming(
 
 	// The club's Table Topics window, copied onto the row for the same reason
 	// the marks are (#1696). Only a Table Topics row carries it, and only an
-	// invalid or unstated window reads as null.
+	// invalid or unstated window falls back to the default.
 	let windowMin: number | null = null;
 	let windowMax: number | null = null;
 	if (speakerId !== null) {
@@ -407,14 +407,14 @@ export async function recordMeetingTiming(
 			.from(clubs)
 			.where(eq(clubs.id, meeting.clubId))
 			.limit(1);
-		const stated = {
+		// A club that has stated no usable window is judged against the standard
+		// 1:00-2:00 one, the same fallback the timer card's marks use.
+		const resolved = resolveTableTopicsLimits({
 			minSeconds: club?.min ?? null,
 			maxSeconds: club?.max ?? null,
-		};
-		if (hasTableTopicsLimits(stated)) {
-			windowMin = stated.minSeconds;
-			windowMax = stated.maxSeconds;
-		}
+		});
+		windowMin = resolved.minSeconds;
+		windowMax = resolved.maxSeconds;
 	}
 
 	// THE FLOOR, and it is a PREDICATE — nothing else.
@@ -607,6 +607,12 @@ export async function addTableTopicsSpeakerAsTimer(
 	input: AddTimerSpeakerInput,
 ): Promise<{ id: string }> {
 	const { meeting } = await admitTableTopicsTimer(input);
+	// Already refused inside `admitTableTopicsTimer`; named again here because
+	// the meeting-writers guard reads a refusal in the refuser's OWN body (the
+	// helper is not a registered wrapper) and this is the writer's entry point.
+	assertMeetingAccepts(meeting.status, "record", {
+		messages: { cancelled: MEETING_CANCELLED_MESSAGE },
+	});
 	const subjects = [
 		input.memberId ? 1 : 0,
 		input.guestId ? 1 : 0,

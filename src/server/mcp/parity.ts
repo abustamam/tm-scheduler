@@ -338,6 +338,19 @@ export const PARITY_ROWS: ParityRow[] = [
 			reason: "the live timer page records durations as a device",
 		},
 	}),
+	row("timings", "addTableTopicsSpeakerAsTimerFn", "public", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"the live timer page adds a Table Topics speaker as a device; the connector's record_table_topics covers the minutes",
+		},
+	}),
+	row("timings", "listTableTopicsSpeakersForTimerFn", "public", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason: "the live timer page lists its own Table Topics speakers",
+		},
+	}),
 	row("progress-marks", "markMyProject", "self", { gap: true }),
 	row("progress-marks", "unmarkMyProject", "self", { gap: true }),
 	row("progress-marks", "markMemberProject", "self", { gap: true }),

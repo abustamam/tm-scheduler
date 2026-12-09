@@ -702,6 +702,18 @@ const WRITE_GATES: { fn: string; file: string; gate: string }[] = [
 		file: "src/server/timings-logic.ts",
 		gate: "assertClubNotArchived",
 	},
+	// #1696. The Timer's Table Topics add and list share `admitTableTopicsTimer`,
+	// which takes the archive gate first. The add MINTS a guest by name.
+	{
+		fn: "addTableTopicsSpeakerAsTimerFn",
+		file: "src/server/timings-logic.ts",
+		gate: "assertClubNotArchived",
+	},
+	{
+		fn: "listTableTopicsSpeakersForTimerFn",
+		file: "src/server/timings-logic.ts",
+		gate: "assertClubNotArchived",
+	},
 	// #984 — anonymous role feedback. Session-less by design (anyone with the
 	// meeting link), and it MINTS rows carrying free text about a named member,
 	// so a taken-down club must not keep collecting them. Gated in the seam,
@@ -1072,8 +1084,8 @@ describe("session-less writes carry the archive gate (#555)", () => {
 		// rather than being loosened to `toBeGreaterThan`.
 		// #984's `leaveFeedback` is the nineteenth, a genuinely new write.
 		// #982 deleted `joinBallot`, so 18. #1443's `submitGuestRsvp` is the 19th.
-		// #1712's `linkSavedSpeech` is the 20th, so 21.
-		expect(WRITE_GATES).toHaveLength(21);
+		// #1712's `linkSavedSpeech` is the 20th, so 21. #1696's two Timer fns, 23.
+		expect(WRITE_GATES).toHaveLength(23);
 	});
 
 	it("does not also waive a write it claims to gate", () => {
