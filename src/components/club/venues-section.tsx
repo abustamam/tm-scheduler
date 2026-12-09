@@ -152,7 +152,7 @@ function VenueItem({
 		<li className="space-y-2 rounded-md border p-3">
 			<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
 				<div className="min-w-0">
-					<p className="break-words font-medium">{venue.label}</p>
+					<p className="break-words font-semibold">{venue.label}</p>
 					{venue.name && venue.address ? (
 						<p className="break-words text-sm text-muted-foreground">
 							{venue.address}
@@ -304,7 +304,7 @@ export function VenuesSection({
 			)}
 			{archived.length > 0 ? (
 				<details className="space-y-2">
-					<summary className="cursor-pointer text-sm font-medium">
+					<summary className="cursor-pointer text-sm font-semibold">
 						Archived ({archived.length})
 					</summary>
 					<ul className="mt-2 space-y-2">
