@@ -30,6 +30,7 @@ import {
 	venues,
 } from "#/db/schema";
 import { TMOD_ROLE_KEY } from "#/lib/meeting-roles";
+import { parseVenueFieldError } from "#/lib/venue-limits";
 import {
 	cleanup,
 	hasTestDb,
@@ -80,7 +81,9 @@ const {
 	applyUnarchiveVenue,
 	applyUpdateVenue,
 } = await import("./venue-admin-logic");
-const { listClubVenues, listMeetingVenues } = await import("./venues");
+const { createVenue, listClubVenues, listMeetingVenues } = await import(
+	"./venues"
+);
 const { VenueFieldError, VenueValidationError, loadVenueNames } = await import(
 	"./venue-logic"
 );
@@ -490,6 +493,21 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 			.from(venues)
 			.where(eq(venues.id, v));
 		expect(row.archivedAt?.getTime()).toBe(first.getTime());
+	});
+
+	// protects=a label clash crosses the server fn boundary with its field in front of the message, which the form reads back;
+	// fails_when=the server fn throws the bare VenueFieldError (the field is lost on the wire);
+	// no_claim=that the form renders it (venues-section.test.tsx).
+	it("a clash through the server fn names its field in the message", async () => {
+		await mkVenue(club.clubId, "Hall");
+		sessionUserId = club.adminUserId;
+		const err = await createVenue({
+			data: { clubId: club.clubId, name: "hall" },
+		}).catch((e: unknown) => e);
+		expect(parseVenueFieldError(err)).toEqual({
+			field: "name",
+			message: 'The club already has an active venue called "hall".',
+		});
 	});
 
 	// protects=an unused venue archives and a meeting that points at it keeps it;

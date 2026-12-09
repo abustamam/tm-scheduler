@@ -16,6 +16,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { db } from "#/db";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
+import { markVenueField } from "#/lib/venue-limits";
 import {
 	requireClubAdminView,
 	requireClubViewAccess,
@@ -28,9 +29,27 @@ import {
 	applyUnarchiveVenue,
 	applyUpdateVenue,
 } from "./venue-admin-logic";
-import { loadClubVenues, VENUE_ADDRESS_MAX } from "./venue-logic";
+import {
+	loadClubVenues,
+	VENUE_ADDRESS_MAX,
+	VenueFieldError,
+} from "./venue-logic";
 
 const uuid = z.string().uuid();
+
+/** A server fn's error loses its fields on the wire, so a refusal tied to one
+ *  input is re-thrown with the field in front of the message (read back by
+ *  `parseVenueFieldError` in the Venues section). */
+async function withFieldMarker<T>(run: () => Promise<T>): Promise<T> {
+	try {
+		return await run();
+	} catch (err) {
+		if (err instanceof VenueFieldError) {
+			throw new Error(markVenueField(err.field, err.message));
+		}
+		throw err;
+	}
+}
 
 const nameField = z.string().max(MEETING_LIMITS.location).nullable().optional();
 const addressField = z.string().max(VENUE_ADDRESS_MAX).nullable().optional();
@@ -65,7 +84,7 @@ export const createVenue = createServerFn({ method: "POST" })
 	.validator((input: unknown) => createVenueSchema.parse(input))
 	.handler(async ({ data }) => {
 		const user = await requireUser();
-		return applyCreateVenue(user.id, data);
+		return withFieldMarker(() => applyCreateVenue(user.id, data));
 	});
 
 /** Officer (admin/VPE): rename a venue or change its address. AUTHED. */
@@ -73,7 +92,7 @@ export const updateVenue = createServerFn({ method: "POST" })
 	.validator((input: unknown) => updateVenueSchema.parse(input))
 	.handler(async ({ data }) => {
 		const user = await requireUser();
-		return applyUpdateVenue(user.id, data);
+		return withFieldMarker(() => applyUpdateVenue(user.id, data));
 	});
 
 /** Officer (admin/VPE): archive a venue the club default and schedule do not use. AUTHED. */
@@ -81,7 +100,7 @@ export const archiveVenue = createServerFn({ method: "POST" })
 	.validator((input: unknown) => venueIdSchema.parse(input))
 	.handler(async ({ data }) => {
 		const user = await requireUser();
-		return applyArchiveVenue(user.id, data);
+		return withFieldMarker(() => applyArchiveVenue(user.id, data));
 	});
 
 /** Officer (admin/VPE): bring an archived venue back. AUTHED. */
@@ -89,7 +108,7 @@ export const unarchiveVenue = createServerFn({ method: "POST" })
 	.validator((input: unknown) => venueIdSchema.parse(input))
 	.handler(async ({ data }) => {
 		const user = await requireUser();
-		return applyUnarchiveVenue(user.id, data);
+		return withFieldMarker(() => applyUnarchiveVenue(user.id, data));
 	});
 
 /** The pickers' venues for a signed-in caller: any active member (active

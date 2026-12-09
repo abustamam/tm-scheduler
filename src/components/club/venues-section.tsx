@@ -9,7 +9,11 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { MEETING_LIMITS } from "#/lib/meeting-limits";
-import { VENUE_ADDRESS_MAX } from "#/lib/venue-limits";
+import {
+	parseVenueFieldError,
+	VENUE_ADDRESS_MAX,
+	type VenueField,
+} from "#/lib/venue-limits";
 import {
 	archiveVenue,
 	createVenue,
@@ -26,8 +30,12 @@ export type VenueRow = {
 	archived: boolean;
 };
 
-const errMessage = (err: unknown) =>
-	err instanceof Error ? err.message : "Something went wrong.";
+/** A refusal: shown under its input when the server named one, else as the
+ *  general alert. */
+type Refusal = { field: VenueField | null; message: string };
+
+/** This form has a name and an address input; a `room` refusal has none here. */
+const hasInput = (r: Refusal) => r.field === "name" || r.field === "address";
 
 function VenueFields({
 	idPrefix,
@@ -35,13 +43,18 @@ function VenueFields({
 	address,
 	onName,
 	onAddress,
+	refusal,
 }: {
 	idPrefix: string;
 	name: string;
 	address: string;
 	onName: (v: string) => void;
 	onAddress: (v: string) => void;
+	refusal: Refusal | null;
 }) {
+	const errorFor = (field: VenueField) =>
+		refusal?.field === field ? refusal.message : null;
+	const errorId = (field: VenueField) => `${idPrefix}-${field}-error`;
 	return (
 		<div className="grid gap-3 sm:grid-cols-2">
 			<div className="space-y-1">
@@ -52,7 +65,14 @@ function VenueFields({
 					maxLength={MEETING_LIMITS.location}
 					placeholder="e.g. Community Hall"
 					onChange={(e) => onName(e.target.value)}
+					aria-invalid={errorFor("name") ? true : undefined}
+					aria-describedby={errorFor("name") ? errorId("name") : undefined}
 				/>
+				{errorFor("name") ? (
+					<p id={errorId("name")} className="text-sm text-destructive">
+						{errorFor("name")}
+					</p>
+				) : null}
 			</div>
 			<div className="space-y-1">
 				<Label htmlFor={`${idPrefix}-address`}>Address</Label>
@@ -62,7 +82,16 @@ function VenueFields({
 					maxLength={VENUE_ADDRESS_MAX}
 					placeholder="e.g. 124 Main St, Springfield"
 					onChange={(e) => onAddress(e.target.value)}
+					aria-invalid={errorFor("address") ? true : undefined}
+					aria-describedby={
+						errorFor("address") ? errorId("address") : undefined
+					}
 				/>
+				{errorFor("address") ? (
+					<p id={errorId("address")} className="text-sm text-destructive">
+						{errorFor("address")}
+					</p>
+				) : null}
 			</div>
 		</div>
 	);
@@ -81,7 +110,7 @@ function VenueItem({
 	const [name, setName] = useState(venue.name ?? "");
 	const [address, setAddress] = useState(venue.address ?? "");
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<Refusal | null>(null);
 
 	async function run(action: () => Promise<unknown>, done: string) {
 		setBusy(true);
@@ -92,7 +121,7 @@ function VenueItem({
 			setEditing(false);
 			await onChanged();
 		} catch (err) {
-			setError(errMessage(err));
+			setError(parseVenueFieldError(err));
 		} finally {
 			setBusy(false);
 		}
@@ -107,10 +136,11 @@ function VenueItem({
 					address={address}
 					onName={setName}
 					onAddress={setAddress}
+					refusal={error}
 				/>
-				{error ? (
+				{error && !hasInput(error) ? (
 					<p role="alert" className="text-sm text-destructive">
-						{error}
+						{error.message}
 					</p>
 				) : null}
 				<div className="flex flex-wrap gap-2">
@@ -207,7 +237,7 @@ function VenueItem({
 			</div>
 			{error ? (
 				<p role="alert" className="text-sm text-destructive">
-					{error}
+					{error.message}
 				</p>
 			) : null}
 		</li>
@@ -232,7 +262,7 @@ export function VenuesSection({
 	const [name, setName] = useState("");
 	const [address, setAddress] = useState("");
 	const [adding, setAdding] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<Refusal | null>(null);
 
 	async function onAdd(e: React.FormEvent<HTMLFormElement>) {
 		e.preventDefault();
@@ -245,7 +275,7 @@ export function VenuesSection({
 			setAddress("");
 			await onChanged();
 		} catch (err) {
-			setError(errMessage(err));
+			setError(parseVenueFieldError(err));
 		} finally {
 			setAdding(false);
 		}
@@ -286,14 +316,15 @@ export function VenuesSection({
 						address={address}
 						onName={setName}
 						onAddress={setAddress}
+						refusal={error}
 					/>
 					<p className="text-xs text-muted-foreground">
 						A name or an address is enough. Two active venues cannot share a
 						name.
 					</p>
-					{error ? (
+					{error && !hasInput(error) ? (
 						<p role="alert" className="text-sm text-destructive">
-							{error}
+							{error.message}
 						</p>
 					) : null}
 					<Button type="submit" size="sm" disabled={adding}>
