@@ -33,7 +33,7 @@ import { NextMeetingBodyView, type RosterBody } from "./next-meeting-body";
  * than by stylesheet classes — inside the deck's measured 1280x720 body box,
  * reads its natural height, and asks `fitScale` what the projector would do.
  *
- * The CONTROL is the same twenty roles listed a row each, which is what the
+ * The CONTROL is the same fourteen roles listed a row each, which is what the
  * slide would show without `rosterBody`'s collapsing: it must need a markedly
  * smaller scale, or this suite could not tell the overflow rule from its
  * absence.
@@ -47,14 +47,15 @@ const hasChrome = findChrome() !== null;
  * The smallest scale the projected slide may need, at a realistic worst case
  * and at each cap.
  *
- * MEASURED (#1719, Playwright chrome-headless-shell, fallback face wider than
- * Manrope, fonts pinned by `CHROME_ENV`) with the short open markers: the
- * twenty-role worst case collapsed needs 0.86, the same twenty roles as rows
- * (the control) 0.71, an all-open line-up 1.00, a full row cap (10) 1.00, a
- * full open-row cap (8) plus the filled line 0.90. With the short markers
- * these two cap tests only bite on a large raise (a mutation to a row cap of 16
- * or an open cap of 12 fails them; 14 and 9 survive), so the layout test's
- * absolute caps are what pin the caps themselves. At 0.80
+ * MEASURED on CI (#1719, GitHub Actions new-headless Chrome, fallback face
+ * wider than Manrope, fonts pinned by `CHROME_ENV`; run 48406670490) with the
+ * short open markers: the fourteen-role worst case collapsed needs 0.82, the
+ * same fourteen roles as rows (the control) 0.74, an all-open line-up 1.00, a
+ * full row cap (10) 0.85, a full open-row cap (8) plus the filled line 0.85.
+ * The local Playwright chrome-headless-shell (old headless) lays the same
+ * bodies out shorter (worst 1.00, control 0.88), so local numbers are not the
+ * measure; CI is. The worst case clears the floor by only 0.02, so a longer
+ * open marker or filled line fails it. At 0.80
  * the 1.8cqw role rows still project at 1.44cqw, about 28px on a 1920px-wide
  * projector.
  */
@@ -70,8 +71,8 @@ const role = (
 	openCount,
 });
 
-/** A full standard meeting plus the extras a big club adds: twenty roles past
- *  the Toastmaster, six of them still open (one with two names filled). Names are
+/** A full standard meeting plus the extras clubs add: fourteen roles past the
+ *  Toastmaster, nineteen places counting it, four roles still open. Names are
  *  long on purpose — "Rehanna Khan", not "Ann". */
 const WORST: NextMeetingRole[] = [
 	role("General Evaluator", ["Saiful Islam"]),
@@ -213,7 +214,7 @@ describe.skipIf(!hasChrome)(
 	"the next-meeting slide fits one slide legibly (#932)",
 	{ timeout: CHROME_TEST_TIMEOUT_MS },
 	() => {
-		// protects=twenty roles collapse to a slide at or above MIN_SCALE where the same twenty as rows would not;
+		// protects=fourteen roles collapse to a slide at or above MIN_SCALE where the same fourteen as rows would not;
 		// fails_when=rosterBody stops collapsing, or the open text grows long enough to shrink the collapsed slide below the floor;
 		// no_claim=the Manrope face (the harness pins a wider fallback), or the row cap itself
 		it("at a realistic worst case, where listing every role would not", () => {
@@ -240,23 +241,11 @@ describe.skipIf(!hasChrome)(
 			if (!w || !c || !o) throw new Error("missing measurement");
 			const scale = (n: Natural) => fitScale(BOX, n);
 
-			console.log(
-				"DIAG1719 worst",
-				scale(w),
-				"control",
-				scale(c),
-				"allopen",
-				scale(o),
-				"natural",
-				JSON.stringify([w, c, o]),
-				"ua",
-				process.env.CHROME_PATH,
-			);
 			expect(scale(w)).toBeGreaterThanOrEqual(MIN_SCALE);
 			// A next meeting nobody has signed up for yet — the common case a week
 			// out — collapses the open roles too, and stays as legible.
 			expect(scale(o)).toBeGreaterThanOrEqual(MIN_SCALE);
-			// The control: twenty rows would have shrunk the slide well past it.
+			// The control: fourteen rows would have shrunk the slide well past it.
 			expect(scale(c)).toBeLessThan(MIN_SCALE);
 		});
 
@@ -274,7 +263,6 @@ describe.skipIf(!hasChrome)(
 			expect(cap.rows).toHaveLength(Math.min(MAX_ROSTER_ROWS, WORST.length));
 			const [t] = measure(["cap"], frame("cap", cap));
 			if (!t) throw new Error("missing measurement");
-			console.log("DIAG1719 rowcap", fitScale(BOX, t));
 			expect(fitScale(BOX, t)).toBeGreaterThanOrEqual(MIN_SCALE);
 		});
 
@@ -292,7 +280,6 @@ describe.skipIf(!hasChrome)(
 			expect(body.openList).toBeNull();
 			const [t] = measure(["open-cap"], frame("open-cap", body));
 			if (!t) throw new Error("missing measurement");
-			console.log("DIAG1719 opencap", fitScale(BOX, t));
 			expect(fitScale(BOX, t)).toBeGreaterThanOrEqual(MIN_SCALE);
 		});
 
