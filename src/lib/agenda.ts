@@ -148,6 +148,11 @@ export type RosterEntry = {
 	 *  would otherwise land in the right column, so every Speaker N sits in the
 	 *  left column beside its Evaluator N. */
 	pairBlockStart?: true;
+	/** A blank cell that holds a column position in the speaker/evaluator block
+	 *  (#1684): the speaker whose evaluator is present is missing, or the
+	 *  evaluator of a speaker that has one after it. No label, no name, no
+	 *  "open": the print draws an aria-hidden empty cell. */
+	spacer?: true;
 };
 
 /** Subtle marker appended to a guest assignee's name everywhere it renders
@@ -226,6 +231,11 @@ export type RosterSlot = AssigneeFields & {
 	 *  a role into one entry naming every holder; callers that omit the flag get
 	 *  one numbered entry per slot, as before. */
 	slotsUnordered?: boolean;
+	/** The slot's own id and the speaker slot an evaluator evaluates
+	 *  (`role_slots.evaluates_slot_id`). When present, the roster pairs by the
+	 *  link (#1684); fixtures without them fall back to `slotIndex`. */
+	id?: string;
+	evaluatesSlotId?: string | null;
 	/** Groups an unordered role's slots by DEFINITION when present, so an
 	 *  ordered role that happens to share the name is not absorbed into the
 	 *  collapsed entry. Fixtures without ids fall back to the name. */
@@ -354,14 +364,54 @@ export function buildRosterEntries<T extends RosterSlot>(
 		return items.map((it) => it.entry);
 	}
 
-	const interleaved: RosterEntry[] = [];
-	const n = Math.max(speakers.length, evaluators.length);
-	for (let i = 0; i < n; i++) {
-		const sp = speakers[i];
-		const ev = evaluators[i];
-		if (sp) interleaved.push(sp.entry);
-		if (ev) interleaved.push(ev.entry);
+	const spacer = (): RosterEntry => ({ label: "", name: null, spacer: true });
+	// Pair by the slot's own link, then its own number (#1684). An evaluator
+	// sits beside the speaker its `evaluatesSlotId` names; one without a usable
+	// link pairs by `slotIndex`, so an Evaluator 2 whose Speaker 1 was deleted
+	// still sits beside Speaker 2's number. List position is the LAST resort,
+	// only when the speakers' numbers are not unique (two speaker roles both
+	// number from 0), because then the number cannot name a partner.
+	type Pair = { sp?: RosterEntry; ev?: RosterEntry; key: number };
+	const pairs: (Pair & { spId?: string })[] = speakers.map((it) => ({
+		sp: it.entry,
+		spId: it.slot.id,
+		key: it.slot.slotIndex,
+	}));
+	const numbersUnique =
+		new Set(speakers.map((x) => x.slot.slotIndex)).size === speakers.length;
+	const unlinked: typeof evaluators = [];
+	for (const it of evaluators) {
+		const target = it.slot.evaluatesSlotId
+			? pairs.find((p) => p.spId === it.slot.evaluatesSlotId && !p.ev)
+			: undefined;
+		if (target) target.ev = it.entry;
+		else unlinked.push(it);
 	}
+	for (const it of unlinked) {
+		const target = numbersUnique
+			? pairs.find((p) => !p.ev && p.key === it.slot.slotIndex)
+			: pairs.find((p) => !p.ev);
+		if (target) target.ev = it.entry;
+		else pairs.push({ ev: it.entry, key: it.slot.slotIndex });
+	}
+	if (numbersUnique) pairs.sort((a, b) => a.key - b.key);
+	// A missing speaker gets a left-column spacer, and a missing evaluator one
+	// in the right column when anything follows the block (in the roster, not
+	// just in the pairs): a role after a trailing speaker-only pair would
+	// otherwise land beside that speaker and read as its evaluator.
+	const inBlock = (it: (typeof items)[number]) =>
+		it.slot.isSpeakerRole || it.slot.roleName === pairedEvalName;
+	const followed = items
+		.slice(items.findIndex(inBlock))
+		.some((it) => !inBlock(it));
+	const interleaved: RosterEntry[] = [];
+	pairs.forEach((p, i) => {
+		const last = i === pairs.length - 1;
+		if (p.sp) interleaved.push(p.sp);
+		else if (p.ev) interleaved.push(spacer());
+		if (p.ev) interleaved.push(p.ev);
+		else if (!last || followed) interleaved.push(spacer());
+	});
 	// Copy, not mutate: the entry object is also what the early returns hand out.
 	interleaved[0] = { ...interleaved[0], pairBlockStart: true };
 

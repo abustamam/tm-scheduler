@@ -352,6 +352,12 @@ describe("a dotted leader joins each label to its name, so a name never reads as
 			const kids = [...e.children];
 			expect(kids).toHaveLength(3);
 			expect(kids[1]?.hasAttribute("data-leader")).toBe(true);
+			// Present is not visible: the rule must be a dotted, non-zero-width
+			// border with a non-zero minimum width, or the attribute can outlive an
+			// invisible leader. Real widths are measured in roster-pairing.test.tsx.
+			const style = (kids[1] as HTMLElement).style;
+			expect(style.borderBottom).toMatch(/^[1-9]\d*px dotted /);
+			expect(Number.parseFloat(style.minWidth)).toBeGreaterThan(0);
 		}
 		// No cell is placed explicitly: a spacer cell fills the right half of the
 		// row before the pair block, so auto-placement starts the block on a fresh row.
@@ -360,6 +366,28 @@ describe("a dotted leader joins each label to its name, so a name never reads as
 		expect(gap?.getAttribute("aria-hidden")).toBe("true");
 		expect(gap?.textContent).toBe("");
 		expect(gap?.nextElementSibling).toBe(entries[3]);
+	});
+
+	it("a roster spacer is a blank aria-hidden cell: no label, leader or Open", () => {
+		const { container } = render(
+			<MeetingAgendaPrint
+				layout="grid"
+				header={header}
+				roles={[
+					{ label: "Timer", name: "Dee" },
+					{ label: "", name: null, spacer: true, pairBlockStart: true },
+					{ label: "Evaluator", name: "Riyaz" },
+				]}
+				officers={[]}
+				explainers={[]}
+				rows={rows}
+			/>,
+		);
+		const spacer = container.querySelector("[data-roster-spacer]");
+		expect(spacer?.getAttribute("aria-hidden")).toBe("true");
+		expect(spacer?.textContent).toBe("");
+		expect(spacer?.querySelector("[data-leader]")).toBeNull();
+		expect(spacer?.parentElement?.textContent).not.toMatch(/open/i);
 	});
 
 	it("a multi-holder entry keeps its grid and gets no leader", () => {

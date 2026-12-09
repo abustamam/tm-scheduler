@@ -420,16 +420,29 @@ function RolesRoster({
 				const holders = multiHolders(r);
 				const hasLeader = !holders;
 				const gap = pos.gapBefore;
-				return [
-					gap ? (
+				const gapCell = gap ? (
+					<div
+						// biome-ignore lint/suspicious/noArrayIndexKey: see the entry's key
+						key={`gap-${i}`}
+						aria-hidden="true"
+						data-roster-gap=""
+						style={cellStyle({ col: 1, lastInColumn: gap.lastInColumn })}
+					/>
+				) : null;
+				if (r.spacer) {
+					return [
+						gapCell,
 						<div
 							// biome-ignore lint/suspicious/noArrayIndexKey: see the entry's key
-							key={`gap-${i}`}
+							key={i}
 							aria-hidden="true"
-							data-roster-gap=""
-							style={cellStyle({ col: 1, lastInColumn: gap.lastInColumn })}
-						/>
-					) : null,
+							data-roster-spacer=""
+							style={cellStyle(pos)}
+						/>,
+					];
+				}
+				return [
+					gapCell,
 					<div
 						// Index, not label: collapsing means two same-named role
 						// DEFINITIONS both render the bare role name (`buildRosterEntries`
