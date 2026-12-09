@@ -478,6 +478,20 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 		expect(rows.every((r) => r.archivedAt === null)).toBe(true);
 	});
 
+	// protects=archiving an already-archived venue is a no-op: the first archive time is kept;
+	// fails_when=the early return is dropped and archivedAt moves to now;
+	// no_claim=the default/schedule refusals (tests above).
+	it("archiving an archived venue keeps its first archive time", async () => {
+		const first = new Date("2026-01-01T00:00:00Z");
+		const v = await mkVenue(club.clubId, "Old Hall", { archivedAt: first });
+		await applyArchiveVenue(club.adminUserId, { venueId: v });
+		const [row] = await testDb
+			.select({ archivedAt: venues.archivedAt })
+			.from(venues)
+			.where(eq(venues.id, v));
+		expect(row.archivedAt?.getTime()).toBe(first.getTime());
+	});
+
 	// protects=an unused venue archives and a meeting that points at it keeps it;
 	// fails_when=archiving clears the meeting's pointer or refuses a venue only meetings use;
 	// no_claim=says nothing about picking an archived venue (resolveVenuePick tests).
@@ -549,11 +563,42 @@ describe.skipIf(!hasTestDb)("venues (#1703)", () => {
 				location: "Library",
 			})
 			.returning({ id: meetings.id });
+		// A club default and a schedule rule on ANOTHER venue (another club's) must
+		// stay as they are.
+		const elsewhere = await mkVenue(other.clubId, "Library");
+		await testDb
+			.update(clubs)
+			.set({
+				defaultVenueId: elsewhere,
+				defaultRoom: "A",
+				defaultLocation: "Library · A",
+			})
+			.where(eq(clubs.id, other.clubId));
+		await testDb.insert(clubMeetingRecurrence).values({
+			clubId: other.clubId,
+			mode: "interval",
+			weekday: 3,
+			intervalWeeks: 1,
+			anchorDate: "2026-01-07",
+			timeOfDay: "19:00",
+			venueId: elsewhere,
+			location: "Library",
+		});
 		await applyUpdateVenue(club.adminUserId, {
 			venueId: v,
 			name: "Civic Hall",
 			address: "1 Main St",
 		});
+		const [bc] = await testDb
+			.select({ t: clubs.defaultLocation })
+			.from(clubs)
+			.where(eq(clubs.id, other.clubId));
+		const [br] = await testDb
+			.select({ t: clubMeetingRecurrence.location })
+			.from(clubMeetingRecurrence)
+			.where(eq(clubMeetingRecurrence.clubId, other.clubId));
+		expect(bc.t).toBe("Library · A");
+		expect(br.t).toBe("Library");
 		const [c] = await testDb
 			.select({ t: clubs.defaultLocation })
 			.from(clubs)
