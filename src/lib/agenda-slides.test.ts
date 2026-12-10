@@ -145,7 +145,7 @@ describe("buildSlideDeck toastmaster intro + word of the day", () => {
 		expect(intro).toMatchObject({ theme: "Unity", word: "Synergy" });
 	});
 
-	it("emits a standalone wordOfDay slide only when a definition/example exists", () => {
+	it("emits a standalone wordOfDay slide whenever a word is on file (#1677)", () => {
 		const withDef = build({
 			meeting: {
 				...meeting,
@@ -155,11 +155,23 @@ describe("buildSlideDeck toastmaster intro + word of the day", () => {
 		});
 		expect(withDef.some((s) => s.kind === "wordOfDay")).toBe(true);
 
+		// A word with no definition or example still gets its slide.
 		const wordOnly = build({
 			meeting: { ...meeting, wordOfTheDay: "Synergy" },
 		});
-		expect(wordOnly.some((s) => s.kind === "wordOfDay")).toBe(false);
+		const slide = wordOnly.find((s) => s.kind === "wordOfDay");
+		expect(slide).toMatchObject({
+			word: "Synergy",
+			definition: null,
+			example: null,
+		});
 		expect(wordOnly.some((s) => s.kind === "toastmasterIntro")).toBe(true);
+
+		// No word: no slide, even with a definition on file.
+		const noWord = build({
+			meeting: { ...meeting, wordOfTheDay: "  ", wodDefinition: "cooperation" },
+		});
+		expect(noWord.some((s) => s.kind === "wordOfDay")).toBe(false);
 	});
 
 	it("omits toastmasterIntro when neither theme nor WOD is set", () => {
@@ -1774,6 +1786,18 @@ describe("buildSlideDeck full meeting ordering", () => {
 		// Not merely "somewhere later" — it is still inside the opening, ahead of
 		// the hand-off that starts the speeches.
 		expect(kinds.indexOf("wordOfDay")).toBeLessThan(kinds.indexOf("speech"));
+	});
+
+	it("projects a word-only slide in both the standard and the MCF position (#1677)", () => {
+		const wordOnly = { ...full, wodDefinition: null, wodExample: null };
+		const mcf = build({
+			meeting: wordOnly,
+			slots,
+			geIntroducesFunctionaries: true,
+		}).map((s) => s.kind);
+		expect(mcf.indexOf("wordOfDay")).toBe(mcf.indexOf("functionaryIntro") + 1);
+		const std = build({ meeting: wordOnly, slots }).map((s) => s.kind);
+		expect(std.indexOf("wordOfDay")).toBe(std.indexOf("toastmasterIntro") + 1);
 	});
 
 	it("keeps the Word of the Day in the Toastmaster's opening in the standard flow (#354)", () => {
