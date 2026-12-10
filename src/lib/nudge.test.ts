@@ -1535,6 +1535,45 @@ describe("buildNudge firstTimeToastmaster mode (#1481)", () => {
 	});
 });
 
+describe("buildNudge firstTimeRole mode (#1679)", () => {
+	const base = {
+		mode: "firstTimeRole" as const,
+		name: "Sam Smith",
+		meetingDate: "Tue, Nov 10",
+	};
+
+	// protects=the draft names the role and date, links the guide, and invites a chat; fails_when=the guide sentence is lost or the role is not named; no_claim=where the guide URL points (role-duties tests)
+	it("names the role and links its guide", () => {
+		const r = buildNudge({
+			...base,
+			roleName: "Timer",
+			guideUrl: "https://gavelup.app/club/mcf/roles-guide",
+		});
+		expect(r.message).toBe(
+			"Hi Sam, you're Timer on Tue, Nov 10, your first time in that role. Here's what the role involves: https://gavelup.app/club/mcf/roles-guide\nWant to talk it through before the meeting?",
+		);
+	});
+
+	// protects=a role with no guide drops the sentence, no empty link or colon; fails_when=the sentence is kept for null/blank; no_claim=which roles have a guide
+	it.each([
+		null,
+		undefined,
+		"  ",
+	])("leaves out the guide sentence for %j", (guideUrl) => {
+		const r = buildNudge({ ...base, roleName: "Greeter", guideUrl });
+		expect(r.message).toBe(
+			"Hi Sam, you're Greeter on Tue, Nov 10, your first time in that role.\nWant to talk it through before the meeting?",
+		);
+	});
+
+	// protects=the Speaker draft says "first speech with us", never "first time in that role"; fails_when=isSpeaker is ignored; no_claim=the panel line
+	it("uses the speech wording for a Speaker", () => {
+		const r = buildNudge({ ...base, roleName: "Speaker", isSpeaker: true });
+		expect(r.message).toContain("your first speech with us");
+		expect(r.message).not.toContain("first time in that role");
+	});
+});
+
 // #1688: each owed task gets its own link in a confirm draft.
 describe("personalDutyNudgeUrl (#1688)", () => {
 	const target = { clubId: "mcf", meetingKey: "2026-12-05" };
