@@ -697,8 +697,9 @@ export function buildSlideDeck({
 	// they cannot disagree about whether the club runs a Timer.
 	const hasTimer = byRole(slots, ROLE.timer).length > 0;
 
-	// The Word of the Day in full, built once here and pushed below at whichever
-	// point in the opening the club delivers it. See `wordOfDaySlide`.
+	// The definition feeds the Table Topics slide below; the Word of the Day slide
+	// is built once here and pushed at whichever point in the opening the club
+	// delivers it. See `wordOfDaySlide`.
 	const wodDefinition = meeting.wodDefinition?.trim() || null;
 	const wodSlide = wordOfDaySlide(meeting, slots);
 

@@ -298,8 +298,7 @@ export function buildTemplateSlideDeck({
 		// slide onto a slide of the Grammarian's own, right after it (#1677). The
 		// slide is null with no word on file, and the clause goes either way: the
 		// wall must not promise a word nobody has set.
-		const hasWodClause =
-			!row.awardCategory && !row.section && WOD_CLAUSE.test(row.detail);
+		const hasWodClause = WOD_CLAUSE.test(row.detail);
 		const detailText = hasWodClause
 			? row.detail.replace(WOD_CLAUSE, "")
 			: row.detail;

@@ -15,6 +15,7 @@
  *   of its own, and never cache one.
  */
 import { describe, expect, it } from "vitest";
+import { MCF_ROLES } from "../test/mcf-agenda-fixture";
 import { withBeatIds } from "../test/template-beat-ids";
 import { materialiseRunOfShow } from "./agenda-materialise";
 import type { AgendaRow, AgendaSlot } from "./agenda-runsheet";
@@ -820,6 +821,95 @@ describe("buildTemplateSlideDeck Word of the Day slide (#1677)", () => {
 		const deck = build({ wordOfTheDay: "  ", wodDefinition: "fearless" });
 		expect(kinds(deck)).not.toContain("wordOfDay");
 		expect(rows[1].detail).toContain("gives the Word of the Day");
+	});
+
+	it("keeps the clause trimmed with no word on file", () => {
+		const deck = build({ wordOfTheDay: null });
+		const intro = deck.find(
+			(s) => s.kind === "templateBeat" && s.detail?.startsWith("Introduces"),
+		);
+		if (intro?.kind !== "templateBeat") throw new Error("no intro slide");
+		expect(intro.detail).toBe(INTRO_DETAIL);
+		expect(kinds(deck)).not.toContain("wordOfDay");
+	});
+
+	// The rows come from the real run of show, the real materialisation and the
+	// MCF fixture's own role names, so rewording the beat in agenda-runsheet.ts
+	// reaches the clause matcher instead of a hand-typed copy of it.
+	describe("on rows the real run of show produces (MCF fixture)", () => {
+		const KEYS: Record<string, string> = {
+			"Toastmaster of the Day": "toastmaster_of_the_day",
+			Timer: "timer",
+			"Ah-Counter": "ah_counter",
+			Grammarian: "grammarian",
+			"Vote Counter": "vote_counter",
+		};
+		const slots: AgendaSlot[] = MCF_ROLES.filter((r) => r.label in KEYS).map(
+			(r, i) => ({
+				...contestant(i, r.name ?? ""),
+				id: `mcf${i}`,
+				roleName: r.label,
+				roleKey: KEYS[r.label],
+				category: "functionary",
+				isSpeakerRole: false,
+			}),
+		);
+		const seeds = materialiseRunOfShow(false, null);
+		const printedRows = () =>
+			resolveAgendaRows({
+				geIntroducesFunctionaries: false,
+				tableTopicsLimits: null,
+				template: {
+					beats: withBeatIds(seeds),
+					roles: [
+						...new Set(
+							seeds.map((s) => s.roleKey).filter((k): k is string => !!k),
+						),
+					].map(
+						(key): TemplateRoleRow => ({
+							key,
+							name: MCF_ROLES.find((r) => KEYS[r.label] === key)?.label ?? key,
+							isSpeakerRole: key === "speaker",
+						}),
+					),
+				},
+				slots,
+			});
+
+		it("trims the clause off the slide, follows it with the Grammarian's word, and keeps it on the printed row", () => {
+			const rows = printedRows();
+			const printedIntro = rows.find((r) =>
+				r.detail.includes("each explains their role"),
+			);
+			expect(printedIntro, "the functionary-intro row").toBeDefined();
+			expect(printedIntro?.detail).toContain("Word of the Day");
+			const before = JSON.stringify(rows);
+
+			const deck = buildTemplateSlideDeck({
+				meeting: { ...meeting, wordOfTheDay: "Intrepid" },
+				club,
+				rows,
+				slots,
+			});
+			const i = deck.findIndex(
+				(s) =>
+					s.kind === "templateBeat" &&
+					s.detail?.includes("each explains their role"),
+			);
+			const intro = deck[i];
+			if (intro?.kind !== "templateBeat") throw new Error("no intro slide");
+			expect(intro.detail).not.toContain("Word of the Day");
+			expect(deck[i + 1]).toMatchObject({
+				kind: "wordOfDay",
+				word: "Intrepid",
+				presenter: { role: "Grammarian", name: "Diego Nuci" },
+			});
+			// The printed run sheet is the same rows, untouched by the deck builder.
+			expect(JSON.stringify(rows)).toBe(before);
+			expect(
+				printedRows().find((r) => r.detail.includes("each explains"))?.detail,
+			).toContain("gives the Word of the Day");
+		});
 	});
 
 	it("adds nothing to a template without the functionary-intro beat", () => {
