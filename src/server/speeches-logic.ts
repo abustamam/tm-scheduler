@@ -43,7 +43,11 @@ import { logActivity } from "./activity";
 import { closeCoverRequest } from "./cover-close";
 import { PLAN_ACCEPTING_CANCELLED } from "./meeting-write-options";
 import { lockMembershipsAgainstMerge } from "./membership-merge-lock";
-import { lockMemberForAssignment, markComingOnSelfClaim } from "./slots-logic";
+import {
+	lockMemberForAssignment,
+	markComingOnSelfClaim,
+	SLOT_CHANGED_RELOAD_MESSAGE,
+} from "./slots-logic";
 
 // Either the main db client or a drizzle transaction — so these helpers can run
 // inside a caller's transaction and commit atomically with the slot change.
@@ -365,6 +369,35 @@ export async function attachSpeechToOpenSlot(
 	await lockMembershipsAgainstMerge(conn as Tx, [membership.id]);
 	await lockMemberForAssignment(conn as Tx, membership.id);
 
+	// Meetings first (#1715), in ascending id, then the slots. Restoring or
+	// completing a cancelled meeting takes only that meeting's row lock, so a
+	// source meeting's status read below was a race: the restore could commit
+	// between the read and the unlink and leave a live meeting with its speaker
+	// slot emptied. Same mode and shape as `linkSavedSpeechToHeldSlot`. The
+	// sources' status is read here, BEFORE the lock, so the sources check below
+	// can tell a status that changed while this call waited.
+	const preSources = await conn
+		.select({ meetingId: roleSlots.meetingId, status: meetings.status })
+		.from(roleSlots)
+		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+		.where(eq(roleSlots.speechId, args.speechId));
+	const preStatus = new Map(preSources.map((s) => [s.meetingId, s.status]));
+	const lockedMeetingIds = [
+		...new Set([slot.meetingId, ...preSources.map((s) => s.meetingId)]),
+	].sort();
+	const lockedMeetings = await conn
+		.select({ id: meetings.id, status: meetings.status })
+		.from(meetings)
+		.where(inArray(meetings.id, lockedMeetingIds))
+		.orderBy(asc(meetings.id))
+		.for("no key update");
+	const targetMeeting = lockedMeetings.find((m) => m.id === slot.meetingId);
+	if (!targetMeeting) throw new Error("Meeting not found.");
+	// The target's status read at the top is a snapshot; judge the locked row.
+	assertMeetingAccepts(targetMeeting.status, "record", {
+		messages: { cancelled: "That meeting is cancelled." },
+	});
+
 	// Take the slot rows this writes, the target and every slot still holding
 	// the speech, `FOR UPDATE` in ASCENDING id, before writing either (#1641).
 	// The unlink below writes the source and the UPDATE after it writes the
@@ -374,16 +407,14 @@ export async function attachSpeechToOpenSlot(
 	// holds the target and waits on the source (40P01). One ordered statement:
 	// the sort runs before the row locks, so they are taken in id order.
 	//
-	// NOT a full guarantee. The statement locks the sources its snapshot saw.
-	// The sources are read again below, so a slot that gained the speech while
-	// this waited is SEEN, but it was not locked here: the unlink then locks it
-	// out of id order. That needs a second relink of this same speech to commit
-	// while this one waits, and a lineup-locking tool call on the meeting at the
-	// same moment; Postgres then aborts one of them (40P01) and nothing is
-	// corrupted. Left as is: closing it means serialising relinks per speech.
-	// The lock also covers a source in another club or a completed meeting,
-	// which the checks below go on to refuse, so a relink can now wait on that
-	// row's writer before it is refused.
+	// Since #1715 the meeting rows above are held first, and the lineup-locking
+	// tools take the meeting row before the slots, so this ordering is a second
+	// line of defence rather than the only one. A slot that gained the speech
+	// while this waited is SEEN by the sources read below, but it sits on a
+	// meeting that was not locked, and that read refuses it (reload) before any
+	// write. The lock also covers a source in another club or a completed
+	// meeting, which the checks below go on to refuse, so a relink can wait on
+	// that row's writer before it is refused.
 	await conn
 		.select({ id: roleSlots.id })
 		.from(roleSlots)
@@ -403,6 +434,7 @@ export async function attachSpeechToOpenSlot(
 	const sources = await conn
 		.select({
 			id: roleSlots.id,
+			meetingId: roleSlots.meetingId,
 			clubId: meetings.clubId,
 			meetingStatus: meetings.status,
 		})
@@ -417,6 +449,14 @@ export async function attachSpeechToOpenSlot(
 			...PLAN_ACCEPTING_CANCELLED,
 			messages: { completed: SPEECH_ON_COMPLETED_MEETING_MESSAGE },
 		});
+		// A source meeting whose status changed while this waited on the lock (a
+		// restore, say) was judged on a stale read: moving the speech now would
+		// empty a slot on a meeting that is live again. A speech that moved onto a
+		// meeting this did not lock has no pre-lock status, so it differs too and
+		// is refused here as well. Nothing is written.
+		if (preStatus.get(source.meetingId) !== source.meetingStatus) {
+			throw new Error(SLOT_CHANGED_RELOAD_MESSAGE);
+		}
 	}
 	if (sources.length > 0) {
 		await conn
