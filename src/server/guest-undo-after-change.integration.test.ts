@@ -1194,6 +1194,8 @@ describe.skipIf(!hasTestDb)(
 				const res = await undo(guestId);
 
 				expect(res.membershipDeleted).toBe(false);
+				// The result carries the status it was left as (the board's toast).
+				expect(res.statusLeftAs).toBe("former");
 				const after = await memberRow(membershipId);
 				expect(after?.status).toBe("former");
 				expect(after?.endedAt).toBe(ended);

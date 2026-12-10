@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { activityActionEnum } from "#/db/schema";
 import type { ActivityEntry } from "#/server/activity-feed";
-import { formatActivity } from "./activity-format";
+import {
+	formatActivity,
+	GUEST_CONVERSION_UNDONE_CHANGE,
+} from "./activity-format";
 
 const base = {
 	id: "1",
@@ -269,6 +272,26 @@ describe("formatActivity", () => {
 		);
 		expect(formatActivity(mk("member_merge")).summary).toMatch(/merged/i);
 		expect(formatActivity(mk("member_remove")).summary).toMatch(/removed/i);
+	});
+
+	// protects=the undo of a guest conversion that left the member standing reads as
+	// an undone conversion naming the guest, not as "updated a member's details"
+	// (nothing on the member changed); fails_when=the change arm is dropped;
+	// no_claim=the writer (guest-undo-left-standing integration test)
+	it("member_edit with the undone-conversion change names the guest and the member left in place", () => {
+		const e = {
+			...base,
+			action: "member_edit",
+			targetType: "member",
+			roleName: null,
+			actorName: "Rasheed",
+			subjectName: "Ana Guest",
+			change: GUEST_CONVERSION_UNDONE_CHANGE,
+		} as ActivityEntry;
+		const summary = formatActivity(e).summary;
+		expect(summary).toContain("Ana Guest");
+		expect(summary).toMatch(/undid.*conversion.*left the member in place/i);
+		expect(summary).not.toMatch(/details/i);
 	});
 
 	// protects=a cross-club link reads "linked <name> to the same person in another club" and names nothing of the other club, and is not worded as a member merge or a member link; fails_when=the crossClubLink arm is dropped (it would read "merged a duplicate member"); no_claim=the feed's mapping from detail (guest-cross-club integration test)

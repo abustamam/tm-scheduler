@@ -11,6 +11,12 @@ export const GUEST_CROSS_CLUB_LINK_CHANGE = "guest_cross_club_link";
  *  (#1328). The writer (`members-logic.ts`) and this formatter share the spelling. */
 export const MEMBERSHIP_ENDED_CHANGE = "membership_ended";
 
+/** `detail.change` of the `member_edit` row an undo of a guest conversion writes
+ *  when it leaves the membership standing (#1698): nothing on the member changed,
+ *  the guest was detached. The writer (`guest-pipeline-logic.ts`) and this
+ *  formatter share the spelling. */
+export const GUEST_CONVERSION_UNDONE_CHANGE = "guest_conversion_undone";
+
 export interface FormattedActivity {
 	actor: string;
 	summary: string;
@@ -104,10 +110,14 @@ export function formatActivity(entry: ActivityEntry): FormattedActivity {
 			summary = `added member "${entry.subjectName ?? "someone"}"`;
 			break;
 		case "member_edit":
-			summary =
-				entry.change === MEMBERSHIP_ENDED_CHANGE
-					? `ended ${entry.subjectName ?? "a member"}'s membership`
-					: "updated a member's details";
+			if (entry.change === MEMBERSHIP_ENDED_CHANGE) {
+				summary = `ended ${entry.subjectName ?? "a member"}'s membership`;
+			} else if (entry.change === GUEST_CONVERSION_UNDONE_CHANGE) {
+				// `subjectName` is the guest (`detail.name`), as on the undo's other row.
+				summary = `undid ${entry.subjectName ?? "a guest"}'s conversion to a member, and left the member in place`;
+			} else {
+				summary = "updated a member's details";
+			}
 			break;
 		case "member_merge": {
 			// Two different events share this action, deliberately: a member↔member
