@@ -18,6 +18,7 @@ import {
 	meetings,
 	officerTerms,
 	roleSlots,
+	venues,
 } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
 import { utcToZonedWallTime } from "#/lib/datetime";
@@ -1402,6 +1403,282 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			const err = await expectMcpError(preview({}), "VALIDATION");
 			expect(err.message).toContain("location");
 			expect(err.message).toContain("defaultJoinUrl");
+		});
+	});
+	// #1705: the venue pick inputs. Card: protects=the schedule pair
+	// (venueId/room) and the club default pair (defaultVenueId/defaultRoom) each
+	// set exactly the stored pair the issue's worked examples name and never touch
+	// each other; fails_when=a pair moves the other, a text field and a pick in one
+	// call is accepted, another club's or an archived venue is accepted, or a
+	// rename, address edit or archive between preview and apply applies;
+	// no_claim=the resolver's own tables (venue-logic suites) and the app's picker.
+	describe("venue pick (#1705)", () => {
+		async function mk(name: string, address: string | null = null) {
+			const [v] = await testDb
+				.insert(venues)
+				.values({ clubId: seed.clubId, name, address })
+				.returning({ id: venues.id });
+			return (v as { id: string }).id;
+		}
+		async function pairs() {
+			const rule = await getRecurrenceRule(seed.clubId);
+			const club = await testDb.query.clubs.findFirst({
+				where: eq(clubs.id, seed.clubId),
+			});
+			return {
+				rule: { venueId: rule?.venueId, room: rule?.room },
+				club: { venueId: club?.defaultVenueId, room: club?.defaultRoom },
+			};
+		}
+		let mainHall: string;
+		let annex: string;
+		let library: string;
+		beforeEach(async () => {
+			mainHall = (await pairs()).rule.venueId as string;
+			annex = await mk("Annex", "9 Side St");
+			library = await mk("Library");
+			await testDb
+				.update(clubMeetingRecurrence)
+				.set({ room: "100" })
+				.where(eq(clubMeetingRecurrence.clubId, seed.clubId));
+			await testDb
+				.update(clubs)
+				.set({ defaultVenueId: library, defaultRoom: "Rm 7" })
+				.where(eq(clubs.id, seed.clubId));
+		});
+
+		it("venueId alone moves the schedule to that venue, drops its room, and leaves the club default alone", async () => {
+			const input = { venueId: annex };
+			const p = await preview(input);
+			expect(p.plan.changes.location).toEqual({
+				from: "Main Hall · 100",
+				to: "Annex",
+			});
+			expect(p.plan.changes.defaultLocation).toBeUndefined();
+			await apply(input, p.planHash as string);
+			expect(await pairs()).toEqual({
+				rule: { venueId: annex, room: null },
+				club: { venueId: library, room: "Rm 7" },
+			});
+		});
+
+		it("room alone changes the room at the schedule's current venue", async () => {
+			const input = { room: "200" };
+			const p = await preview(input);
+			expect(p.plan.changes.location).toEqual({
+				from: "Main Hall · 100",
+				to: "Main Hall · 200",
+			});
+			await apply(input, p.planHash as string);
+			expect((await pairs()).rule).toEqual({ venueId: mainHall, room: "200" });
+		});
+
+		it("room alone with no stored venue is VALIDATION and writes nothing", async () => {
+			await testDb
+				.update(clubMeetingRecurrence)
+				.set({ venueId: null, room: null, location: null })
+				.where(eq(clubMeetingRecurrence.clubId, seed.clubId));
+			const before = await snapshot();
+			await expectMcpError(preview({ room: "200" }), "VALIDATION");
+			expect(await snapshot()).toEqual(before);
+		});
+
+		it("venueId and room together set both", async () => {
+			const input = { venueId: annex, room: "B" };
+			const p = await preview(input);
+			expect(p.plan.changes.location?.to).toBe("Annex · B");
+			await apply(input, p.planHash as string);
+			expect((await pairs()).rule).toEqual({ venueId: annex, room: "B" });
+		});
+
+		it("venueId null clears venue and room; room null clears only the room", async () => {
+			const p1 = await preview({ room: null });
+			await apply({ room: null }, p1.planHash as string);
+			expect((await pairs()).rule).toEqual({ venueId: mainHall, room: null });
+			const p2 = await preview({ venueId: null });
+			expect(p2.plan.changes.location).toEqual({
+				from: "Main Hall",
+				to: null,
+			});
+			await apply({ venueId: null }, p2.planHash as string);
+			expect((await pairs()).rule).toEqual({ venueId: null, room: null });
+		});
+
+		it("a room with venueId null is VALIDATION", async () => {
+			await expectMcpError(
+				preview({ venueId: null, room: "200" }),
+				"VALIDATION",
+			);
+		});
+
+		it("the club default pair changes alone: the schedule is untouched", async () => {
+			const input = { defaultVenueId: mainHall, defaultRoom: "Hall B" };
+			const p = await preview(input);
+			expect(p.plan.changes.defaultLocation).toEqual({
+				from: "Library · Rm 7",
+				to: "Main Hall · Hall B",
+			});
+			expect(p.plan.changes.location).toBeUndefined();
+			await apply(input, p.planHash as string);
+			expect(await pairs()).toEqual({
+				rule: { venueId: mainHall, room: "100" },
+				club: { venueId: mainHall, room: "Hall B" },
+			});
+		});
+
+		it("defaultRoom alone, and defaultVenueId null, follow the same shapes as the schedule pair", async () => {
+			const p1 = await preview({ defaultRoom: "Rm 8" });
+			await apply({ defaultRoom: "Rm 8" }, p1.planHash as string);
+			expect((await pairs()).club).toEqual({ venueId: library, room: "Rm 8" });
+			const p2 = await preview({ defaultRoom: null });
+			await apply({ defaultRoom: null }, p2.planHash as string);
+			expect((await pairs()).club).toEqual({ venueId: library, room: null });
+			const p3 = await preview({ defaultVenueId: null });
+			await apply({ defaultVenueId: null }, p3.planHash as string);
+			expect((await pairs()).club).toEqual({ venueId: null, room: null });
+			await expectMcpError(preview({ defaultRoom: "x" }), "VALIDATION");
+		});
+
+		it("both pairs in one call change independently", async () => {
+			const input = { venueId: annex, defaultVenueId: mainHall };
+			const p = await preview(input);
+			await apply(input, p.planHash as string);
+			expect(await pairs()).toEqual({
+				rule: { venueId: annex, room: null },
+				club: { venueId: mainHall, room: null },
+			});
+		});
+
+		it("text and a pick for the same pair is VALIDATION; text for one pair and a pick for the other is fine", async () => {
+			await expectMcpError(
+				preview({ location: "Annex", venueId: annex }),
+				"VALIDATION",
+			);
+			await expectMcpError(
+				preview({ location: "Annex", room: "B" }),
+				"VALIDATION",
+			);
+			await expectMcpError(
+				preview({ defaultLocation: "Annex", defaultVenueId: annex }),
+				"VALIDATION",
+			);
+			await expectMcpError(
+				preview({ defaultLocation: "Annex", defaultRoom: "B" }),
+				"VALIDATION",
+			);
+			const ok = await preview({ location: "Annex", defaultVenueId: mainHall });
+			expect(ok.plan.changes.location?.to).toBe("Annex");
+			expect(ok.plan.changes.defaultLocation?.to).toBe("Main Hall");
+		});
+
+		it("another club's venue is VALIDATION for both pairs and writes nothing", async () => {
+			const other = await seedClub();
+			try {
+				const [v] = await testDb
+					.insert(venues)
+					.values({ clubId: other.clubId, name: "Elsewhere" })
+					.returning({ id: venues.id });
+				const foreign = (v as { id: string }).id;
+				const before = await snapshot();
+				await expectMcpError(preview({ venueId: foreign }), "VALIDATION");
+				await expectMcpError(
+					preview({ defaultVenueId: foreign }),
+					"VALIDATION",
+				);
+				await expectMcpError(
+					apply({ venueId: foreign }, "any-hash"),
+					"VALIDATION",
+				);
+				expect(await snapshot()).toEqual(before);
+			} finally {
+				await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+			}
+		});
+
+		it("an archived venue is refused unless it is already the pair's current one", async () => {
+			await testDb
+				.update(venues)
+				.set({ archivedAt: new Date() })
+				.where(eq(venues.id, annex));
+			await expectMcpError(preview({ venueId: annex }), "VALIDATION");
+			// The current venue, archived: its room can still be edited.
+			await testDb
+				.update(venues)
+				.set({ archivedAt: new Date() })
+				.where(eq(venues.id, mainHall));
+			const p = await preview({ room: "300" });
+			await apply({ room: "300" }, p.planHash as string);
+			expect((await pairs()).rule).toEqual({ venueId: mainHall, room: "300" });
+		});
+
+		for (const [label, change] of [
+			["renamed", { name: "Annex Renamed" }],
+			["given a new address", { address: "1 New Rd" }],
+			["archived", { archivedAt: new Date() }],
+		] as const) {
+			it(`a venue ${label} between preview and apply is PLAN_STALE and nothing is written`, async () => {
+				const input = { venueId: annex };
+				const p = await preview(input);
+				await testDb.update(venues).set(change).where(eq(venues.id, annex));
+				const before = await snapshot();
+				const err = await expectMcpError(
+					apply(input, p.planHash as string),
+					"PLAN_STALE",
+				);
+				expect(await snapshot()).toEqual(before);
+				const fresh = (
+					err.detail as {
+						plan: {
+							venuePicks: {
+								schedule: { venue: { name: string }; rejected: string | null };
+							};
+						};
+					}
+				).plan;
+				const pick = fresh.venuePicks.schedule;
+				if (label === "archived") expect(pick.rejected).toMatch(/archived/);
+				else expect(pick.rejected).toBeNull();
+				if (label === "renamed") expect(pick.venue.name).toBe("Annex Renamed");
+			});
+		}
+
+		it("the default pair's venue renamed between preview and apply is PLAN_STALE", async () => {
+			const input = { defaultVenueId: annex };
+			const p = await preview(input);
+			await testDb
+				.update(venues)
+				.set({ name: "Annex Two" })
+				.where(eq(venues.id, annex));
+			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
+		});
+
+		it("a new meeting the top-up creates after a schedule venue change gets that venue's label", async () => {
+			const last = (
+				await testDb
+					.select({ id: meetings.id, scheduledAt: meetings.scheduledAt })
+					.from(meetings)
+					.where(eq(meetings.clubId, seed.clubId))
+			).sort((a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime());
+			await testDb
+				.delete(meetings)
+				.where(eq(meetings.id, last[last.length - 1]?.id as string));
+			const input = { venueId: annex, room: "B" };
+			const p = await preview(input);
+			expect(p.plan.created[0]?.location).toBe("Annex · B");
+			await apply(input, p.planHash as string);
+			const made = await testDb
+				.select({
+					venueId: meetings.venueId,
+					room: meetings.room,
+					location: meetings.location,
+				})
+				.from(meetings)
+				.where(
+					and(eq(meetings.clubId, seed.clubId), eq(meetings.venueId, annex)),
+				);
+			expect(made).toEqual([
+				{ venueId: annex, room: "B", location: "Annex · B" },
+			]);
 		});
 	});
 });

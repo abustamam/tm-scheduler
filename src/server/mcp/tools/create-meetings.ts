@@ -36,6 +36,15 @@ import { VenueValidationError } from "#/server/venue-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";
+import {
+	assertPickAllowed,
+	assertTextOrPick,
+	type PickPlan,
+	pickSent,
+	planVenuePick,
+	ROOM_INPUT,
+	VENUE_ID_INPUT,
+} from "./venue-input";
 
 export const CREATE_MEETINGS_TOOL = "create_meetings";
 
@@ -68,7 +77,11 @@ const inputSchema = {
 		.string()
 		.max(300)
 		.optional()
-		.describe("Optional location for every new meeting."),
+		.describe(
+			"Optional location for every new meeting, as free text. To set an exact venue send venueId (from list_venues) instead, not both.",
+		),
+	venueId: VENUE_ID_INPUT,
+	room: ROOM_INPUT,
 	planHash: z
 		.string()
 		.min(1)
@@ -88,7 +101,10 @@ type PlanLine = {
 type BlockedLine = { date: string; time: string; reason: string };
 type CreatePlan = {
 	timezone: string;
+	/** The location every new meeting gets: the venue's short label when a venue was picked. */
 	location: string | null;
+	/** Present only when venueId or room was sent: the resolved pick, venue snapshot included. */
+	venue?: PickPlan;
 	lines: PlanLine[];
 	blocking: BlockedLine[];
 };
@@ -102,6 +118,7 @@ async function buildPlan(
 	timezone: string,
 	dates: string[],
 	location: string | null,
+	pick: PickPlan | null,
 ): Promise<CreatePlan> {
 	const existing = await conn
 		.select({ scheduledAt: meetings.scheduledAt })
@@ -146,7 +163,13 @@ async function buildPlan(
 		}
 		lines.push({ date, time, status: "would_create" });
 	}
-	return { timezone, location, lines, blocking };
+	return {
+		timezone,
+		location: pick ? pick.label : location,
+		...(pick && { venue: pick }),
+		lines,
+		blocking,
+	};
 }
 
 function summarize(plan: CreatePlan): string {
@@ -175,7 +198,8 @@ export const createMeetingsTool: McpToolDefinition = {
 		description:
 			"Create empty meetings on the club's default agenda, one per date. " +
 			`Send clubId and 1 to ${MAX_BATCH} dates as club-local YYYY-MM-DDTHH:mm, ` +
-			"and an optional location. This makes bare meetings with the default " +
+			"and an optional location (free text) or, for an exact venue, venueId from " +
+			"list_venues with an optional room (not both). This makes bare meetings with the default " +
 			"length and role slots; to set themes or a word of the day use " +
 			"upsert_agendas or edit_meeting. Without planHash this writes nothing: " +
 			"it returns, per date, would_create or skipped (a meeting already " +
@@ -207,6 +231,27 @@ export const createMeetingsTool: McpToolDefinition = {
 		}
 		const args = parsed.data;
 		const location = args.location?.trim() || null;
+		assertTextOrPick(
+			{ text: "location", venueId: "venueId", room: "room" },
+			args.location,
+			args,
+		);
+		// A new meeting has no stored venue, so a room alone has none to sit in.
+		const noVenue = { venueId: null, room: null };
+		const pickOf = async (
+			conn: Parameters<typeof planVenuePick>[0],
+			lock: boolean,
+		) =>
+			pickSent(args)
+				? planVenuePick(
+						conn,
+						club.clubId,
+						noVenue,
+						args,
+						{ venueId: "venueId", room: "room" },
+						{ lock },
+					)
+				: null;
 
 		const hashOf = (plan: CreatePlan) =>
 			planHash({
@@ -217,12 +262,15 @@ export const createMeetingsTool: McpToolDefinition = {
 			});
 
 		if (args.planHash === undefined) {
+			const pick = await pickOf(db, false);
+			assertPickAllowed(pick);
 			const plan = await buildPlan(
 				db,
 				club.clubId,
 				club.timezone,
 				args.dates,
 				location,
+				pick,
 			);
 			return {
 				applied: false,
@@ -243,14 +291,17 @@ export const createMeetingsTool: McpToolDefinition = {
 			  };
 		const outcome = await db.transaction(async (tx): Promise<Outcome> => {
 			await lockClubForWrite(tx, club.clubId);
+			const pick = await pickOf(tx, true);
 			const plan = await buildPlan(
 				tx,
 				club.clubId,
 				club.timezone,
 				args.dates,
 				location,
+				pick,
 			);
 			if (hashOf(plan) !== expected) return { stale: plan };
+			assertPickAllowed(pick);
 			if (plan.blocking.length > 0) {
 				throw new McpError("BLOCKED", BLOCKED_MESSAGE, {
 					blocking: plan.blocking,
@@ -266,7 +317,10 @@ export const createMeetingsTool: McpToolDefinition = {
 			const batch = await applyBatchCreateMeetings({
 				clubId: club.clubId,
 				wallTimes: walls,
-				location,
+				// A venue pick writes the pair; text goes through the resolver.
+				...(pick
+					? { venueId: pick.next.venueId, room: pick.next.room }
+					: { location }),
 				tx,
 			}).catch((err: unknown) => {
 				if (err instanceof VenueValidationError) {
