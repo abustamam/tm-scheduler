@@ -1084,14 +1084,23 @@ function GuestRowActions({
 			!window.confirm(
 				`Undo ${guest.name}'s conversion? This removes the membership it ` +
 					`created and returns them to Following up, with any roles they hold ` +
-					`going back to the guest.`,
+					`going back to the guest. If an admin has changed the member's ` +
+					`status or role since, the member stays as set and keeps their ` +
+					`roles, and only the guest card returns to Following up.`,
 			)
 		) {
 			return;
 		}
 		void withBusyToast(async () => {
-			await undoGuestConversion({ data: { clubId, guestId: guest.id } });
-			toast.success(`${guest.name} is a guest again.`);
+			const res = await undoGuestConversion({
+				data: { clubId, guestId: guest.id },
+			});
+			toast.success(
+				res.statusLeftAs
+					? `${guest.name} is a guest again. Their membership was left ` +
+							`standing as ${res.statusLeftAs}, and it keeps its roles.`
+					: `${guest.name} is a guest again.`,
+			);
 			await router.invalidate();
 		});
 	}

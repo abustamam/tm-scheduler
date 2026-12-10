@@ -38,7 +38,6 @@ import {
 import {
 	JOIN_DATE_MARGIN_MS,
 	UNDO_MEMBER_HAS_HISTORY_MESSAGE,
-	UNDO_MEMBERSHIP_EDITED_MESSAGE,
 	UNDO_MEMBERSHIP_MERGED_MESSAGE,
 	UNDO_NO_RECORD_MESSAGE,
 } from "#/lib/guest-convert";
@@ -192,14 +191,17 @@ describe.skipIf(!hasTestDb)(
 				);
 		}
 
-		async function undoDetail(membershipId: string) {
+		async function undoDetail(
+			membershipId: string,
+			action: "member_remove" | "member_edit" = "member_remove",
+		) {
 			const [row] = await testDb
 				.select({ detail: activityLog.detail })
 				.from(activityLog)
 				.where(
 					and(
 						eq(activityLog.clubId, seed.clubId),
-						eq(activityLog.action, "member_remove"),
+						eq(activityLog.action, action),
 						eq(activityLog.targetId, membershipId),
 					),
 				)
@@ -1894,11 +1896,13 @@ describe.skipIf(!hasTestDb)(
 
 		describe("a status or role an admin set after the convert created the membership (item 5)", () => {
 			// protects=an admin's promotion, end date or inactive flag on a membership
-			// the conversion created is not deleted with it: the undo refuses and the
-			// membership, with the decision, is still there;
-			// fails_when=the created path stops asking whether an admin edited the
-			// membership (it deleted the promoted admin and the ended member);
-			// no_claim=an edit that changes none of the three (next test)
+			// the conversion created does NOT strand the guest (#1698): the guest goes
+			// back to Following up, the membership stays exactly as the admin set it,
+			// and the record says it was left standing and why;
+			// fails_when=the created path refuses on an edit again (it threw, and a
+			// guest whose member was set inactive could never leave `joined`), or
+			// deletes the row, or writes a column on it;
+			// no_claim=an edit that changes none of the three (test below)
 			it.each([
 				[
 					"promoted to admin",
@@ -1915,16 +1919,94 @@ describe.skipIf(!hasTestDb)(
 					(id: string) => setStatus(id, "inactive"),
 					{ clubRole: "member", status: "inactive" },
 				],
-			])("refuses when the member was %s", async (label, edit, expected) => {
+			])("detaches the guest and leaves the member standing when %s", async (label, edit, expected) => {
 				const { guestId, membershipId } = await converted(`Edited ${label}`);
 				await edit(membershipId);
+				const before = await memberRow(membershipId);
 
-				expect(await refusalOf(guestId)).toBe(UNDO_MEMBERSHIP_EDITED_MESSAGE);
+				const res = await undo(guestId);
 
-				await expectUntouched(guestId, membershipId);
+				expect(res.membershipDeleted).toBe(false);
+				expect(res.slotIds).toEqual([]);
+				expect(res.statusLeftAs).toBe(expected.status);
+				const g = await guestRow(guestId);
+				expect(g?.stage).toBe("following_up");
+				expect(g?.convertedMembershipId).toBeNull();
 				const after = await memberRow(membershipId);
+				expect(after).toEqual(before);
 				expect(after?.clubRole).toBe(expected.clubRole);
 				expect(after?.status).toBe(expected.status);
+				const detail = await undoDetail(membershipId, "member_edit");
+				expect(detail).toMatchObject({
+					undoneGuestId: guestId,
+					membershipDeleted: false,
+					statusLeftAs: expected.status,
+					leftBecause: "changed_since",
+				});
+				expect(detail).not.toHaveProperty("personId");
+				// Nothing was removed, so no `member_remove` row.
+				expect(await undoRecords(membershipId)).toEqual([]);
+			});
+
+			// protects=converting the same guest again reuses the standing
+			// membership: one membership for the Person in the club, not two;
+			// fails_when=the undo leaves the guest pointing at nothing AND the
+			// membership unreachable by convert's dedupe (a second row appears);
+			// no_claim=the status the re-convert wakes the member to
+			it("a re-convert reuses the standing membership", async () => {
+				const email = `again-${randomUUID()}@example.com`;
+				const [g] = await testDb
+					.insert(guests)
+					.values(
+						await withGuestPerson(
+							{ clubId: seed.clubId, name: "Again", email },
+							testDb,
+						),
+					)
+					.returning({ id: guests.id });
+				if (!g) throw new Error("Failed to seed guest");
+				const first = await applyConvertGuestToMember({
+					clubId: seed.clubId,
+					guestId: g.id,
+					actorMemberId: seed.adminMemberId,
+				});
+				strayPeople.push(first.personId);
+				await setStatus(first.membershipId, "former");
+				await undo(g.id);
+
+				const again = await applyConvertGuestToMember({
+					clubId: seed.clubId,
+					guestId: g.id,
+					actorMemberId: seed.adminMemberId,
+					confirmedEmail: email,
+				});
+
+				expect(again.membershipId).toBe(first.membershipId);
+				const rows = await testDb
+					.select({ id: members.id })
+					.from(members)
+					.where(
+						and(
+							eq(members.clubId, seed.clubId),
+							eq(members.personId, first.personId),
+						),
+					);
+				expect(rows).toHaveLength(1);
+			});
+
+			// protects=a created membership nobody edited is still deleted, with its
+			// member_remove record;
+			// fails_when=the leave-standing flag is true by default;
+			// no_claim=the refusals (their own tests)
+			it("still deletes a created membership nobody edited", async () => {
+				const { guestId, membershipId } = await converted("Untouched Created");
+
+				const res = await undo(guestId);
+
+				expect(res.membershipDeleted).toBe(true);
+				expect(res.statusLeftAs).toBeUndefined();
+				expect(await memberRow(membershipId)).toBeUndefined();
+				expect((await undoDetail(membershipId))?.membershipDeleted).toBe(true);
 			});
 
 			// protects=the refusal is about the three columns, not any edit: a rename

@@ -1195,6 +1195,39 @@ describe("VP Membership guest card — ⋯ menu writes", () => {
 		expect(undoGuestConversion).toHaveBeenCalledTimes(1);
 	});
 
+	it("says the membership was left standing, its status and that it keeps its roles, when an admin had changed it", async () => {
+		const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+		vi.mocked(undoGuestConversion).mockResolvedValue({
+			ok: true,
+			slotIds: [],
+			membershipDeleted: false,
+			statusLeftAs: "former",
+			// biome-ignore lint/suspicious/noExplicitAny: the server fn's wrapped return type
+		} as any);
+		await renderRoute([
+			guestRow({
+				stage: "joined",
+				convertedMembershipId: MEMBERSHIP,
+				conversionUndoable: true,
+			}),
+		]);
+		openMoreMenu("Ada Guest");
+		fireEvent.click(
+			await screen.findByRole("menuitem", { name: "Undo conversion" }),
+		);
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Ada Guest is a guest again. Their membership was left standing as former, and it keeps its roles.",
+			),
+		);
+		// The confirm text names the case, so the admin is told before they click.
+		expect(confirm).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"the member stays as set and keeps their roles, and only the guest card returns to Following up",
+			),
+		);
+	});
+
 	it("deletes from the confirm dialog and says how many roles went back to Open", async () => {
 		vi.mocked(deleteGuest).mockResolvedValue(
 			// biome-ignore lint/suspicious/noExplicitAny: the server fn's wrapped return type
