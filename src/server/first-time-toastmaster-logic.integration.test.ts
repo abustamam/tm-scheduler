@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { user } from "#/db/auth-schema";
 import {
 	clubs,
 	guests,
@@ -366,15 +367,54 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 				expect(JSON.stringify(got)).not.toContain("5555550199");
 			});
 
-			// protects=an officer who is also the Toastmaster keeps the officer view (phone included) from the server; fails_when=the officer branch is replaced by the stripped one; no_claim=the self-exclusion for officers (client, panel test)
-			it("an officer who is the Toastmaster keeps the phone", async () => {
-				await seedTmodWithAFirstTimer();
+			// protects=an officer who IS this meeting's Toastmaster gets the officer view from the server: phones kept, and the server does not drop their own entry (the client does, #1679); fails_when=the officer branch is replaced by the Toastmaster strip or the self-filter; no_claim=the client-side self-exclusion (panel test)
+			it("an officer who is this meeting's Toastmaster keeps the phone", async () => {
+				const [spk] = await testDb
+					.insert(roleDefinitions)
+					.values({
+						clubId: seeded.clubId,
+						name: "Speaker",
+						key: "speaker",
+						category: "speaker",
+						isSpeakerRole: true,
+					})
+					.returning({ id: roleDefinitions.id });
+				await setMemberPhone(seeded.memberId, "+15555550177");
+				await setMemberPhone(seeded.adminMemberId, "+15555550199");
+				// The signed-in officer is the Toastmaster; the member holds Speaker.
+				await holdTm(seeded.meetingId, { memberId: seeded.adminMemberId });
+				await holdTm(seeded.meetingId, { memberId: seeded.memberId }, spk.id);
 				sessionUserId = seeded.adminUserId;
 				const got = (await getMeeting({ data: seeded.meetingId }))
 					.firstTimeRoleHolders;
-				expect(
-					got?.find((h) => h.memberId === seeded.adminMemberId)?.phone,
-				).toBe("+15555550199");
+				expect(got?.find((h) => h.memberId === seeded.memberId)?.phone).toBe(
+					"+15555550177",
+				);
+				// Server-side the officer's own entry stays; the client drops it.
+				expect(got?.map((h) => h.memberId).sort()).toEqual(
+					[seeded.adminMemberId, seeded.memberId].sort(),
+				);
+			});
+
+			// protects=a signed-in user with no membership in the club (a guest) gets null even though a first-timer exists; fails_when=the gate opens for a non-member; no_claim=signed-out readers (above)
+			it("a signed-in non-member gets null", async () => {
+				await seedTmodWithAFirstTimer();
+				const strangerId = randomUUID();
+				await testDb.insert(user).values({
+					id: strangerId,
+					name: "Stranger",
+					email: `stranger-${strangerId}@example.test`,
+					emailVerified: true,
+				});
+				try {
+					sessionUserId = strangerId;
+					expect(
+						(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
+					).toBeNull();
+				} finally {
+					sessionUserId = null;
+					await testDb.delete(user).where(eq(user.id, strangerId));
+				}
 			});
 
 			// protects=a member who held the Toastmaster slot at an EARLIER meeting, not this one, gets null; fails_when=the gate reads any Toastmaster slot instead of this meeting's; no_claim=nothing else
@@ -564,9 +604,11 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 				"./first-time-toastmaster-logic"
 			);
 			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
-			expect(await firstTimeRoleHoldersFor(seeded.meetingId, false)).toBeNull();
 			expect(
-				await firstTimeRoleHoldersFor(seeded.meetingId, true),
+				await firstTimeRoleHoldersFor(seeded.meetingId, false, null, []),
+			).toBeNull();
+			expect(
+				await firstTimeRoleHoldersFor(seeded.meetingId, true, null, []),
 			).toHaveLength(1);
 		});
 	});

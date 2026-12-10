@@ -171,8 +171,8 @@ function FirstTimeRoleRow({
  */
 /**
  * Who the viewer may see in the first-time list (#1679, #1686): an officer
- * outside preview, or this meeting's Toastmaster, and never themselves ("an
- * entry about themself"). The Toastmaster's rows carry no phone, so their
+ * outside preview, or this meeting's Toastmaster; never an entry about
+ * themselves. The Toastmaster's rows carry no phone, so their
  * "Note to" action is copy-only. The server already strips the phone for a
  * non-officer Toastmaster; the strip here covers an officer who is the
  * Toastmaster previewing as a member, whose payload still has it. The ONE

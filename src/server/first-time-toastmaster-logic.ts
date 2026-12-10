@@ -5,7 +5,7 @@
 import { and, asc, count, eq, inArray, isNotNull, lt, ne } from "drizzle-orm";
 import { db } from "#/db";
 import { meetings, members, roleDefinitions, roleSlots } from "#/db/schema";
-import { TMOD_ROLE_KEY } from "#/lib/meeting-roles";
+import { deriveMeetingRoleFlags, TMOD_ROLE_KEY } from "#/lib/meeting-roles";
 import { greetingName } from "#/lib/person-name";
 import { contactKey, loadHolderContacts } from "./meeting-contacts-logic";
 
@@ -21,7 +21,7 @@ export interface FirstTimeRoleHolder {
 	name: string;
 	/** What to greet them by; never blank. */
 	preferredName: string;
-	/** E.164-ish, or null. Contact: officers only, see `firstTimeRoleHoldersFor`. */
+	/** E.164-ish, or null. Always null for the Toastmaster (not an officer); see `firstTimeRoleHoldersFor`. */
 	phone: string | null;
 	/** `role_definitions.key` when set, else the definition id. */
 	roleIdentity: string;
@@ -199,14 +199,30 @@ export async function firstTimeRoleHolders(
 }
 
 /**
- * The payload's field: the list for a viewer who manages the club, null for
- * everyone else. The phone and the fact that someone is new are the officer's
- * (same gate as the roster's contact fields), so the query does not run at all
- * for anyone else.
+ * The payload's field, and the ONE policy for who gets it (#1481, #1679,
+ * #1686):
+ *  - a viewer who manages the club gets the whole list, phone included;
+ *  - an active member (not an officer) who holds THIS meeting's Toastmaster
+ *    slot gets it without their own entry and with every phone set to null
+ *    here, so the payload never carries a contact field for them;
+ *  - everyone else (plain member, guest, signed out) gets null, and the query
+ *    does not run.
+ * `nonOfficerMemberId` is the viewer's active member row in this club, read
+ * only on the non-officer path (null for an officer, a guest, signed out).
  */
 export async function firstTimeRoleHoldersFor(
 	meetingId: string,
 	canManage: boolean,
+	nonOfficerMemberId: string | null,
+	slots: Parameters<typeof deriveMeetingRoleFlags>[0],
 ): Promise<FirstTimeRoleHolder[] | null> {
-	return canManage ? firstTimeRoleHolders(meetingId) : null;
+	if (canManage) return firstTimeRoleHolders(meetingId);
+	if (
+		nonOfficerMemberId === null ||
+		!deriveMeetingRoleFlags(slots, nonOfficerMemberId).isTmod
+	)
+		return null;
+	return (await firstTimeRoleHolders(meetingId))
+		.filter((h) => h.memberId !== nonOfficerMemberId)
+		.map((h) => ({ ...h, phone: null }));
 }

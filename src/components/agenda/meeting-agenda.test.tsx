@@ -689,7 +689,7 @@ describe("first-time marker (#1679)", () => {
 		expect(screen.getByText("1st time")).toBeTruthy();
 	});
 
-	// protects=this meeting's Toastmaster, not an officer, sees the marker; fails_when=the marker is still gated on canManage; no_claim=who the route passes marks to
+	// protects=this meeting's Toastmaster, not an officer, sees the marker; fails_when=the marker is still gated on canAssign; no_claim=who the route passes marks to
 	it("shows for the Toastmaster who is not an officer", () => {
 		renderAgenda(viewerOf(false, true), [held()], undefined, undefined, {
 			firstTimeSlotIds: marks,

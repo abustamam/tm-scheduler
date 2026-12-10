@@ -20,7 +20,7 @@ import {
 	MEETING_LIMITS,
 	MEETING_UPDATE_FIELDS,
 } from "#/lib/meeting-limits";
-import { deriveMeetingRoleFlags, pairedRoleIds } from "#/lib/meeting-roles";
+import { pairedRoleIds } from "#/lib/meeting-roles";
 import { officerPositionLabel } from "#/lib/officers";
 import { PROMO_LIMITS } from "#/lib/promo-template";
 import { nonMemberMeetingRow } from "#/lib/public-meeting-payload";
@@ -36,7 +36,7 @@ import {
 	isReadableClubForMember,
 } from "./club-readable-logic";
 import { loadMeetingCoverRequests } from "./cover-logic";
-import { firstTimeRoleHolders } from "./first-time-toastmaster-logic";
+import { firstTimeRoleHoldersFor } from "./first-time-toastmaster-logic";
 import {
 	canManageClub,
 	getActiveMembership,
@@ -309,13 +309,13 @@ async function loadMeetingDetail(
 	// The roll-aware list is for active members only: the roll is members-only,
 	// while `answeredRungs` below is public and carries the plan.
 	let viewerIsMember = canManage;
-	// The viewer's member row in this club, for the Toastmaster's first-time
-	// list below (#1686). Only read on the non-manager path.
-	let viewerMemberId: string | null = null;
+	// The viewer's member row in this club when they are NOT an officer (null
+	// for an officer), for the Toastmaster's first-time list below (#1686).
+	let nonOfficerMemberId: string | null = null;
 	if (!viewerIsMember && currentUserId) {
 		const membership = await getActiveMembership(currentUserId, meeting.clubId);
 		viewerIsMember = membership !== null;
-		viewerMemberId = membership?.id ?? null;
+		nonOfficerMemberId = membership?.id ?? null;
 	}
 	const unavailableMembers = viewerIsMember
 		? await listUnavailableWithNames(db, meetingId)
@@ -665,19 +665,15 @@ async function loadMeetingDetail(
 		pairedRoleDefinitionIds,
 		coverRequests,
 		speechIntroductions,
-		// The "first time in a role" list (#1481, #1679, #1686). An officer gets it
-		// whole (phone included). This meeting's Toastmaster, when not an officer,
-		// gets it without their own entry and with the phone stripped HERE, so
-		// the payload never carries a contact field for them. Null for everyone
-		// else: it names a person's inexperience.
-		firstTimeRoleHolders: canManage
-			? await firstTimeRoleHolders(meetingId)
-			: viewerMemberId !== null &&
-					deriveMeetingRoleFlags(slots, viewerMemberId).isTmod
-				? (await firstTimeRoleHolders(meetingId))
-						.filter((h) => h.memberId !== viewerMemberId)
-						.map((h) => ({ ...h, phone: null }))
-				: null,
+		// The "first time in a role" list (#1481, #1679, #1686): who gets it, and
+		// how, is `firstTimeRoleHoldersFor`'s policy. Null for everyone else: it
+		// names a person's inexperience.
+		firstTimeRoleHolders: await firstTimeRoleHoldersFor(
+			meetingId,
+			canManage,
+			nonOfficerMemberId,
+			slots,
+		),
 	};
 }
 
