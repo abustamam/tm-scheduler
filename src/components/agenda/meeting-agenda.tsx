@@ -924,6 +924,7 @@ export function MeetingAgenda({
 														shareUrl={shareUrl}
 														personalNudgeBase={personalNudgeBase}
 														targets={recruitTargets}
+														roleRecency={roleRecency[slot.roleDefinitionId]}
 														onContacted={(id, via) => onContacted?.(id, via)}
 														onUncontacted={(id) => onUncontacted?.(id)}
 													/>
