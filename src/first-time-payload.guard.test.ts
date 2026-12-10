@@ -9,6 +9,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { readSource } from "#/test/guard-source";
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)));
 
@@ -36,13 +37,17 @@ describe("first-time role holders stay officer-only (#1679)", () => {
 	it("only the officer surfaces reference the detection or its field", () => {
 		const pattern =
 			/firstTimeRoleHolders|firstTimeSlotIds|first-time-toastmaster-logic/;
-		const offenders = walk(SRC)
+		const files = walk(SRC);
+		// A walk that finds nothing would pass the sweep vacuously.
+		expect(files.length).toBeGreaterThan(200);
+		const offenders = files
 			.filter((f) => pattern.test(readFileSync(f, "utf8")))
 			.map((f) => relative(SRC, f))
 			.filter((f) => !ALLOWED.has(f));
 		expect(offenders).toEqual([]);
-		// And the allow-list is not stale: every entry still reads it.
+		// And the allow-list is not stale: every entry still reads it in CODE (a
+		// comment naming the module must not keep a dead entry green).
 		for (const f of ALLOWED)
-			expect(pattern.test(readFileSync(join(SRC, f), "utf8"))).toBe(true);
+			expect(pattern.test(readSource(join(SRC, f)))).toBe(true);
 	});
 });

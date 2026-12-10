@@ -24,6 +24,7 @@ import {
 	dutyNudgeUrls,
 	NUDGE_LINKED_DUTY_IDS,
 	nextOrientationItem,
+	nudgeSubject,
 	orientationNudgeAvailable,
 	outstandingDuties,
 	outstandingDutiesByMember,
@@ -1550,7 +1551,7 @@ describe("buildNudge firstTimeRole mode (#1679)", () => {
 			guideUrl: "https://gavelup.app/club/mcf/roles-guide",
 		});
 		expect(r.message).toBe(
-			"Hi Sam, you're Timer on Tue, Nov 10, your first time in that role. Here's what the role involves: https://gavelup.app/club/mcf/roles-guide\nWant to talk it through before the meeting?",
+			"Hi Sam, you're Timer on Tue, Nov 10, your first time in that role. Here's what the role involves: https://gavelup.app/club/mcf/roles-guide. Want to talk it through before the meeting?",
 		);
 	});
 
@@ -1562,7 +1563,7 @@ describe("buildNudge firstTimeRole mode (#1679)", () => {
 	])("leaves out the guide sentence for %j", (guideUrl) => {
 		const r = buildNudge({ ...base, roleName: "Greeter", guideUrl });
 		expect(r.message).toBe(
-			"Hi Sam, you're Greeter on Tue, Nov 10, your first time in that role.\nWant to talk it through before the meeting?",
+			"Hi Sam, you're Greeter on Tue, Nov 10, your first time in that role. Want to talk it through before the meeting?",
 		);
 	});
 
@@ -1571,6 +1572,19 @@ describe("buildNudge firstTimeRole mode (#1679)", () => {
 		const r = buildNudge({ ...base, roleName: "Speaker", isSpeaker: true });
 		expect(r.message).toContain("your first speech with us");
 		expect(r.message).not.toContain("first time in that role");
+		expect(r.message).toBe(
+			"Hi Sam, you're speaking on Tue, Nov 10, your first speech with us. Want to talk it through before the meeting?",
+		);
+	});
+
+	// protects=the email subject of a first-time draft (subjectFor's firstTimeRole arm); fails_when=the arm is dropped or isSpeaker ignored; no_claim=the body
+	it("has its own email subject, speech or role", () => {
+		expect(nudgeSubject({ ...base, roleName: "Timer" })).toBe(
+			"Your first time as Timer \u2014 Tue, Nov 10",
+		);
+		expect(
+			nudgeSubject({ ...base, roleName: "Speaker", isSpeaker: true }),
+		).toBe("Your first speech with us \u2014 Tue, Nov 10");
 	});
 });
 

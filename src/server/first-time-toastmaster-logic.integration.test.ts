@@ -58,7 +58,7 @@ vi.mock("#/lib/auth", () => ({
 }));
 
 const { firstTimeRoleHolders } = await import("./first-time-toastmaster-logic");
-const { getMeeting } = await import("#/server/meetings");
+const { getMeeting, getPublicMeetingByKey } = await import("#/server/meetings");
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.now();
@@ -315,6 +315,45 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 			expect(
 				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
 			).toBeNull();
+		});
+
+		// protects=the public loader (print, present and public reads call loadMeetingDetail(id, null)) carries no first-time data even for an eligible club, signed in as an officer or not; fails_when=the query runs for non-managers or the field is filled on the public path; no_claim=the officer path (above)
+		it("the public loader carries no first-time data", async () => {
+			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
+			// Eligible: the officer path sees the entry for the same meeting.
+			sessionUserId = seeded.adminUserId;
+			expect(
+				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
+			).toHaveLength(1);
+			for (const user of [null, seeded.adminUserId, seeded.memberUserId]) {
+				sessionUserId = user;
+				const pub = await getPublicMeetingByKey({
+					data: { clubId: seeded.clubId, key: seeded.meetingId },
+				});
+				expect(pub.firstTimeRoleHolders ?? null).toBeNull();
+			}
+		});
+
+		// protects=a slot held by a member of ANOTHER club is dropped (no name at this club) rather than crashing or leaking; fails_when=the missing-name `continue` is removed and the entry is built with an undefined name; no_claim=how that slot got there
+		it("skips a holder with no member row at this club", async () => {
+			otherClubId = randomUUID();
+			await testDb.insert(clubs).values({
+				id: otherClubId,
+				name: "Other Club",
+				slug: `other-${otherClubId}`,
+			});
+			const [foreign] = await testDb
+				.insert(members)
+				.values({
+					clubId: otherClubId,
+					personId: seeded.personId,
+					name: "Foreign Member",
+					clubRole: "member",
+					status: "active",
+				})
+				.returning({ id: members.id });
+			await holdTm(seeded.meetingId, { memberId: foreign.id });
+			expect(await firstTimeRoleHolders(seeded.meetingId)).toEqual([]);
 		});
 
 		// protects=a cancelled meeting's payload carries none, even for an officer; fails_when=the cancelled guard is dropped; no_claim=how the page renders a cancelled meeting

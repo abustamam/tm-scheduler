@@ -225,12 +225,15 @@ export const getAgendaTool: McpToolDefinition = {
 			// language. Officer audience, like the rest of this tool; names and
 			// roles only, no contact details. Empty until the club has 4 earlier
 			// meetings in the app (an imported history has none to compare).
-			firstTimeRoles: (await firstTimeRoleHolders(meeting.id)).map((h) => ({
-				memberId: h.memberId,
-				name: h.name,
-				role: h.roleName,
-				isSpeaker: h.isSpeaker,
-			})),
+			// Never the caller's own entry: an officer sees nothing about themself.
+			firstTimeRoles: (await firstTimeRoleHolders(meeting.id))
+				.filter((h) => h.memberId !== club.membershipId)
+				.map((h) => ({
+					memberId: h.memberId,
+					name: h.name,
+					role: h.roleName,
+					isSpeaker: h.isSpeaker,
+				})),
 			// What is still missing before an upcoming meeting (#963), derived by the
 			// function the meeting page's "Before the meeting" panel reads, from the
 			// SAME slot rows, so the two cannot disagree. Gaps carry a slot label and

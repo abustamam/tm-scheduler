@@ -347,7 +347,16 @@ describe.skipIf(!hasTestDb)("get_agenda readiness (#963)", () => {
 				status: "completed" as const,
 			})),
 		);
+		// The token holder is ALSO a first-timer (Greeter): the list still omits
+		// them ("an officer never sees an entry about themself").
+		await slotFor(await role("Greeter", null), {
+			status: "claimed",
+			assignedMemberId: seed.adminMemberId,
+		});
 		const out = await getAgenda();
+		expect(
+			out.firstTimeRoles.some((r) => r.memberId === seed.adminMemberId),
+		).toBe(false);
 		expect(out.firstTimeRoles).toEqual([
 			{
 				memberId: seed.memberId,

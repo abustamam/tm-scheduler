@@ -36,6 +36,20 @@ export interface FirstTimeRoleHolder {
 	slotIds: string[];
 }
 
+/** A role's identity: its key when set, else its definition id. */
+function roleIdentity(key: string | null, defId: string): string {
+	return key ?? defId;
+}
+
+/** The (member, role) key BOTH sides of the held-before comparison use. */
+function candidateId(
+	memberId: string | null,
+	key: string | null,
+	defId: string,
+): string {
+	return `${memberId}|${roleIdentity(key, defId)}`;
+}
+
 /**
  * One entry per (member, role) on this meeting where the member has never held
  * that role at this club before; empty until the club has
@@ -105,8 +119,8 @@ export async function firstTimeRoleHolders(
 	>();
 	for (const r of here) {
 		if (!r.memberId) continue;
-		const identity = r.key ?? r.defId;
-		const id = `${r.memberId}|${identity}`;
+		const identity = roleIdentity(r.key, r.defId);
+		const id = candidateId(r.memberId, r.key, r.defId);
 		const found = candidates.get(id);
 		if (found) found.slotIds.push(r.slotId);
 		else
@@ -119,7 +133,6 @@ export async function firstTimeRoleHolders(
 				slotIds: [r.slotId],
 			});
 	}
-	if (candidates.size === 0) return [];
 
 	const memberIds = [
 		...new Set([...candidates.values()].map((c) => c.memberId)),
@@ -143,11 +156,12 @@ export async function firstTimeRoleHolders(
 				ne(meetings.status, "cancelled"),
 			),
 		);
-	const held = new Set(past.map((p) => `${p.memberId}|${p.key ?? p.defId}`));
+	const held = new Set(
+		past.map((p) => candidateId(p.memberId, p.key, p.defId)),
+	);
 	const firsts = [...candidates.entries()]
 		.filter(([id]) => !held.has(id))
 		.map(([, c]) => c);
-	if (firsts.length === 0) return [];
 
 	// `members.name`, the same column the roster and `loadHolderContacts` read,
 	// so one page cannot show this person under two names.

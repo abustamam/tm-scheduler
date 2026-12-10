@@ -335,10 +335,10 @@ function messageFor(i: NudgeInput): string {
 	if (i.mode === "firstTimeRole") {
 		const guide = i.guideUrl?.trim();
 		const what = i.isSpeaker
-			? `you're speaking on ${i.meetingDate}, your first speech with us.`
-			: `you're ${i.roleName} on ${i.meetingDate}, your first time in that role.`;
-		const sentence = guide ? ` Here's what the role involves: ${guide}` : "";
-		return `Hi ${who}, ${what}${sentence}\nWant to talk it through before the meeting?`;
+			? `you're speaking on ${i.meetingDate}, your first speech with us`
+			: `you're ${i.roleName} on ${i.meetingDate}, your first time in that role`;
+		const sentence = guide ? `. Here's what the role involves: ${guide}.` : ".";
+		return `Hi ${who}, ${what}${sentence} Want to talk it through before the meeting?`;
 	}
 	if (i.mode === "mentorRequest") {
 		return `Hi ${who}, I've asked you to be my mentor in GavelUp (${i.focusLabel}). You can accept or decline on your dashboard: ${i.origin}/dashboard`;

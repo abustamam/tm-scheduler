@@ -40,7 +40,10 @@ import { MeetingFeedbackLink } from "#/components/club/meeting-feedback-link";
 import { MeetingMinutes } from "#/components/club/meeting-minutes";
 import { MeetingNavStrip } from "#/components/club/meeting-nav-strip";
 import { MeetingPersonalStrip } from "#/components/club/meeting-personal-strip";
-import { MeetingReadinessPanel } from "#/components/club/meeting-readiness-panel";
+import {
+	firstTimeSlotIdsFor,
+	MeetingReadinessPanel,
+} from "#/components/club/meeting-readiness-panel";
 import { MeetingRoomStrip } from "#/components/club/meeting-room-strip";
 import { MeetingTabs } from "#/components/club/meeting-tabs";
 import {
@@ -804,13 +807,11 @@ function MeetingView() {
 	};
 	// The slots the roles list marks "1st time" (#1679): officers only, and never
 	// the officer's own, like the panel's list.
-	const firstTimeSlotIds = effectiveCanManage
-		? new Set(
-				(firstTimeRoleHolders ?? [])
-					.filter((h) => h.memberId !== myId)
-					.flatMap((h) => h.slotIds),
-			)
-		: undefined;
+	const firstTimeSlotIds = firstTimeSlotIdsFor(
+		firstTimeRoleHolders ?? null,
+		effectiveCanManage,
+		myId,
+	);
 	// What each member's role still owes, for the rail's confirm drafts (#667).
 	// Built from the SAME unfiltered `slots` array as `panelRoleByMemberId`
 	// below — both take a double-booked member's first slot, so the role the

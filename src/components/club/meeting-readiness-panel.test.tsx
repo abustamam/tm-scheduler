@@ -8,7 +8,11 @@ import type {
 	ReadinessItem,
 } from "#/lib/meeting-readiness";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
-import { MeetingReadinessPanel } from "./meeting-readiness-panel";
+import {
+	firstTimeSlotIdsFor,
+	MeetingReadinessPanel,
+	visibleFirstTimeHolders,
+} from "./meeting-readiness-panel";
 
 vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn() },
@@ -485,5 +489,42 @@ describe("first-time Toastmaster note (#1481)", () => {
 		});
 		expect(screen.queryByText("Sam \u00b7 Timer")).toBeNull();
 		expect(screen.getByText("Lee \u00b7 first speech here")).toBeTruthy();
+	});
+});
+
+describe("first-time visibility rule (#1679)", () => {
+	const h = (memberId: string, slotIds: string[]) =>
+		({
+			memberId,
+			name: memberId,
+			preferredName: memberId,
+			phone: null,
+			roleIdentity: "timer",
+			roleKey: "timer",
+			roleName: "Timer",
+			isSpeaker: false,
+			isToastmaster: false,
+			slotIds,
+		}) as Parameters<typeof visibleFirstTimeHolders>[0] extends
+			| (infer T)[]
+			| null
+			? T
+			: never;
+	const holders = [h("me", ["s-me"]), h("sam", ["s1", "s2"])];
+
+	// protects=the one rule for who sees the list: officer only, never about themself; fails_when=the officer check or the self-exclusion is dropped; no_claim=the route's use of it (first-time-route-wiring.guard.test.ts)
+	it("shows an officer everyone but themself", () => {
+		expect(
+			visibleFirstTimeHolders(holders, true, "me").map((x) => x.memberId),
+		).toEqual(["sam"]);
+		expect(firstTimeSlotIdsFor(holders, true, "me")).toEqual(
+			new Set(["s1", "s2"]),
+		);
+	});
+
+	it("shows a non-officer (member, or an admin previewing as one) nothing", () => {
+		expect(visibleFirstTimeHolders(holders, false, "x")).toEqual([]);
+		expect(firstTimeSlotIdsFor(holders, false, "x")).toBeUndefined();
+		expect(visibleFirstTimeHolders(null, true, "x")).toEqual([]);
 	});
 });

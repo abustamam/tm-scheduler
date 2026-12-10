@@ -169,6 +169,37 @@ function FirstTimeRoleRow({
  * The component is handed its answer and decides nothing about WHO sees it; the
  * route gates it with `canSeeMeetingReadiness` / `showsMeetingReadiness`.
  */
+/**
+ * Who the viewer may see in the first-time list (#1679): nobody unless they are
+ * an officer outside preview, and never themselves ("an officer never sees an
+ * entry about themself"). The ONE place that rule lives; the panel and the
+ * roles-list marker both read it, and `first-time-route-wiring.guard.test.ts`
+ * pins that the route goes through it.
+ */
+export function visibleFirstTimeHolders(
+	holders: FirstTimeRoleHolder[] | null,
+	isOfficer: boolean,
+	viewerMemberId: string | null,
+): FirstTimeRoleHolder[] {
+	if (!isOfficer || !holders) return [];
+	return holders.filter((h) => h.memberId !== viewerMemberId);
+}
+
+/** The slots the roles list marks "1st time": `undefined` unless an officer. */
+export function firstTimeSlotIdsFor(
+	holders: FirstTimeRoleHolder[] | null,
+	isOfficer: boolean,
+	viewerMemberId: string | null,
+): Set<string> | undefined {
+	return isOfficer
+		? new Set(
+				visibleFirstTimeHolders(holders, isOfficer, viewerMemberId).flatMap(
+					(h) => h.slotIds,
+				),
+			)
+		: undefined;
+}
+
 export function MeetingReadinessPanel({
 	readiness,
 	clubId,
@@ -197,10 +228,13 @@ export function MeetingReadinessPanel({
 		meetingDate: string;
 	};
 }) {
-	const firstTimeRows =
-		firstTime?.isOfficer && firstTime.holders
-			? firstTime.holders.filter((h) => h.memberId !== firstTime.viewerMemberId)
-			: [];
+	const firstTimeRows = firstTime
+		? visibleFirstTimeHolders(
+				firstTime.holders,
+				firstTime.isOfficer,
+				firstTime.viewerMemberId,
+			)
+		: [];
 	const firstTimeNote =
 		firstTime && firstTimeRows.length > 0 ? (
 			<div data-testid="first-time-roles-note" className="space-y-1.5">
