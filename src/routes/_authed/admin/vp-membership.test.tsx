@@ -1195,8 +1195,8 @@ describe("VP Membership guest card — ⋯ menu writes", () => {
 		expect(undoGuestConversion).toHaveBeenCalledTimes(1);
 	});
 
-	it("says the membership was left standing, and its status, when an admin had changed it", async () => {
-		vi.spyOn(window, "confirm").mockReturnValue(true);
+	it("says the membership was left standing, its status and that it keeps its roles, when an admin had changed it", async () => {
+		const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 		vi.mocked(undoGuestConversion).mockResolvedValue({
 			ok: true,
 			slotIds: [],
@@ -1217,7 +1217,13 @@ describe("VP Membership guest card — ⋯ menu writes", () => {
 		);
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith(
-				"Ada Guest is a guest again. Their membership was left standing as former.",
+				"Ada Guest is a guest again. Their membership was left standing as former, and it keeps its roles.",
+			),
+		);
+		// The confirm text names the case, so the admin is told before they click.
+		expect(confirm).toHaveBeenCalledWith(
+			expect.stringContaining(
+				"the member stays as set and keeps their roles, and only the guest card returns to Following up",
 			),
 		);
 	});

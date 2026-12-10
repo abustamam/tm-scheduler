@@ -3682,14 +3682,13 @@ export interface UndoConversionResult {
 	ok: true;
 	/** Slots returned to the guest — exactly the set the conversion moved. */
 	slotIds: string[];
-	/**
-	 * False when the membership was left standing: convert REUSED it, or an admin
-	 * edited a membership convert created (#1698). The guest is detached either way.
-	 */
+	/** False when convert REUSED a membership; that row is left standing. */
 	membershipDeleted: boolean;
 	/**
-	 * The status the membership was left in when `membershipDeleted` is false and
-	 * the undo declined to write it (#1698); absent when it was deleted or restored.
+	 * Present only when convert CREATED the membership and an admin has edited it
+	 * since (#1698): the undo detached the guest and left the membership, its
+	 * roles and its speeches as they are. `slotIds` is empty then. This is the
+	 * status the membership was left in.
 	 */
 	statusLeftAs?: (typeof members.$inferSelect)["status"];
 }
@@ -4097,9 +4096,6 @@ async function hasOpenBallotVote(
 	tx: DbOrTx,
 	memberId: string,
 	ctx: UndoCheckContext,
-	/** `"candidate"` ignores a vote the member only CAST: that row keeps its
-	 *  voter when the membership stands (#1698). */
-	as: "candidate_or_voter" | "candidate" = "candidate_or_voter",
 ): Promise<boolean> {
 	const rows = await tx
 		.select({ v: meetingVotes.id })
@@ -4112,12 +4108,10 @@ async function hasOpenBallotVote(
 		.where(
 			and(
 				eq(meetings.clubId, ctx.clubId),
-				as === "candidate"
-					? eq(meetingVotes.candidateMemberId, memberId)
-					: or(
-							eq(meetingVotes.candidateMemberId, memberId),
-							eq(meetingVotes.voterMemberId, memberId),
-						),
+				or(
+					eq(meetingVotes.candidateMemberId, memberId),
+					eq(meetingVotes.voterMemberId, memberId),
+				),
 				notExists(
 					tx
 						.select({ one: meetingAwards.id })
@@ -4126,53 +4120,6 @@ async function hasOpenBallotVote(
 							and(
 								eq(meetingAwards.meetingId, meetingVoteSessions.meetingId),
 								eq(meetingAwards.category, meetingVoteSessions.category),
-							),
-						),
-				),
-			),
-		)
-		.limit(1);
-	return rows.length > 0;
-}
-
-/**
- * A candidate disqualification naming the member, on a meeting of this club
- * whose award for that category is not recorded (#1698). Only asked when the
- * membership stands and the undo moves slots back to the guest: the ruling
- * names the member, and once the slot is the guest's the award candidates no
- * longer include the member, so the ruling would match nobody. A recorded award
- * ends the ballot, so a ruling on a decided one does not refuse.
- */
-async function hasUndecidedDisqualification(
-	tx: DbOrTx,
-	memberId: string,
-	ctx: UndoCheckContext,
-): Promise<boolean> {
-	const rows = await tx
-		.select({ d: meetingCandidateDisqualifications.id })
-		.from(meetingCandidateDisqualifications)
-		.innerJoin(
-			meetings,
-			eq(meetings.id, meetingCandidateDisqualifications.meetingId),
-		)
-		.where(
-			and(
-				eq(meetings.clubId, ctx.clubId),
-				eq(meetingCandidateDisqualifications.candidateMemberId, memberId),
-				notExists(
-					tx
-						.select({ one: meetingAwards.id })
-						.from(meetingAwards)
-						.where(
-							and(
-								eq(
-									meetingAwards.meetingId,
-									meetingCandidateDisqualifications.meetingId,
-								),
-								eq(
-									meetingAwards.category,
-									meetingCandidateDisqualifications.category,
-								),
 							),
 						),
 				),
@@ -4674,57 +4621,47 @@ async function otherGuestsAttachedSince(
  *
  * ## What refuses it
  *
- * Two cases keep the membership from being deleted, and they are different.
- *
- * A merge into the membership or away from it refuses a created membership
+ * The membership must be untouched since. A merge into it or away from it
  * (`UNDO_MEMBERSHIP_MERGED_MESSAGE`, #1322: the merge folds an older member's
  * join date and role into the row this undo would delete; read off the audit log,
  * walking the Person lineage because a chain of Person merges leaves the
  * collapse on a Person the membership no longer names, and for a chain the log
- * still loses, off a join date well before the conversion). Another guest linked
- * to it refuses it too (`UNDO_OTHER_GUEST_LINKED_MESSAGE`: refused, not unlinked,
- * as decided on #1322, because the delete would strand that guest's contact).
- * Both only when the conversion created the membership.
+ * still loses, off a join date well before the conversion), and another
+ * guest linked to it (`UNDO_OTHER_GUEST_LINKED_MESSAGE`: refused, not unlinked,
+ * as decided on #1322, because the delete would strand that guest's contact)
+ * refuse it, each only when the conversion created the membership.
  *
- * An admin's status, role or end-date edit does NOT refuse (#1698): setting the
- * member inactive or former is itself such an edit and would leave the guest
- * stuck at `joined`. On a created membership so edited the undo detaches the
- * guest and leaves the membership as the admin set it (`statusLeftAs`,
- * `leftBecause: "changed_since"`, logged as a `member_edit` with its own
- * `change`, not a `member_remove`, since nothing is removed), and every refusal
- * that guards what the DELETE destroys (extra role slots, the "created" cascade
- * checks, an open ballot the member voted in, speeches and Pathways enrolments)
- * is skipped. What stays: the merge and the other linked guest above, a
- * signed-in account, and the cascade checks that apply on every path (dues,
- * officer terms, speech requests).
+ * An admin's status, role or end-date edit since the conversion does NOT refuse
+ * (#1698): setting the member inactive or former is itself such an edit and
+ * would leave the guest stuck at `joined`. When the conversion created the
+ * membership and it has been so edited, the undo is a PURE DETACH, decided right
+ * after the merge check: the guest returns to Following up with its pointer
+ * cleared, and nothing on the member is written, moved or deleted (its status,
+ * role and roles, the slots and speeches the conversion moved to it stay with
+ * it). So no member-side refusal below applies there. The merge check is the one
+ * that still does. The activity row is a `member_edit` with its own `change`
+ * (`GUEST_CONVERSION_UNDONE_CHANGE`), `statusLeftAs` and
+ * `leftBecause: "changed_since"`, and an empty `slotIds`; no `member_remove`.
  *
- * One more refusal belongs to every undo that moves slots while the membership
- * STANDS (left standing, or reused; #1698). An award candidate is derived from a
- * slot's holder, so once a slot goes back to the guest a vote naming the member
- * as CANDIDATE, or a candidate disqualification naming them, on a meeting whose
- * award for that category is not recorded would name nobody: it refuses with
- * `UNDO_OPEN_BALLOT_MESSAGE` and writes nothing. A vote the member only cast
- * stays with their row, and a recorded award closes the ballot, so neither
- * refuses. A recorded slot that now carries a speech the conversion did not
- * re-own stays with the member and is left out of the result and the record.
- *
- * Every foreign key to `members` is classified once in `undoKeyPlan`: refuse,
- * safe to blank (named in the `member_remove` record under `blanked`), handled by
- * the undo, or deferred to the issue that owns it. On the reuse path the recorded
- * prior status and role are written back only while the membership is still
- * `active`, no other guest has attached to it since the convert, AND nothing has
- * changed it since (no status, role or end-date edit, no merge into it): a
- * membership an admin has since ended, set inactive, edited back and forth or
- * merged into keeps what they decided, one another guest was converted or linked
- * onto after the convert stays active for that guest (a guest already on it
- * before the convert coexisted with the lapse, so it does not stop the restore),
- * and the record says `statusLeftAs` and `leftBecause` (`not_active`,
- * `other_guest` or `changed_since`). That path does not refuse for any of this,
- * because nothing is deleted there. A signed-in account (`people.user_id`, the
- * same gate `applyMemberRemove` uses) refuses on every path. Dues rows, and any
- * role slot the member holds BEYOND the ones the conversion moved, block a
- * delete, each being something it would destroy; the merge tool is the right
- * instrument once any is true.
+ * Everything below describes the other paths. Every foreign
+ * key to `members` is classified once in `undoKeyPlan`: refuse, safe to blank
+ * (named in the `member_remove` record under `blanked`), handled by the undo, or
+ * deferred to the issue that owns it. On the reuse path the recorded prior status
+ * and role are written back only while the membership is still `active`, no
+ * other guest has attached to it since the convert, AND nothing has changed it
+ * since (no status, role or end-date edit, no merge into it): a membership an
+ * admin has since ended, set inactive, edited back and forth or merged into
+ * keeps what they decided, one another guest was converted or linked onto after
+ * the convert stays active for that guest (a guest already on it before the
+ * convert coexisted with the lapse, so it does not stop the restore), and the
+ * record says `statusLeftAs` and `leftBecause`
+ * (`not_active`, `other_guest` or `changed_since`). That path does not refuse,
+ * because nothing is
+ * deleted there. A signed-in account (`people.user_id`,
+ * the same gate `applyMemberRemove` uses), dues rows, and any role slot the
+ * member holds BEYOND the ones the conversion moved all block it — each is
+ * something a delete would destroy, and the merge tool is the right instrument
+ * once any is true.
  *
  * Dues, officer terms and speech requests refuse on every path. The rest of the
  * cascading `members` keys (`UNDO_CASCADE_CHECKS`, #1202) refuse ONLY when the
@@ -4895,10 +4832,6 @@ export async function applyUndoGuestConversion(
 		// delete the membership of somebody who has signed in.
 		const memberPersonId = membership.personId;
 
-		// Set when the conversion created the membership AND an admin has since
-		// edited its status, role or end date (#1698): the undo detaches the guest
-		// and leaves the membership as the admin set it, instead of deleting it.
-		let leaveStanding = false;
 		if (record.createdMembership) {
 			// A merge since the convert (#1322). The merge folds an older row's join
 			// date and role into this membership and deletes only the absorbed side's
@@ -4931,15 +4864,54 @@ export async function applyUndoGuestConversion(
 			// An admin decided something about this membership since the convert: a
 			// promotion, an end date, an inactive flag (#1698). The delete would take
 			// that decision with the row, and refusing dead-ended (setting the member
-			// inactive or former is itself such an edit, and leaves the guest at
-			// `joined`), so the undo leaves the membership standing and detaches the
-			// guest. After the merge refusal, so a merged membership still says so.
-			leaveStanding = await membershipStatusEditedSince(
-				tx,
-				input.clubId,
-				membershipId,
-				entry?.createdAt ?? null,
-			);
+			// inactive or former is itself such an edit and leaves the guest at
+			// `joined`). So the undo is a PURE DETACH: the guest goes back to
+			// Following up and nothing on the member is written, moved or deleted, so
+			// none of the member-side refusals below can apply. Returns here, after
+			// the merge refusal so a merged membership still says so.
+			if (
+				await membershipStatusEditedSince(
+					tx,
+					input.clubId,
+					membershipId,
+					entry?.createdAt ?? null,
+				)
+			) {
+				await tx
+					.update(guests)
+					.set({
+						stage: "following_up",
+						convertedMembershipId: null,
+						updatedAt: new Date(),
+					})
+					.where(eq(guests.id, input.guestId));
+				// A `member_edit`, not a `member_remove` (which the roster importer and
+				// the removal readers treat as a release): nothing was removed. With no
+				// `after.status`, `after.clubRole` or `endedAt` in the detail,
+				// `membershipStatusEditedSince` does not count it as an admin edit.
+				await logActivity(tx, {
+					clubId: input.clubId,
+					actorMemberId: input.actorMemberId,
+					action: "member_edit",
+					targetType: "member",
+					targetId: membershipId,
+					detail: {
+						change: GUEST_CONVERSION_UNDONE_CHANGE,
+						name: guest.name,
+						undoneGuestId: input.guestId,
+						membershipDeleted: false,
+						statusLeftAs: membership.status,
+						leftBecause: "changed_since",
+						slotIds: [],
+					},
+				});
+				return {
+					ok: true as const,
+					slotIds: [],
+					membershipDeleted: false,
+					statusLeftAs: membership.status,
+				};
+			}
 			// Another guest linked to this membership (#1322, decided 2026-10-26:
 			// refuse, do not unlink). The delete would leave it at `joined` with no
 			// pointer, and unlink refuses once the pointer is null.
@@ -4955,11 +4927,6 @@ export async function applyUndoGuestConversion(
 				);
 			}
 		}
-
-		// The undo deletes the membership only when it created it and nobody has
-		// edited it since. Every refusal that guards what the DELETE destroys is
-		// keyed on this, not on `createdMembership` (#1698).
-		const removing = record.createdMembership && !leaveStanding;
 
 		const [person] = await tx
 			.select({ userId: people.userId })
@@ -4986,8 +4953,7 @@ export async function applyUndoGuestConversion(
 		// Only when the conversion CREATED the membership (#1324): the reuse path
 		// deletes nothing, so a slot the convert did not move is not at risk, and
 		// #1202's rule is that old history must not block it.
-		// Nor when it is left standing (#1698): nothing is deleted.
-		if (removing && held.some((s) => !moved.has(s.id))) {
+		if (record.createdMembership && held.some((s) => !moved.has(s.id))) {
 			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
 		}
 
@@ -5005,7 +4971,7 @@ export async function applyUndoGuestConversion(
 		for (const check of undoKeyPlan().refusals) {
 			// `created` scope: on the reuse/reactivate path the undo deletes no
 			// membership, so nothing cascades and the row is not at risk.
-			if (check.scope === "created" && !removing) continue;
+			if (check.scope === "created" && !record.createdMembership) continue;
 			if (await check.has(tx, membershipId, checkCtx)) {
 				throw new Error(
 					check.kind === "name"
@@ -5017,54 +4983,14 @@ export async function applyUndoGuestConversion(
 
 		// Votes still being counted (#1323): the delete nulls them. Only when the
 		// conversion created the membership; the reuse path deletes nothing.
-		if (removing && (await hasOpenBallotVote(tx, membershipId, checkCtx))) {
-			throw new Error(UNDO_OPEN_BALLOT_MESSAGE);
-		}
-
-		// The slots this undo hands back to the guest. Read here, before anything
-		// is written, because two refusals and the speech rule below depend on it.
-		// Only slots the member STILL holds (a recorded slot reassigned since
-		// belongs to somebody else).
-		const recordedHeld =
-			record.slotIds.length > 0
-				? await tx
-						.select({ id: roleSlots.id, speechId: roleSlots.speechId })
-						.from(roleSlots)
-						.where(
-							and(
-								inArray(roleSlots.id, record.slotIds),
-								eq(roleSlots.assignedMemberId, membershipId),
-							),
-						)
-				: [];
-		const reowned = new Set(record.speechIds);
-		// A membership that STANDS keeps a recorded slot that now carries a speech
-		// the conversion did not re-own (#1698): handing it to the guest would put
-		// the member Person's speech on a guest's slot, and `restoreGuestSpeeches`
-		// only returns the speeches the conversion took. The delete path refuses on
-		// a post-convert speech instead, so it keeps its slots as recorded.
-		const returning = removing
-			? recordedHeld
-			: recordedHeld.filter(
-					(s) => s.speechId === null || reowned.has(s.speechId),
-				);
-
-		// The membership stands (left standing, or reused) and the slots go back
-		// to the guest: an award candidate is derived from a slot's holder, so a
-		// vote or a ruling that names the member as candidate on a ballot with no
-		// recorded award would name nobody afterwards (#1698). Votes the member
-		// only CAST stay with the member row, and a recorded award closes the
-		// ballot, so neither refuses.
 		if (
-			!removing &&
-			returning.length > 0 &&
-			((await hasOpenBallotVote(tx, membershipId, checkCtx, "candidate")) ||
-				(await hasUndecidedDisqualification(tx, membershipId, checkCtx)))
+			record.createdMembership &&
+			(await hasOpenBallotVote(tx, membershipId, checkCtx))
 		) {
 			throw new Error(UNDO_OPEN_BALLOT_MESSAGE);
 		}
 
-		if (removing) {
+		if (record.createdMembership) {
 			// Only what this conversion's membership can have earned (#1324): a
 			// speech made after the convert, and an enrolment credited to THIS club.
 			// A Person the convert reused can bring history from another club, which
@@ -5104,8 +5030,7 @@ export async function applyUndoGuestConversion(
 		// Empty is legitimate — a guest who held no slots when converted — and the
 		// guard is still required, because drizzle compiles `inArray(col, [])` to
 		// `false` and the UPDATE would be a no-op that reads exactly like success.
-		const returnedIds = returning.map((s) => s.id);
-		if (returnedIds.length > 0) {
+		if (record.slotIds.length > 0) {
 			await tx
 				.update(roleSlots)
 				.set({ assignedMemberId: null, assignedGuestId: input.guestId })
@@ -5116,7 +5041,7 @@ export async function applyUndoGuestConversion(
 				// EXTRA; it says nothing about a recorded slot having moved away.
 				.where(
 					and(
-						inArray(roleSlots.id, returnedIds),
+						inArray(roleSlots.id, record.slotIds),
 						eq(roleSlots.assignedMemberId, membershipId),
 					),
 				);
@@ -5142,14 +5067,9 @@ export async function applyUndoGuestConversion(
 		// what the undo left alone, and why.
 		let statusLeftAs: (typeof members.$inferSelect)["status"] | undefined;
 		let leftBecause: "not_active" | "other_guest" | "changed_since" | undefined;
-		if (removing) {
+		if (record.createdMembership) {
 			blanked = await countBlankedKeys(tx, membershipId);
 			await tx.delete(members).where(eq(members.id, membershipId));
-		} else if (record.createdMembership) {
-			// An admin edited the membership convert created (#1698): it stays as
-			// they set it, no column written, and the record says so.
-			statusLeftAs = membership.status;
-			leftBecause = "changed_since";
 		} else if (record.reactivatedFrom || record.demotedFrom) {
 			// Convert woke a lapsed membership (#501), so undo has to put the lapse
 			// back or it stops being convert's reverse: the row is REUSED, not
@@ -5327,14 +5247,7 @@ export async function applyUndoGuestConversion(
 		await logActivity(tx, {
 			clubId: input.clubId,
 			actorMemberId: input.actorMemberId,
-			// A membership convert created that an admin edited since is LEFT
-			// STANDING (#1698): nothing was removed, so no `member_remove` (which the
-			// roster importer and the removal readers treat as a release). It is a
-			// `member_edit`, the member-targeted action for a change to a member's
-			// own record; with no `after.status`, `after.clubRole` or `endedAt` in the
-			// detail, `membershipStatusEditedSince` does not count it as an admin edit.
-			action:
-				record.createdMembership && !removing ? "member_edit" : "member_remove",
+			action: "member_remove",
 			targetType: "member",
 			targetId: membershipId,
 			// `membershipDeleted: false` used to be the whole story for a REUSED
@@ -5345,28 +5258,24 @@ export async function applyUndoGuestConversion(
 			// visible record — only pointing the other way, and it is worse here
 			// because this write is the one that TAKES a member away.
 			//
-			// Recorded on the one row, not a second `member_edit` beside a
-			// `member_remove`: `applySetMemberStatus`'s `member_edit` would claim an
-			// independent roster decision that nobody made. Each key is present only
-			// when undo actually wrote that column, so absence keeps meaning "this
-			// undo left it alone" — same discipline as the conversion record these
-			// are replayed from. (A left-standing membership is the exception: its
-			// row is a `member_edit`, above.)
+			// Recorded on this row rather than as a separate `member_edit`: one
+			// action, one entry, and `applySetMemberStatus`'s `member_edit` would
+			// claim an independent roster decision that nobody made. Each key is
+			// present only when undo actually wrote that column, so absence keeps
+			// meaning "this undo left it alone" — same discipline as the
+			// conversion record these are replayed from.
 			detail: {
 				name: guest.name,
-				...(record.createdMembership && !removing
-					? { change: GUEST_CONVERSION_UNDONE_CHANGE }
-					: {}),
 				undoneGuestId: input.guestId,
-				slotIds: removing ? record.slotIds : returnedIds,
-				membershipDeleted: removing,
-				...(removing ? { personId: memberPersonId } : {}),
+				slotIds: record.slotIds,
+				membershipDeleted: record.createdMembership,
+				...(record.createdMembership ? { personId: memberPersonId } : {}),
 				...(Object.keys(blanked).length > 0 ? { blanked } : {}),
 				// The undo wrote nothing to the membership: it was no longer active, or
 				// an admin's edit or a merge changed it since the convert, and what they
 				// decided stands (#1322). `statusLeftAs` is the status it was left as.
 				...(statusLeftAs !== undefined ? { statusLeftAs, leftBecause } : {}),
-				...(removing || statusLeftAs !== undefined
+				...(record.createdMembership || statusLeftAs !== undefined
 					? {}
 					: {
 							...(record.reactivatedFrom
@@ -5381,9 +5290,8 @@ export async function applyUndoGuestConversion(
 
 		return {
 			ok: true as const,
-			slotIds: removing ? record.slotIds : returnedIds,
-			membershipDeleted: removing,
-			...(statusLeftAs !== undefined ? { statusLeftAs } : {}),
+			slotIds: record.slotIds,
+			membershipDeleted: record.createdMembership,
 		};
 	});
 }

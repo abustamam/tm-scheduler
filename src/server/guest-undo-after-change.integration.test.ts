@@ -34,7 +34,6 @@ import {
 	pathwaysProjects,
 	people,
 	projectCompletionMarks,
-	roleSlots,
 } from "#/db/schema";
 import {
 	JOIN_DATE_MARGIN_MS,
@@ -1194,8 +1193,6 @@ describe.skipIf(!hasTestDb)(
 				const res = await undo(guestId);
 
 				expect(res.membershipDeleted).toBe(false);
-				// The result carries the status it was left as (the board's toast).
-				expect(res.statusLeftAs).toBe("former");
 				const after = await memberRow(membershipId);
 				expect(after?.status).toBe("former");
 				expect(after?.endedAt).toBe(ended);
@@ -1930,6 +1927,7 @@ describe.skipIf(!hasTestDb)(
 				const res = await undo(guestId);
 
 				expect(res.membershipDeleted).toBe(false);
+				expect(res.slotIds).toEqual([]);
 				expect(res.statusLeftAs).toBe(expected.status);
 				const g = await guestRow(guestId);
 				expect(g?.stage).toBe("following_up");
@@ -1948,47 +1946,6 @@ describe.skipIf(!hasTestDb)(
 				expect(detail).not.toHaveProperty("personId");
 				// Nothing was removed, so no `member_remove` row.
 				expect(await undoRecords(membershipId)).toEqual([]);
-			});
-
-			// protects=the role slots the conversion moved go back to the guest on the
-			// left-standing branch, as on every other undo;
-			// fails_when=the slot move is skipped for the leave-standing branch (the
-			// slot stays on the member the guest was detached from);
-			// no_claim=speeches (restoreGuestSpeeches runs the same way on every path)
-			it("gives the moved role slots back to the guest", async () => {
-				const guestId = await seedGuest("Slot Guest");
-				const [slot] = await testDb
-					.insert(roleSlots)
-					.values({
-						meetingId: seed.meetingId,
-						roleDefinitionId: seed.roleDefinitionId,
-						assignedGuestId: guestId,
-						status: "claimed",
-					})
-					.returning({ id: roleSlots.id });
-				if (!slot) throw new Error("no slot");
-				const res = await applyConvertGuestToMember({
-					clubId: seed.clubId,
-					guestId,
-					actorMemberId: seed.adminMemberId,
-				});
-				strayPeople.push(res.personId);
-				// A role change, not a status: going inactive releases upcoming slots.
-				await setRole(res.membershipId, "admin");
-
-				await undo(guestId);
-
-				const [after] = await testDb
-					.select({
-						assignedGuestId: roleSlots.assignedGuestId,
-						assignedMemberId: roleSlots.assignedMemberId,
-					})
-					.from(roleSlots)
-					.where(eq(roleSlots.id, slot.id));
-				expect(after).toEqual({
-					assignedGuestId: guestId,
-					assignedMemberId: null,
-				});
 			});
 
 			// protects=converting the same guest again reuses the standing

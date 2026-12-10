@@ -1,13 +1,16 @@
 /**
  * DB-backed tests for the branch of the guest-conversion undo that leaves the
  * membership STANDING (#1698): the conversion created it, an admin edited its
- * status or role since, so the undo detaches the guest and deletes nothing.
+ * status, role or end date since, so the undo is a PURE DETACH. The guest goes
+ * back to Following up; nothing on the member is written, moved or deleted, and
+ * so no member-side refusal applies. The merge refusal is the one that still
+ * does.
  *
- * What the delete-path refusals guard does not apply here, and what this branch
- * must refuse instead: the undo still moves the recorded role slots back to the
- * guest, and an award candidate is derived from the slot's holder. A ballot not
- * yet decided, or a ruling on a candidate, that names the member would then name
- * nobody.
+ * Fixtures use the app's own writers where one exists (`applyConvertGuestToMember`,
+ * `applySetMemberRole` / `applySetMemberStatus`, `openVote` + `castVote`,
+ * `disqualifyCandidate`, `applyLinkGuestToMember`), and a REAL speaker role for
+ * a slot a vote or a speech hangs off: a Timer slot with a vote on it is a state
+ * production refuses.
  *
  * `#/db` is mocked to the TEST_DATABASE_URL client; the suite skips when unset.
  */
@@ -19,9 +22,7 @@ import {
 	duesPeriods,
 	guests,
 	meetingAttendancePlan,
-	meetingAwards,
 	meetingCandidateDisqualifications,
-	meetingVoteSessions,
 	meetingVotes,
 	memberDues,
 	members,
@@ -30,6 +31,7 @@ import {
 	pathLevelProgress,
 	pathwaysPaths,
 	people,
+	roleDefinitions,
 	roleSlots,
 	speeches,
 	speechRequests,
@@ -37,16 +39,13 @@ import {
 import { formatActivity } from "#/lib/activity-format";
 import {
 	CONVERT_NAME_CLASH_MESSAGE,
-	UNDO_MEMBER_HAS_ACCOUNT_MESSAGE,
-	UNDO_MEMBER_HAS_HISTORY_MESSAGE,
-	UNDO_OTHER_GUEST_LINKED_MESSAGE,
+	UNDO_MEMBERSHIP_MERGED_MESSAGE,
 } from "#/lib/guest-convert";
 import {
 	cleanup,
 	hasTestDb,
 	type SeededClub,
 	seedClub,
-	setGuestContact,
 	testDb,
 	withGuestPerson,
 } from "#/test/db";
@@ -57,18 +56,18 @@ const {
 	applyConvertGuestToMember,
 	applyLinkGuestToMember,
 	applyUndoGuestConversion,
-	UNDO_OPEN_BALLOT_MESSAGE,
 } = await import("#/server/guest-pipeline-logic");
-const { applySetMemberRole, applySetMemberStatus } = await import(
-	"#/server/members-logic"
+const { applyMemberMerge, applySetMemberRole, applySetMemberStatus } =
+	await import("#/server/members-logic");
+const { castVote, disqualifyCandidate, openVote } = await import(
+	"#/server/voting-logic"
 );
-
-type Category = "best_speaker" | "best_table_topics";
 
 describe.skipIf(!hasTestDb)(
 	"undo guest conversion: the left-standing branch (#1698)",
 	() => {
 		let seed: SeededClub;
+		let speakerRoleId: string;
 		let strayPeople: string[] = [];
 		let strayPaths: string[] = [];
 
@@ -76,6 +75,19 @@ describe.skipIf(!hasTestDb)(
 			seed = await seedClub();
 			strayPeople = [];
 			strayPaths = [];
+			// A real speaker role: a speech or a candidate vote can only hang off one.
+			const [def] = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: seed.clubId,
+					name: "Speaker",
+					category: "speaker",
+					isSpeakerRole: true,
+					sortOrder: 99,
+				})
+				.returning({ id: roleDefinitions.id });
+			if (!def) throw new Error("Failed to seed speaker role");
+			speakerRoleId = def.id;
 		});
 
 		afterEach(async () => {
@@ -107,28 +119,51 @@ describe.skipIf(!hasTestDb)(
 			return g.id;
 		}
 
-		/** A guest holding a slot at the seeded meeting, converted through the real convert. */
+		/**
+		 * A guest converted through the real convert. With `withSpeaker` the guest
+		 * first holds a speaker slot carrying a speech of their own, so the
+		 * conversion moves the slot to the membership and re-owns the speech.
+		 */
 		async function converted(
 			name: string,
 			opts: {
-				withSlot?: boolean;
+				withSpeaker?: boolean;
 				contact?: { email?: string; phone?: string };
 			} = {},
 		) {
 			const guestId = await seedGuest(name, opts.contact);
 			let slotId: string | null = null;
-			if (opts.withSlot) {
+			let speechId: string | null = null;
+			let loneSpeechId: string | null = null;
+			if (opts.withSpeaker) {
+				const [speech] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Guest Ice Breaker" })
+					.returning({ id: speeches.id });
+				if (!speech) throw new Error("no speech");
+				speechId = speech.id;
 				const [slot] = await testDb
 					.insert(roleSlots)
 					.values({
 						meetingId: seed.meetingId,
-						roleDefinitionId: seed.roleDefinitionId,
+						roleDefinitionId: speakerRoleId,
+						slotIndex: 0,
 						assignedGuestId: guestId,
+						speechId: speech.id,
 						status: "claimed",
 					})
 					.returning({ id: roleSlots.id });
 				if (!slot) throw new Error("no slot");
 				slotId = slot.id;
+				// A speech on no slot (a visiting speaker's imported history): the
+				// conversion re-owns it too, and the speech-restore of a detach would
+				// hand it back, since no slot pins it to the member.
+				const [lone] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Guest Imported Speech" })
+					.returning({ id: speeches.id });
+				if (!lone) throw new Error("no lone speech");
+				loneSpeechId = lone.id;
 			}
 			const res = await applyConvertGuestToMember({
 				clubId: seed.clubId,
@@ -136,7 +171,7 @@ describe.skipIf(!hasTestDb)(
 				actorMemberId: seed.adminMemberId,
 			});
 			strayPeople.push(res.personId);
-			return { guestId, slotId, ...res };
+			return { guestId, slotId, speechId, loneSpeechId, ...res };
 		}
 
 		/** A role edit, not a status one: going inactive releases upcoming slots. */
@@ -145,6 +180,18 @@ describe.skipIf(!hasTestDb)(
 				clubId: seed.clubId,
 				memberId: membershipId,
 				clubRole: "admin",
+				actorMemberId: seed.adminMemberId,
+			});
+		}
+
+		function setStatus(
+			membershipId: string,
+			status: "active" | "inactive" | "former",
+		) {
+			return applySetMemberStatus({
+				clubId: seed.clubId,
+				memberId: membershipId,
+				status,
 				actorMemberId: seed.adminMemberId,
 			});
 		}
@@ -164,6 +211,14 @@ describe.skipIf(!hasTestDb)(
 			);
 		}
 
+		async function memberRow(membershipId: string) {
+			const [m] = await testDb
+				.select()
+				.from(members)
+				.where(eq(members.id, membershipId));
+			return m;
+		}
+
 		async function slotRow(slotId: string) {
 			const [s] = await testDb
 				.select({
@@ -176,11 +231,18 @@ describe.skipIf(!hasTestDb)(
 			return s;
 		}
 
+		async function speechOwner(speechId: string) {
+			const [s] = await testDb
+				.select({ personId: speeches.personId, guestId: speeches.guestId })
+				.from(speeches)
+				.where(eq(speeches.id, speechId));
+			return s;
+		}
+
 		async function guestRow(guestId: string) {
 			const [g] = await testDb
 				.select({
 					stage: guests.stage,
-					personId: guests.personId,
 					convertedMembershipId: guests.convertedMembershipId,
 				})
 				.from(guests)
@@ -188,18 +250,14 @@ describe.skipIf(!hasTestDb)(
 			return g;
 		}
 
-		async function memberExists(membershipId: string) {
-			const [m] = await testDb
-				.select({ id: members.id })
-				.from(members)
-				.where(eq(members.id, membershipId));
-			return m?.id === membershipId;
-		}
-
-		/** The undo's own rows: none exist when it refused. */
-		async function undoRows(membershipId: string) {
-			const rows = await testDb
-				.select({ id: activityLog.id, action: activityLog.action })
+		/** Every activity row that targets the membership, newest first. */
+		async function rowsAbout(membershipId: string) {
+			return testDb
+				.select({
+					id: activityLog.id,
+					action: activityLog.action,
+					detail: activityLog.detail,
+				})
 				.from(activityLog)
 				.where(
 					and(
@@ -207,579 +265,96 @@ describe.skipIf(!hasTestDb)(
 						eq(activityLog.targetId, membershipId),
 						inArray(activityLog.action, ["member_remove", "member_edit"]),
 					),
-				);
-			return rows;
-		}
-
-		/** An undo that refused wrote nothing: the guest still points at the member. */
-		async function expectNothingWritten(
-			guestId: string,
-			membershipId: string,
-			editRows: number,
-		) {
-			expect(await memberExists(membershipId)).toBe(true);
-			expect((await guestRow(guestId))?.convertedMembershipId).toBe(
-				membershipId,
-			);
-			// Only the admin's own edit row, none from the undo.
-			expect(await undoRows(membershipId)).toHaveLength(editRows);
-		}
-
-		async function session(category: Category) {
-			const [s] = await testDb
-				.insert(meetingVoteSessions)
-				.values({ meetingId: seed.meetingId, category })
-				.returning({ id: meetingVoteSessions.id });
-			if (!s) throw new Error("Failed to seed session");
-			return s.id;
-		}
-
-		async function award(category: Category) {
-			await testDb.insert(meetingAwards).values({
-				meetingId: seed.meetingId,
-				category,
-				memberId: seed.memberId,
-			});
-		}
-
-		async function disqualify(membershipId: string, category: Category) {
-			const [dq] = await testDb
-				.insert(meetingCandidateDisqualifications)
-				.values({
-					meetingId: seed.meetingId,
-					category,
-					candidateMemberId: membershipId,
-					reason: "Was not in the room.",
-				})
-				.returning({ id: meetingCandidateDisqualifications.id });
-			if (!dq) throw new Error("Failed to seed disqualification");
-			return dq.id;
+				)
+				.orderBy(desc(activityLog.createdAt), desc(activityLog.id));
 		}
 
 		// ------------------------------------------------------------------
-		// An undecided ballot or ruling that names the member (findings 1, 2)
+		// a. each kind of edit: a pure detach, the member row untouched
 		// ------------------------------------------------------------------
 
-		describe("a ballot not yet decided", () => {
-			// protects=an undo that would move the member's slot back to the guest
-			// refuses while a vote names the member as CANDIDATE with no award recorded:
-			// the candidates are derived from the slot's holder, so the votes would name
-			// nobody; nothing is written;
-			// fails_when=the left-standing branch skips the open-ballot check (the slot
-			// moved and the votes were stranded);
-			// no_claim=a vote that only names the member as a voter (below)
-			it("refuses while the member is a candidate, and writes nothing", async () => {
-				const { guestId, membershipId, slotId } = await converted(
-					"Ballot Candidate",
-					{ withSlot: true },
-				);
-				await promote(membershipId);
-				const sessionId = await session("best_speaker");
-				await testDb.insert(meetingVotes).values({
-					sessionId,
-					voterMemberId: seed.memberId,
-					candidateMemberId: membershipId,
-				});
-
-				expect(await refusalOf(guestId)).toBe(UNDO_OPEN_BALLOT_MESSAGE);
-
-				await expectNothingWritten(guestId, membershipId, 1);
-				expect((await slotRow(slotId as string))?.assignedMemberId).toBe(
-					membershipId,
-				);
-				const [vote] = await testDb
-					.select({ c: meetingVotes.candidateMemberId })
-					.from(meetingVotes)
-					.where(eq(meetingVotes.sessionId, sessionId));
-				expect(vote?.c).toBe(membershipId);
-			});
-
-			// protects=once the award is recorded the same undo succeeds: the guard is
-			// not a dead end;
-			// fails_when=the award is not read (it refuses forever);
-			// no_claim=which member the award names
-			it("succeeds once the award is recorded", async () => {
-				const { guestId, membershipId, slotId } = await converted(
-					"Ballot Decided",
-					{ withSlot: true },
-				);
-				await promote(membershipId);
-				const sessionId = await session("best_speaker");
-				await testDb.insert(meetingVotes).values({
-					sessionId,
-					voterMemberId: seed.memberId,
-					candidateMemberId: membershipId,
-				});
-				await award("best_speaker");
+		describe("what an admin edit leaves behind", () => {
+			// protects=an undo after the admin set the member former / inactive, or
+			// changed the role leaving the member active, succeeds and is a PURE
+			// DETACH: the member row is deep-equal before and after, the guest is
+			// Following up with no pointer, the result says nothing was deleted and
+			// moved no slot, and the one activity row is a `member_edit` with exactly
+			// the keys below (no `after`, `endedAt`, `personId`, and no `member_remove`);
+			// fails_when=the branch refuses again (the guest stuck at `joined`), writes
+			// a member column, deletes the row, writes a `member_remove`, or drops or
+			// adds a key on the record;
+			// no_claim=the rows the member holds (the tests below)
+			it.each([
+				["set former", (id: string) => setStatus(id, "former"), "former"],
+				["set inactive", (id: string) => setStatus(id, "inactive"), "inactive"],
+				[
+					"given a new role, still active",
+					(id: string) => promote(id),
+					"active",
+				],
+			])("%s", async (label, edit, expectedStatus) => {
+				const { guestId, membershipId } = await converted(`Edited ${label}`);
+				await edit(membershipId);
+				const before = await memberRow(membershipId);
+				const rowsBefore = await rowsAbout(membershipId);
 
 				const res = await undo(guestId);
 
-				expect(res.membershipDeleted).toBe(false);
-				expect(res.slotIds).toEqual([slotId]);
-				expect((await slotRow(slotId as string))?.assignedGuestId).toBe(
-					guestId,
+				expect(res).toEqual({
+					ok: true,
+					slotIds: [],
+					membershipDeleted: false,
+					statusLeftAs: expectedStatus,
+				});
+				expect(await memberRow(membershipId)).toEqual(before);
+				expect(await guestRow(guestId)).toEqual({
+					stage: "following_up",
+					convertedMembershipId: null,
+				});
+				const rowsAfter = await rowsAbout(membershipId);
+				expect(rowsAfter.filter((r) => r.action === "member_remove")).toEqual(
+					[],
 				);
-			});
-
-			// protects=a vote naming the member only as VOTER does not refuse here: the
-			// member row stays, so the vote is intact;
-			// fails_when=the check names the voter column too (a permanent refusal for
-			// anybody who voted);
-			// no_claim=the delete path, which does refuse on a voter (guest-undo-votes)
-			it("does not refuse for a member who only voted, and the vote is intact", async () => {
-				const { guestId, membershipId } = await converted("Ballot Voter", {
-					withSlot: true,
-				});
-				await promote(membershipId);
-				const sessionId = await session("best_table_topics");
-				await testDb.insert(meetingVotes).values({
-					sessionId,
-					voterMemberId: membershipId,
-					candidateMemberId: seed.memberId,
-				});
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				const [vote] = await testDb
-					.select({ v: meetingVotes.voterMemberId })
-					.from(meetingVotes)
-					.where(eq(meetingVotes.sessionId, sessionId));
-				expect(vote?.v).toBe(membershipId);
-			});
-
-			// protects=the harm is the slot move: with no slot to give back the
-			// candidate's votes are untouched, so the undo is not refused;
-			// fails_when=the check runs without asking whether any slot moves;
-			// no_claim=votes on a meeting other than the moved slot's
-			it("does not refuse when the undo moves no slot", async () => {
-				const { guestId, membershipId } = await converted("Ballot No Slot");
-				await promote(membershipId);
-				const sessionId = await session("best_speaker");
-				await testDb.insert(meetingVotes).values({
-					sessionId,
-					voterMemberId: seed.memberId,
-					candidateMemberId: membershipId,
-				});
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				expect(res.slotIds).toEqual([]);
-			});
-
-			// protects=the reuse path moves slots while the membership stands too, so
-			// it has the same refusal;
-			// fails_when=the guard is keyed on the created-membership branch only;
-			// no_claim=the reuse path's status restore (guest-undo-after-change)
-			it("refuses on the reuse path too", async () => {
-				const email = `reuse-${randomUUID()}@example.com`;
-				const [person] = await testDb
-					.insert(people)
-					.values({ name: "Reuse Candidate", email })
-					.returning({ id: people.id });
-				if (!person) throw new Error("Failed to seed person");
-				strayPeople.push(person.id);
-				const [existing] = await testDb
-					.insert(members)
-					.values({
-						clubId: seed.clubId,
-						personId: person.id,
-						name: "Reuse Candidate",
-					})
-					.returning({ id: members.id });
-				if (!existing) throw new Error("Failed to seed membership");
-				const guestId = await seedGuest("Reuse Candidate");
-				await setGuestContact(guestId, { email });
-				const [slot] = await testDb
-					.insert(roleSlots)
-					.values({
-						meetingId: seed.meetingId,
-						roleDefinitionId: seed.roleDefinitionId,
-						assignedGuestId: guestId,
-						status: "claimed",
-					})
-					.returning({ id: roleSlots.id });
-				if (!slot) throw new Error("no slot");
-				const conv = await applyConvertGuestToMember({
-					clubId: seed.clubId,
-					guestId,
-					actorMemberId: seed.adminMemberId,
-				});
-				expect(conv.membershipId).toBe(existing.id);
-				const sessionId = await session("best_speaker");
-				await testDb.insert(meetingVotes).values({
-					sessionId,
-					voterMemberId: seed.memberId,
-					candidateMemberId: existing.id,
-				});
-
-				expect(await refusalOf(guestId)).toBe(UNDO_OPEN_BALLOT_MESSAGE);
-
-				expect((await slotRow(slot.id))?.assignedMemberId).toBe(existing.id);
-				expect((await guestRow(guestId))?.convertedMembershipId).toBe(
-					existing.id,
+				expect(rowsAfter).toHaveLength(rowsBefore.length + 1);
+				const written = rowsAfter[0];
+				expect(written?.action).toBe("member_edit");
+				const detail = written?.detail as Record<string, unknown>;
+				expect(Object.keys(detail).sort()).toEqual(
+					[
+						"change",
+						"leftBecause",
+						"membershipDeleted",
+						"name",
+						"slotIds",
+						"statusLeftAs",
+						"undoneGuestId",
+					].sort(),
 				);
-			});
-		});
-
-		describe("a candidate disqualification", () => {
-			// protects=a ruling naming the member, on a ballot with no award, refuses
-			// the undo that would move their slot: after it the ruling matches nobody;
-			// nothing is written and the ruling is still there;
-			// fails_when=the left-standing branch skips the disqualification check;
-			// no_claim=a ruling on a decided ballot (next test)
-			it("refuses while the ballot is undecided, and keeps the ruling", async () => {
-				const { guestId, membershipId, slotId } = await converted("Ruled Out", {
-					withSlot: true,
+				expect(detail).toEqual({
+					change: "guest_conversion_undone",
+					name: `Edited ${label}`,
+					undoneGuestId: guestId,
+					membershipDeleted: false,
+					statusLeftAs: expectedStatus,
+					leftBecause: "changed_since",
+					slotIds: [],
 				});
-				await promote(membershipId);
-				const dqId = await disqualify(membershipId, "best_speaker");
-
-				expect(await refusalOf(guestId)).toBe(UNDO_OPEN_BALLOT_MESSAGE);
-
-				await expectNothingWritten(guestId, membershipId, 1);
-				expect((await slotRow(slotId as string))?.assignedMemberId).toBe(
-					membershipId,
-				);
-				const [dq] = await testDb
-					.select({ id: meetingCandidateDisqualifications.id })
-					.from(meetingCandidateDisqualifications)
-					.where(eq(meetingCandidateDisqualifications.id, dqId));
-				expect(dq?.id).toBe(dqId);
 			});
 
-			// protects=a ruling on a ballot whose award IS recorded does not refuse: a
-			// permanent refusal would be the dead end #1698 removes;
-			// fails_when=the award check is dropped from the disqualification query;
-			// no_claim=that the ruling is kept (it is a row on the member, untouched)
-			it("does not refuse once the award for its category is recorded", async () => {
-				const { guestId, membershipId } = await converted("Ruled Decided", {
-					withSlot: true,
-				});
+			// protects=the row's `change` is what the feed words, so it reads as an
+			// undone conversion and not as "updated a member's details" (false: nothing
+			// on the member changed);
+			// fails_when=`change` or the guest name is dropped from the record;
+			// no_claim=the feed's SQL mapping from detail (activity-format.test.ts)
+			it("is worded as an undone conversion in the feed", async () => {
+				const { guestId, membershipId } = await converted("Feed Guest");
 				await promote(membershipId);
-				await disqualify(membershipId, "best_speaker");
-				await award("best_speaker");
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-			});
-		});
-
-		// ------------------------------------------------------------------
-		// A speech attached to a moved slot after the convert (finding 3)
-		// ------------------------------------------------------------------
-
-		describe("a speech attached to a moved slot after the convert", () => {
-			// protects=a slot that now carries a speech the conversion did not re-own
-			// stays with the member (handing it to the guest would put a member's
-			// speech on a guest's slot), and neither the result nor the activity record
-			// lists it;
-			// fails_when=the slot move ignores the slot's speech (the slot went to the
-			// guest while the speech stayed the member Person's);
-			// no_claim=the delete path, which refuses on a post-convert speech
-			it("keeps that slot with the member and lists no slot as returned", async () => {
-				const { guestId, membershipId, slotId, personId } = await converted(
-					"Spoke After",
-					{ withSlot: true },
-				);
-				const [speech] = await testDb
-					.insert(speeches)
-					.values({ personId, title: "After the convert" })
-					.returning({ id: speeches.id });
-				if (!speech) throw new Error("no speech");
-				await testDb
-					.update(roleSlots)
-					.set({ speechId: speech.id })
-					.where(eq(roleSlots.id, slotId as string));
-				await promote(membershipId);
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				expect(res.slotIds).toEqual([]);
-				expect((await slotRow(slotId as string))?.assignedMemberId).toBe(
-					membershipId,
-				);
-				const [after] = await testDb
-					.select({ personId: speeches.personId, guestId: speeches.guestId })
-					.from(speeches)
-					.where(eq(speeches.id, speech.id));
-				expect(after).toEqual({ personId, guestId: null });
-				const [edit] = await testDb
-					.select({ detail: activityLog.detail })
-					.from(activityLog)
-					.where(
-						and(
-							eq(activityLog.action, "member_edit"),
-							eq(activityLog.targetId, membershipId),
-						),
-					)
-					.orderBy(desc(activityLog.createdAt), desc(activityLog.id))
-					.limit(1);
-				expect((edit?.detail as { slotIds: string[] }).slotIds).toEqual([]);
-			});
-		});
-
-		// ------------------------------------------------------------------
-		// Each refusal the delete needed, skipped here (finding 4)
-		// ------------------------------------------------------------------
-
-		describe("what only the delete would destroy does not refuse", () => {
-			// protects=a slot the conversion did not move stays on the member and does
-			// not refuse the undo (nothing is deleted);
-			// fails_when=the held-slots check is keyed on the created membership again
-			// (the undo refused, the dead end);
-			// no_claim=that the slot is the member's by right
-			it("a role slot the conversion did not move", async () => {
-				const { guestId, membershipId } = await converted("Extra Slot");
-				const [extra] = await testDb
-					.insert(roleSlots)
-					.values({
-						meetingId: seed.meetingId,
-						roleDefinitionId: seed.roleDefinitionId,
-						assignedMemberId: membershipId,
-						status: "claimed",
-					})
-					.returning({ id: roleSlots.id });
-				if (!extra) throw new Error("no slot");
-				await promote(membershipId);
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				expect((await slotRow(extra.id))?.assignedMemberId).toBe(membershipId);
-			});
-
-			// protects=a row the delete would cascade (an RSVP) does not refuse, and is
-			// intact;
-			// fails_when=the `created` scope checks run on the left-standing branch;
-			// no_claim=the other cascade rows (one class, one switch)
-			it("an RSVP row", async () => {
-				const { guestId, membershipId } = await converted("Has RSVP");
-				const [rsvp] = await testDb
-					.insert(meetingAttendancePlan)
-					.values({
-						memberId: membershipId,
-						meetingId: seed.meetingId,
-						status: "coming",
-					})
-					.returning({ id: meetingAttendancePlan.id });
-				if (!rsvp) throw new Error("no rsvp");
-				await promote(membershipId);
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				const [still] = await testDb
-					.select({ id: meetingAttendancePlan.id })
-					.from(meetingAttendancePlan)
-					.where(eq(meetingAttendancePlan.id, rsvp.id));
-				expect(still?.id).toBe(rsvp.id);
-			});
-
-			// protects=a speech made after the convert, on no moved slot, does not
-			// refuse and is intact;
-			// fails_when=the post-convert speech check runs on the left-standing branch;
-			// no_claim=the delete path, which refuses (guest-pipeline)
-			it("a speech made after the convert", async () => {
-				const { guestId, membershipId, personId } = await converted("Spoke");
-				const [speech] = await testDb
-					.insert(speeches)
-					.values({ personId, title: "Later" })
-					.returning({ id: speeches.id });
-				if (!speech) throw new Error("no speech");
-				await promote(membershipId);
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				const [still] = await testDb
-					.select({ personId: speeches.personId })
-					.from(speeches)
-					.where(eq(speeches.id, speech.id));
-				expect(still?.personId).toBe(personId);
-			});
-
-			// protects=a Pathways enrolment credited to this club does not refuse and is
-			// intact;
-			// fails_when=the enrolment check runs on the left-standing branch;
-			// no_claim=an enrolment credited to another club
-			it("a Pathways enrolment credited to this club", async () => {
-				const { guestId, membershipId, personId } = await converted("Enrolled");
-				const [path] = await testDb
-					.insert(pathwaysPaths)
-					.values({
-						courseCode: `1698-${randomUUID().slice(0, 8)}`,
-						name: "Path",
-					})
-					.returning({ id: pathwaysPaths.id });
-				if (!path) throw new Error("no path");
-				strayPaths.push(path.id);
-				const [enrolment] = await testDb
-					.insert(pathEnrollments)
-					.values({ personId, pathId: path.id })
-					.returning({ id: pathEnrollments.id });
-				if (!enrolment) throw new Error("no enrolment");
-				await testDb.insert(pathLevelProgress).values({
-					enrollmentId: enrolment.id,
-					level: 1,
-					completed: 1,
-					total: 1,
-					approved: true,
-					creditedClubId: seed.clubId,
-				});
-				await promote(membershipId);
-
-				const res = await undo(guestId);
-
-				expect(res.membershipDeleted).toBe(false);
-				const [still] = await testDb
-					.select({ id: pathEnrollments.id })
-					.from(pathEnrollments)
-					.where(eq(pathEnrollments.id, enrolment.id));
-				expect(still?.id).toBe(enrolment.id);
-			});
-		});
-
-		// ------------------------------------------------------------------
-		// The refusals this branch keeps (finding 5)
-		// ------------------------------------------------------------------
-
-		describe("what still refuses", () => {
-			// protects=each refusal below still holds once the member was edited, and
-			// the undo writes nothing: these guard rows the undo would orphan or a
-			// decision the undo must not take;
-			// fails_when=the branch drops the refusal (the guest is detached from a
-			// member who has dues, a term, a request, a linked guest or an account);
-			// no_claim=their messages beyond equality with the shared constants
-			it("dues", async () => {
-				const { guestId, membershipId } = await converted("Dues");
-				const [period] = await testDb
-					.insert(duesPeriods)
-					.values({
-						clubId: seed.clubId,
-						label: `Period ${randomUUID()}`,
-						dueDate: new Date(),
-					})
-					.returning({ id: duesPeriods.id });
-				if (!period) throw new Error("no period");
-				await testDb.insert(memberDues).values({
-					membershipId,
-					duesPeriodId: period.id,
-					status: "paid",
-				});
-				await promote(membershipId);
-
-				expect(await refusalOf(guestId)).toBe(
-					UNDO_MEMBER_HAS_HISTORY_MESSAGE("dues records"),
-				);
-
-				await expectNothingWritten(guestId, membershipId, 1);
-			});
-
-			it("an officer term", async () => {
-				const { guestId, membershipId } = await converted("Officer");
-				await testDb
-					.insert(officerTerms)
-					.values({ membershipId, position: "president", termEnd: null });
-				await promote(membershipId);
-
-				expect(await refusalOf(guestId)).toBe(
-					UNDO_MEMBER_HAS_HISTORY_MESSAGE("an officer term"),
-				);
-
-				await expectNothingWritten(guestId, membershipId, 1);
-			});
-
-			it("a speech request", async () => {
-				const { guestId, membershipId } = await converted("Requester");
-				await testDb.insert(speechRequests).values({
-					clubId: seed.clubId,
-					membershipId,
-					title: "An Ice Breaker",
-					status: "open",
-				});
-				await promote(membershipId);
-
-				expect(await refusalOf(guestId)).toBe(
-					UNDO_MEMBER_HAS_HISTORY_MESSAGE("speech requests"),
-				);
-
-				await expectNothingWritten(guestId, membershipId, 1);
-			});
-
-			it("another guest linked to the membership", async () => {
-				const { guestId, membershipId } = await converted("Converted First");
-				const other = await seedGuest("Linked Second");
-				await applyLinkGuestToMember({
-					clubId: seed.clubId,
-					guestId: other,
-					memberId: membershipId,
-					actorMemberId: seed.adminMemberId,
-				});
-				await promote(membershipId);
-
-				expect(await refusalOf(guestId)).toBe(
-					UNDO_OTHER_GUEST_LINKED_MESSAGE(["Linked Second"]),
-				);
-
-				// The link, the member_edit of the promotion and the link's own
-				// `member_merge` row: nothing from the undo.
-				await expectNothingWritten(guestId, membershipId, 1);
-				expect((await guestRow(other))?.convertedMembershipId).toBe(
-					membershipId,
-				);
-			});
-
-			it("a signed-in account", async () => {
-				const { guestId, membershipId, personId } =
-					await converted("Has Account");
-				await testDb
-					.update(people)
-					.set({ userId: seed.memberUserId })
-					.where(eq(people.id, personId));
-				await promote(membershipId);
-
-				expect(await refusalOf(guestId)).toBe(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
-
-				await expectNothingWritten(guestId, membershipId, 1);
-			});
-		});
-
-		// ------------------------------------------------------------------
-		// The audit row's wording (finding 6)
-		// ------------------------------------------------------------------
-
-		describe("the audit record", () => {
-			// protects=the undo's row carries its own `change`, so the feed can word it
-			// as an undone conversion (it said "updated a member's details", false), and
-			// none of the keys `membershipStatusEditedSince` counts as an admin edit;
-			// fails_when=`change` or the guest name is dropped, or `after`/`endedAt`
-			// appears on the row;
-			// no_claim=the feed's SQL mapping (activity-format.test.ts words it)
-			it("is a member_edit with its own change and no admin-edit keys", async () => {
-				const { guestId, membershipId } = await converted("Audit Guest");
-				await promote(membershipId);
-
 				await undo(guestId);
 
-				const rows = await testDb
-					.select({ detail: activityLog.detail })
-					.from(activityLog)
-					.where(
-						and(
-							eq(activityLog.action, "member_edit"),
-							eq(activityLog.targetId, membershipId),
-						),
-					)
-					.orderBy(desc(activityLog.createdAt), desc(activityLog.id));
-				const detail = rows[0]?.detail as Record<string, unknown>;
-				expect(detail.change).toBe("guest_conversion_undone");
-				expect(detail.name).toBe("Audit Guest");
-				expect(detail).not.toHaveProperty("after");
-				expect(detail).not.toHaveProperty("endedAt");
+				const detail = (await rowsAbout(membershipId))[0]?.detail as Record<
+					string,
+					unknown
+				>;
 				const summary = formatActivity({
 					id: "x",
 					action: "member_edit",
@@ -797,18 +372,462 @@ describe.skipIf(!hasTestDb)(
 					guestLink: false,
 					unlinked: false,
 				}).summary;
+				expect(summary).toContain("Feed Guest");
 				expect(summary).not.toMatch(/updated/i);
 			});
+		});
 
+		// ------------------------------------------------------------------
+		// b. what the conversion moved stays with the member
+		// ------------------------------------------------------------------
+
+		describe("what the conversion moved to the member", () => {
+			// protects=a speaker slot the conversion moved to the member is still the
+			// member's after the undo (not the guest's, not Open), and the speech it
+			// re-owned still belongs to the member's Person, still on that slot;
+			// fails_when=the branch moves the slot or restores the speech back to the
+			// guest again (what two review rounds traced seven findings to);
+			// no_claim=the status edit path: going inactive releases slots by itself,
+			// so a role edit is used here
+			it("stays assigned to the member, and the speech stays theirs", async () => {
+				const {
+					guestId,
+					membershipId,
+					slotId,
+					speechId,
+					loneSpeechId,
+					personId,
+				} = await converted("Keeps Roles", { withSpeaker: true });
+				await promote(membershipId);
+				expect(await speechOwner(loneSpeechId as string)).toEqual({
+					personId,
+					guestId: null,
+				});
+				expect(await slotRow(slotId as string)).toEqual({
+					assignedMemberId: membershipId,
+					assignedGuestId: null,
+					speechId,
+				});
+				expect(await speechOwner(speechId as string)).toEqual({
+					personId,
+					guestId: null,
+				});
+
+				const res = await undo(guestId);
+
+				expect(res.slotIds).toEqual([]);
+				expect(await slotRow(slotId as string)).toEqual({
+					assignedMemberId: membershipId,
+					assignedGuestId: null,
+					speechId,
+				});
+				expect(await speechOwner(speechId as string)).toEqual({
+					personId,
+					guestId: null,
+				});
+				expect(await speechOwner(loneSpeechId as string)).toEqual({
+					personId,
+					guestId: null,
+				});
+				expect(await guestRow(guestId)).toEqual({
+					stage: "following_up",
+					convertedMembershipId: null,
+				});
+			});
+		});
+
+		// ------------------------------------------------------------------
+		// c. nothing on the member refuses, and every row is intact
+		// ------------------------------------------------------------------
+
+		describe("a member who holds something does not stop the detach", () => {
+			interface Case {
+				label: string;
+				/** Arranged after the conversion and the admin's edit. Returns the
+				 *  assertion that the row is intact after the undo. */
+				arrange: (c: {
+					guestId: string;
+					membershipId: string;
+					personId: string;
+					slotId: string | null;
+				}) => Promise<() => Promise<void>>;
+			}
+
+			async function putOnBallot(membershipId: string) {
+				await openVote({
+					meetingId: seed.meetingId,
+					category: "best_speaker",
+					actorMemberId: seed.adminMemberId,
+					clubId: seed.clubId,
+				});
+				return {
+					cast: () =>
+						castVote({
+							meetingId: seed.meetingId,
+							category: "best_speaker",
+							voter: { kind: "member", id: seed.memberId },
+							candidate: { kind: "member", id: membershipId },
+						}),
+				};
+			}
+
+			const cases: Case[] = [
+				{
+					label: "a signed-in account",
+					arrange: async ({ personId }) => {
+						await testDb
+							.update(people)
+							.set({ userId: seed.memberUserId })
+							.where(eq(people.id, personId));
+						return async () => {
+							const [p] = await testDb
+								.select({ userId: people.userId })
+								.from(people)
+								.where(eq(people.id, personId));
+							expect(p?.userId).toBe(seed.memberUserId);
+						};
+					},
+				},
+				{
+					label: "dues",
+					arrange: async ({ membershipId }) => {
+						const [period] = await testDb
+							.insert(duesPeriods)
+							.values({
+								clubId: seed.clubId,
+								label: `Period ${randomUUID()}`,
+								dueDate: new Date(),
+							})
+							.returning({ id: duesPeriods.id });
+						if (!period) throw new Error("no period");
+						await testDb.insert(memberDues).values({
+							membershipId,
+							duesPeriodId: period.id,
+							status: "paid",
+						});
+						return async () => {
+							const rows = await testDb
+								.select({ s: memberDues.status })
+								.from(memberDues)
+								.where(eq(memberDues.membershipId, membershipId));
+							expect(rows).toEqual([{ s: "paid" }]);
+						};
+					},
+				},
+				{
+					label: "an officer term",
+					arrange: async ({ membershipId }) => {
+						await testDb.insert(officerTerms).values({
+							membershipId,
+							position: "president",
+							termEnd: null,
+						});
+						return async () => {
+							const rows = await testDb
+								.select({ p: officerTerms.position })
+								.from(officerTerms)
+								.where(eq(officerTerms.membershipId, membershipId));
+							expect(rows).toEqual([{ p: "president" }]);
+						};
+					},
+				},
+				{
+					label: "a speech request",
+					arrange: async ({ membershipId }) => {
+						await testDb.insert(speechRequests).values({
+							clubId: seed.clubId,
+							membershipId,
+							title: "An Ice Breaker",
+							status: "open",
+						});
+						return async () => {
+							const rows = await testDb
+								.select({ t: speechRequests.title })
+								.from(speechRequests)
+								.where(eq(speechRequests.membershipId, membershipId));
+							expect(rows).toEqual([{ t: "An Ice Breaker" }]);
+						};
+					},
+				},
+				{
+					label: "an extra role slot the conversion did not move",
+					arrange: async ({ membershipId }) => {
+						const [extra] = await testDb
+							.insert(roleSlots)
+							.values({
+								meetingId: seed.meetingId,
+								roleDefinitionId: seed.roleDefinitionId,
+								assignedMemberId: membershipId,
+								status: "claimed",
+							})
+							.returning({ id: roleSlots.id });
+						if (!extra) throw new Error("no slot");
+						return async () => {
+							expect((await slotRow(extra.id))?.assignedMemberId).toBe(
+								membershipId,
+							);
+						};
+					},
+				},
+				{
+					label: "a row the delete would cascade (an RSVP)",
+					arrange: async ({ membershipId }) => {
+						const [rsvp] = await testDb
+							.insert(meetingAttendancePlan)
+							.values({
+								memberId: membershipId,
+								meetingId: seed.meetingId,
+								status: "coming",
+							})
+							.returning({ id: meetingAttendancePlan.id });
+						if (!rsvp) throw new Error("no rsvp");
+						return async () => {
+							const rows = await testDb
+								.select({ id: meetingAttendancePlan.id })
+								.from(meetingAttendancePlan)
+								.where(eq(meetingAttendancePlan.id, rsvp.id));
+							expect(rows).toEqual([{ id: rsvp.id }]);
+						};
+					},
+				},
+				{
+					label: "a candidate vote on a ballot with no recorded award",
+					arrange: async ({ membershipId, slotId }) => {
+						const ballot = await putOnBallot(membershipId);
+						await ballot.cast();
+						const [before] = await testDb
+							.select({ c: meetingVotes.candidateMemberId })
+							.from(meetingVotes)
+							.where(eq(meetingVotes.voterMemberId, seed.memberId));
+						expect(before?.c).toBe(membershipId);
+						return async () => {
+							const rows = await testDb
+								.select({ c: meetingVotes.candidateMemberId })
+								.from(meetingVotes)
+								.where(eq(meetingVotes.voterMemberId, seed.memberId));
+							// The vote still names the member, and the member still holds
+							// the slot that makes them a candidate.
+							expect(rows).toEqual([{ c: membershipId }]);
+							expect((await slotRow(slotId as string))?.assignedMemberId).toBe(
+								membershipId,
+							);
+						};
+					},
+				},
+				{
+					label: "a candidate disqualification on an undecided ballot",
+					arrange: async ({ membershipId }) => {
+						await disqualifyCandidate({
+							meetingId: seed.meetingId,
+							clubId: seed.clubId,
+							category: "best_speaker",
+							candidate: { kind: "member", id: membershipId },
+							reason: "Was not in the room.",
+							actorMemberId: seed.adminMemberId,
+						});
+						return async () => {
+							const rows = await testDb
+								.select({
+									c: meetingCandidateDisqualifications.candidateMemberId,
+								})
+								.from(meetingCandidateDisqualifications)
+								.where(
+									eq(
+										meetingCandidateDisqualifications.candidateMemberId,
+										membershipId,
+									),
+								);
+							expect(rows).toEqual([{ c: membershipId }]);
+						};
+					},
+				},
+				{
+					label: "a speech made after the convert, on a speaker slot",
+					arrange: async ({ membershipId, personId }) => {
+						const [speech] = await testDb
+							.insert(speeches)
+							.values({ personId, title: "After the convert" })
+							.returning({ id: speeches.id });
+						if (!speech) throw new Error("no speech");
+						const [slot] = await testDb
+							.insert(roleSlots)
+							.values({
+								meetingId: seed.meetingId,
+								roleDefinitionId: speakerRoleId,
+								slotIndex: 1,
+								assignedMemberId: membershipId,
+								speechId: speech.id,
+								status: "claimed",
+							})
+							.returning({ id: roleSlots.id });
+						if (!slot) throw new Error("no slot");
+						return async () => {
+							expect(await speechOwner(speech.id)).toEqual({
+								personId,
+								guestId: null,
+							});
+							expect(await slotRow(slot.id)).toEqual({
+								assignedMemberId: membershipId,
+								assignedGuestId: null,
+								speechId: speech.id,
+							});
+						};
+					},
+				},
+				{
+					label: "a Pathways enrolment credited to this club",
+					arrange: async ({ personId }) => {
+						const [path] = await testDb
+							.insert(pathwaysPaths)
+							.values({
+								courseCode: `1698-${randomUUID().slice(0, 8)}`,
+								name: "Path",
+							})
+							.returning({ id: pathwaysPaths.id });
+						if (!path) throw new Error("no path");
+						strayPaths.push(path.id);
+						const [enrolment] = await testDb
+							.insert(pathEnrollments)
+							.values({ personId, pathId: path.id })
+							.returning({ id: pathEnrollments.id });
+						if (!enrolment) throw new Error("no enrolment");
+						await testDb.insert(pathLevelProgress).values({
+							enrollmentId: enrolment.id,
+							level: 1,
+							completed: 1,
+							total: 1,
+							approved: true,
+							creditedClubId: seed.clubId,
+						});
+						return async () => {
+							const rows = await testDb
+								.select({ id: pathEnrollments.id })
+								.from(pathEnrollments)
+								.where(eq(pathEnrollments.id, enrolment.id));
+							expect(rows).toEqual([{ id: enrolment.id }]);
+						};
+					},
+				},
+				{
+					label: "another guest linked to the membership",
+					arrange: async ({ membershipId }) => {
+						const other = await seedGuest("Linked Second");
+						await applyLinkGuestToMember({
+							clubId: seed.clubId,
+							guestId: other,
+							memberId: membershipId,
+							actorMemberId: seed.adminMemberId,
+						});
+						return async () => {
+							expect((await guestRow(other))?.convertedMembershipId).toBe(
+								membershipId,
+							);
+						};
+					},
+				},
+			];
+
+			// protects=each member-side refusal the delete path makes is NOT made when
+			// the undo only detaches: the undo succeeds, the member row is deep-equal
+			// before and after, the member still holds the slot the conversion moved,
+			// and the case's own row is intact (a ballot vote still names the member);
+			// fails_when=any one refusal (account, dues, officer term, speech request,
+			// extra slot, a cascade check, the ballot check, a post-convert speech, an
+			// enrolment, another linked guest) runs on the left-standing branch, or the
+			// branch writes anything of the member;
+			// no_claim=that the delete path still refuses these (guest-pipeline,
+			// guest-undo-cascade, guest-undo-votes)
+			it.each(cases)("$label", async ({ arrange }) => {
+				const { guestId, membershipId, personId, slotId } = await converted(
+					"Holds Things",
+					{ withSpeaker: true },
+				);
+				await promote(membershipId);
+				const intact = await arrange({
+					guestId,
+					membershipId,
+					personId,
+					slotId,
+				});
+				const before = await memberRow(membershipId);
+
+				const res = await undo(guestId);
+
+				expect(res.membershipDeleted).toBe(false);
+				expect(res.slotIds).toEqual([]);
+				expect(await memberRow(membershipId)).toEqual(before);
+				expect((await guestRow(guestId))?.convertedMembershipId).toBeNull();
+				expect((await slotRow(slotId as string))?.assignedMemberId).toBe(
+					membershipId,
+				);
+				await intact();
+			});
+		});
+
+		// ------------------------------------------------------------------
+		// d. a merge still refuses, edited or not
+		// ------------------------------------------------------------------
+
+		describe("a merged membership that was also edited", () => {
+			// protects=the merge refusal still runs first on the created path: a
+			// membership an older member was merged into, and an admin then edited,
+			// refuses with the merged message and writes nothing (it did not fall into
+			// the detach and leave the merged member standing under a Following-up guest);
+			// fails_when=the edited-since read (and its return) comes before the merge
+			// check;
+			// no_claim=the other merge direction (guest-undo-after-change)
+			it("refuses with the merged message and writes nothing", async () => {
+				const { guestId, membershipId } = await converted("Merged And Edited");
+				const [p] = await testDb
+					.insert(people)
+					.values({ name: "Older Member" })
+					.returning({ id: people.id });
+				if (!p) throw new Error("Failed to seed person");
+				strayPeople.push(p.id);
+				const [older] = await testDb
+					.insert(members)
+					.values({
+						clubId: seed.clubId,
+						personId: p.id,
+						name: "Older Member",
+						joinedAt: new Date("2019-03-01T00:00:00Z"),
+					})
+					.returning({ id: members.id });
+				if (!older) throw new Error("Failed to seed older member");
+				await applyMemberMerge({
+					clubId: seed.clubId,
+					keeperId: membershipId,
+					absorbedId: older.id,
+					actorMemberId: seed.adminMemberId,
+				});
+				await promote(membershipId);
+				const before = await memberRow(membershipId);
+				const rowsBefore = await rowsAbout(membershipId);
+
+				expect(await refusalOf(guestId)).toBe(UNDO_MEMBERSHIP_MERGED_MESSAGE);
+
+				expect(await memberRow(membershipId)).toEqual(before);
+				expect((await guestRow(guestId))?.convertedMembershipId).toBe(
+					membershipId,
+				);
+				expect(await rowsAbout(membershipId)).toEqual(rowsBefore);
+			});
+		});
+
+		// ------------------------------------------------------------------
+		// f. the left-standing row is not an admin edit; a re-convert
+		// ------------------------------------------------------------------
+
+		describe("after a left-standing undo", () => {
 			// protects=a second undo, after the standing membership was re-converted
 			// onto, is not mistaken for an admin edit by the first undo's row: the
 			// lapse the wake-up recorded is put back;
 			// fails_when=the row gains `after.status`/`endedAt` AND sorts at or after
 			// the re-convert record (the second undo then leaves the member alone as
 			// `changed_since`);
-			// no_claim=the timestamps alone would also exclude it: the structural pin
-			// above is the part that bites on the row's keys
-			it("is not read as an admin edit by a second undo after a re-convert", async () => {
+			// no_claim=the timestamps alone would also exclude it: the row's keys,
+			// pinned above, are the part that bites
+			it("a second undo is not read as an admin edit because of the first undo's row", async () => {
 				const email = `second-${randomUUID()}@example.com`;
 				const guestId = await seedGuest("Second Undo", { email });
 				const first = await applyConvertGuestToMember({
@@ -817,12 +836,7 @@ describe.skipIf(!hasTestDb)(
 					actorMemberId: seed.adminMemberId,
 				});
 				strayPeople.push(first.personId);
-				await applySetMemberStatus({
-					clubId: seed.clubId,
-					memberId: first.membershipId,
-					status: "former",
-					actorMemberId: seed.adminMemberId,
-				});
+				await setStatus(first.membershipId, "former");
 				const one = await undo(guestId);
 				expect(one.membershipDeleted).toBe(false);
 				expect(one.statusLeftAs).toBe("former");
@@ -843,13 +857,7 @@ describe.skipIf(!hasTestDb)(
 					.where(eq(members.id, first.membershipId));
 				expect(m?.status).toBe("former");
 			});
-		});
 
-		// ------------------------------------------------------------------
-		// The re-convert the board really sends (finding 7)
-		// ------------------------------------------------------------------
-
-		describe("a re-convert the way the board sends it", () => {
 			async function membershipsOf(personIds: string[]) {
 				return testDb
 					.select({ id: members.id, personId: members.personId })
@@ -880,11 +888,12 @@ describe.skipIf(!hasTestDb)(
 
 			// protects=PINS what a re-convert with NO confirmedEmail does for a
 			// phone-only guest after a left-standing undo (the board sends no email for
-			// one); see the assertion for the observed outcome;
-			// fails_when=the outcome changes (it is the maintainer's decision, not
-			// this test's);
+			// one): refused with the name-clash message, and no second membership for
+			// the Person;
+			// fails_when=the outcome changes (the maintainer's decision, not this
+			// test's);
 			// no_claim=that the outcome is desirable
-			it("phone-only guest", async () => {
+			it("PINS: a phone-only guest re-converted from the board is refused, one membership", async () => {
 				const guestId = await seedGuest("Phone Only", {
 					phone: "+15555550111",
 				});
@@ -899,7 +908,7 @@ describe.skipIf(!hasTestDb)(
 
 				const result = await reconvert(guestId);
 
-				expect(result.outcome).toBe(PHONE_ONLY_OUTCOME);
+				expect(result.outcome).toBe(CONVERT_NAME_CLASH_MESSAGE);
 				expect(
 					(await membershipsOf([first.personId])).map((m) => m.id),
 				).toEqual([first.membershipId]);
@@ -908,7 +917,7 @@ describe.skipIf(!hasTestDb)(
 			// protects=PINS the same for a guest whose Person carries a vouched email;
 			// fails_when=the outcome changes;
 			// no_claim=that the outcome is desirable
-			it("guest whose Person has a vouched email", async () => {
+			it("PINS: a guest whose Person has a vouched email is refused too, one membership", async () => {
 				const email = `vouched-${randomUUID()}@example.com`;
 				const guestId = await seedGuest("Vouched Email", { email });
 				const first = await applyConvertGuestToMember({
@@ -922,7 +931,7 @@ describe.skipIf(!hasTestDb)(
 
 				const result = await reconvert(guestId);
 
-				expect(result.outcome).toBe(VOUCHED_OUTCOME);
+				expect(result.outcome).toBe(CONVERT_NAME_CLASH_MESSAGE);
 				expect(
 					(await membershipsOf([first.personId])).map((m) => m.id),
 				).toEqual([first.membershipId]);
@@ -930,7 +939,3 @@ describe.skipIf(!hasTestDb)(
 		});
 	},
 );
-
-// Filled in from what the code does (see the PR body).
-const PHONE_ONLY_OUTCOME = CONVERT_NAME_CLASH_MESSAGE;
-const VOUCHED_OUTCOME = CONVERT_NAME_CLASH_MESSAGE;
