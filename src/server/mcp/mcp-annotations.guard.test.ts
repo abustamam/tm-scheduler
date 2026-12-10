@@ -38,6 +38,7 @@ describe("MCP tool annotations", () => {
 			"get_my_schedule",
 			"list_agenda_templates",
 			"list_meetings",
+			"list_venues",
 			"whoami",
 		]);
 	});

@@ -41,6 +41,7 @@ import { getMyFeedbackTool } from "./get-my-feedback";
 import { getMyScheduleTool } from "./get-my-schedule";
 import { listAgendaTemplatesTool } from "./list-agenda-templates";
 import { listMeetingsTool } from "./list-meetings";
+import { listVenuesTool } from "./list-venues";
 import { mergeGuestsTool } from "./merge-guests";
 import { mergeMembersTool } from "./merge-members";
 import { recordAttendanceTool } from "./record-attendance";
@@ -89,6 +90,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	upsertAgendasTool,
 	editAgendaTool,
 	listAgendaTemplatesTool,
+	listVenuesTool,
 	saveAgendaAsTemplateTool,
 	applyAgendaTemplateTool,
 	editAgendaTemplateTool,

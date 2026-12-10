@@ -118,28 +118,28 @@ export const PARITY_ROWS: ParityRow[] = [
 		notOnConnector: {
 			category: "UI-only state",
 			reason:
-				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not adding a venue",
+				"venue management is admin UI only; the connector has the read-only list_venues tool and venueId/room pick inputs on create_meetings, edit_meeting and update_meeting_schedule, but cannot add a venue",
 		},
 	}),
 	row("venues", "updateVenue", "admin", {
 		notOnConnector: {
 			category: "UI-only state",
 			reason:
-				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not renaming or re-addressing a venue",
+				"venue management is admin UI only; the connector has the read-only list_venues tool and venueId/room pick inputs on create_meetings, edit_meeting and update_meeting_schedule, but cannot rename or re-address a venue",
 		},
 	}),
 	row("venues", "archiveVenue", "admin", {
 		notOnConnector: {
 			category: "UI-only state",
 			reason:
-				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not archiving a venue",
+				"venue management is admin UI only; the connector has the read-only list_venues tool and venueId/room pick inputs on create_meetings, edit_meeting and update_meeting_schedule, but cannot archive a venue",
 		},
 	}),
 	row("venues", "unarchiveVenue", "admin", {
 		notOnConnector: {
 			category: "UI-only state",
 			reason:
-				"venue management is admin UI only; #1705 adds a read-only list_venues tool and pick inputs, not restoring a venue",
+				"venue management is admin UI only; the connector has the read-only list_venues tool and venueId/room pick inputs on create_meetings, edit_meeting and update_meeting_schedule, but cannot restore a venue",
 		},
 	}),
 	row("attendance-plan", "setPlannedAttendance", "member", {

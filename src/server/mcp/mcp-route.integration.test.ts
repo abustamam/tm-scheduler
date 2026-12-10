@@ -222,6 +222,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"get_my_schedule",
 			"list_agenda_templates",
 			"list_meetings",
+			"list_venues",
 			"merge_guests",
 			"merge_members",
 			"record_attendance",
@@ -681,6 +682,8 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			// #1628. Template reads and a save PREVIEW (writes nothing): neither
 			// carries a guest row, and the sweep watches the day one does.
 			toolsCall("list_agenda_templates", { clubId: seed.clubId }),
+			// #1705. A read of the club's venues; no guest row can ride on it.
+			toolsCall("list_venues", { clubId: seed.clubId }),
 			toolsCall("save_agenda_as_template", {
 				meetingId: seed.meetingId,
 				target: { mode: "new", name: "Sweep template" },

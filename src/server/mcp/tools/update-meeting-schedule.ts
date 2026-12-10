@@ -92,18 +92,28 @@ import { type DbOrTx, planTopUpInstants } from "#/server/schedule-topup-logic";
 import {
 	loadVenueShort,
 	previewVenueLabel,
+	resolveVenuePick,
 	resolveVenueWriteKeeping,
 } from "#/server/venue-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";
+import {
+	assertPickAllowed,
+	assertTextOrPick,
+	type PickPlan,
+	pickSent,
+	planVenuePick,
+	ROOM_INPUT,
+	VENUE_ID_INPUT,
+} from "./venue-input";
 
 export const UPDATE_MEETING_SCHEDULE_TOOL = "update_meeting_schedule";
 
 export const NO_STANDING_RULE_MESSAGE =
 	"This club has no standing meeting schedule yet. Set up a meeting schedule in the app first.";
 export const NOTHING_TO_CHANGE_MESSAGE =
-	"Send at least one of timeOfDay, location, scheduleText, defaultMeetingMinutes, defaultLocation or defaultJoinUrl.";
+	"Send at least one of timeOfDay, location, venueId, room, scheduleText, defaultMeetingMinutes, defaultLocation, defaultVenueId, defaultRoom or defaultJoinUrl.";
 export const NO_RULE_FOR_LOCATION_MESSAGE =
 	"This club has no standing meeting schedule yet, so there is no schedule location to change. Set up a meeting schedule in the app first, or send defaultLocation to set the club's default location.";
 export const LOCATION_KEEPS_NOTE =
@@ -171,6 +181,20 @@ const inputSchema = {
 		.describe(
 			"The club's default meeting location. null clears it. Meetings that already exist keep theirs.",
 		),
+	// The venue pairs (#1705). Each pair is independent: sending one never
+	// touches the other, and neither is sent with its own free-text field.
+	venueId: VENUE_ID_INPUT.describe(
+		"The standing schedule's venue, an id from list_venues. null clears the venue and its room. Do not send it with location. Needs an existing standing schedule. The club default is untouched.",
+	),
+	room: ROOM_INPUT.describe(
+		"The standing schedule's room. Alone, it changes the room at the schedule's current venue (VALIDATION when it has none); null clears only the room.",
+	),
+	defaultVenueId: VENUE_ID_INPUT.describe(
+		"The club's default venue, an id from list_venues. null clears the venue and its room. Do not send it with defaultLocation. The standing schedule is untouched.",
+	),
+	defaultRoom: ROOM_INPUT.describe(
+		"The club's default room. Alone, it changes the room at the club's current default venue; null clears only the room.",
+	),
 	defaultJoinUrl: z
 		.string()
 		.max(MAX_LOCATION_INPUT_CHARS)
@@ -213,6 +237,12 @@ type SchedulePlan = {
 		defaultLocation?: Change<string | null>;
 		defaultJoinUrl?: Change<string | null>;
 	};
+	/**
+	 * Present only when a venue pair was sent (#1705): each pair's resolved pick
+	 * with a snapshot of its venue, so a rename, address edit or archive between
+	 * preview and apply is `PLAN_STALE`. `null` for a pair that was not sent.
+	 */
+	venuePicks?: { schedule: PickPlan | null; default: PickPlan | null };
 	/** Future `scheduled` meetings that keep their current location and link; 0 when no location field changes. */
 	futureMeetingsKeepingLocation: number;
 	/** Stored club defaults, so a browser edit to them between preview and apply is `PLAN_STALE`. */
@@ -250,6 +280,10 @@ type Args = {
 	location?: string | null;
 	defaultLocation?: string | null;
 	defaultJoinUrl?: string | null;
+	venueId?: string | null;
+	room?: string | null;
+	defaultVenueId?: string | null;
+	defaultRoom?: string | null;
 };
 
 /** Build the plan from what is stored now. Read-only. */
@@ -258,6 +292,7 @@ async function buildPlan(
 	clubId: string,
 	args: Args,
 	now: Date,
+	lock = false,
 ): Promise<{
 	plan: SchedulePlan;
 	rule: RecurrenceRuleRow | null;
@@ -293,9 +328,36 @@ async function buildPlan(
 	if (args.timeOfDay !== undefined && !rule) {
 		throw new McpError("VALIDATION", NO_STANDING_RULE_MESSAGE);
 	}
-	if (args.location !== undefined && !rule) {
+	const schedulePickArgs = { venueId: args.venueId, room: args.room };
+	const defaultPickArgs = {
+		venueId: args.defaultVenueId,
+		room: args.defaultRoom,
+	};
+	if ((args.location !== undefined || pickSent(schedulePickArgs)) && !rule) {
 		throw new McpError("VALIDATION", NO_RULE_FOR_LOCATION_MESSAGE);
 	}
+	// The venue picks (#1705), each resolved against its own stored pair.
+	const schedulePick =
+		rule && pickSent(schedulePickArgs)
+			? await planVenuePick(
+					conn,
+					clubId,
+					{ venueId: rule.venueId, room: rule.room },
+					schedulePickArgs,
+					{ venueId: "venueId", room: "room" },
+					{ lock },
+				)
+			: null;
+	const defaultPick = pickSent(defaultPickArgs)
+		? await planVenuePick(
+				conn,
+				clubId,
+				{ venueId: clubRow.defaultVenueId, room: clubRow.defaultRoom },
+				defaultPickArgs,
+				{ venueId: "defaultVenueId", room: "defaultRoom" },
+				{ lock },
+			)
+		: null;
 
 	const changes: SchedulePlan["changes"] = {};
 	const warnings: string[] = [];
@@ -400,12 +462,18 @@ async function buildPlan(
 		sent !== undefined && sent !== stored
 			? { from: stored, to: sent }
 			: undefined;
-	const locationChange = rule && differs(args.location, ruleLocation);
+	const pickChange = (
+		pick: PickPlan,
+		stored: string | null,
+	): Change<string | null> | undefined =>
+		pick.changed ? { from: stored, to: pick.label } : undefined;
+	const locationChange = schedulePick
+		? pickChange(schedulePick, ruleLocation)
+		: rule && differs(args.location, ruleLocation);
 	if (locationChange) changes.location = locationChange;
-	const defaultLocationChange = differs(
-		args.defaultLocation,
-		club.defaultLocation,
-	);
+	const defaultLocationChange = defaultPick
+		? pickChange(defaultPick, club.defaultLocation)
+		: differs(args.defaultLocation, club.defaultLocation);
 	if (defaultLocationChange) changes.defaultLocation = defaultLocationChange;
 	const defaultJoinUrlChange = differs(
 		args.defaultJoinUrl,
@@ -435,10 +503,14 @@ async function buildPlan(
 	// default's. A changed text is shown as the label it will have once saved
 	// (a case variant of a known venue reads as that venue).
 	const newRuleLocation = changes.location
-		? await previewVenueLabel(conn, clubId, changes.location.to)
+		? schedulePick
+			? schedulePick.label
+			: await previewVenueLabel(conn, clubId, changes.location.to)
 		: ruleLocation;
 	const newDefaultLocation = changes.defaultLocation
-		? await previewVenueLabel(conn, clubId, changes.defaultLocation.to)
+		? defaultPick
+			? defaultPick.label
+			: await previewVenueLabel(conn, clubId, changes.defaultLocation.to)
 		: club.defaultLocation;
 	const created: SchedulePlan["created"] = topUpInstants.map((i) => ({
 		...wallTime(i, club.timezone),
@@ -495,6 +567,9 @@ async function buildPlan(
 			clubId,
 			timezone: club.timezone,
 			changes,
+			...((schedulePick || defaultPick) && {
+				venuePicks: { schedule: schedulePick, default: defaultPick },
+			}),
 			futureMeetingsKeepingLocation,
 			storedClubDefaults: {
 				defaultLocation: club.defaultLocation,
@@ -550,7 +625,9 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 		title: "Update meeting schedule",
 		description:
 			"Change the club's standing meeting time (timeOfDay, club-local HH:mm), " +
-			"the standing schedule's location (location, null clears it), its " +
+			"the standing schedule's location (location, null clears it; or venueId " +
+			"from list_venues with room, never both) and the club's default venue " +
+			"(defaultVenueId and defaultRoom; the two pairs are independent), its " +
 			"free-text schedule line (scheduleText), the length new meetings get " +
 			"(defaultMeetingMinutes), and/or the club's default location " +
 			"(defaultLocation) and default video-call link (defaultJoinUrl). Send at least one. " +
@@ -591,6 +668,20 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 					.join("; "),
 			);
 		}
+		assertTextOrPick(
+			{ text: "location", venueId: "venueId", room: "room" },
+			parsed.data.location,
+			parsed.data,
+		);
+		assertTextOrPick(
+			{
+				text: "defaultLocation",
+				venueId: "defaultVenueId",
+				room: "defaultRoom",
+			},
+			parsed.data.defaultLocation,
+			{ venueId: parsed.data.defaultVenueId, room: parsed.data.defaultRoom },
+		);
 		// The location fields go through the browser's own validators, so input
 		// the web refuses is refused here; blank collapses to null like there.
 		const fieldIssues: string[] = [];
@@ -628,7 +719,11 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 			args.defaultMeetingMinutes === undefined &&
 			args.location === undefined &&
 			args.defaultLocation === undefined &&
-			args.defaultJoinUrl === undefined
+			args.defaultJoinUrl === undefined &&
+			args.venueId === undefined &&
+			args.room === undefined &&
+			args.defaultVenueId === undefined &&
+			args.defaultRoom === undefined
 		) {
 			throw new McpError("VALIDATION", NOTHING_TO_CHANGE_MESSAGE);
 		}
@@ -654,6 +749,8 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 
 		if (args.planHash === undefined) {
 			const { plan } = await buildPlan(db, clubId, args, now);
+			assertPickAllowed(plan.venuePicks?.schedule);
+			assertPickAllowed(plan.venuePicks?.default);
 			return {
 				applied: false,
 				clubId,
@@ -680,8 +777,16 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 					.from(clubs)
 					.where(eq(clubs.id, clubId))
 					.for("update");
-				const { plan, rule, current } = await buildPlan(tx, clubId, args, now);
+				const { plan, rule, current } = await buildPlan(
+					tx,
+					clubId,
+					args,
+					now,
+					true,
+				);
 				if (hashOf(plan) !== args.planHash) return { stale: plan };
+				assertPickAllowed(plan.venuePicks?.schedule);
+				assertPickAllowed(plan.venuePicks?.default);
 				if (plan.noop) return { plan, created: 0 };
 
 				// Club columns before the top-up, so meetings the time change recreates
@@ -704,14 +809,25 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 					// Sparse: only a field that was sent and changed is in the SET. The
 					// default location goes through the one resolver as an officer, and
 					// the old text column is written beside the pair (#1702).
+					const defaultPick = plan.venuePicks?.default;
 					const venue = plan.changes.defaultLocation
-						? await resolveVenueWriteKeeping(
-								tx,
-								clubId,
-								plan.changes.defaultLocation.to,
-								"officer",
-								current,
-							)
+						? defaultPick
+							? await resolveVenuePick(
+									tx,
+									clubId,
+									{
+										venueId: defaultPick.next.venueId,
+										room: defaultPick.next.room,
+									},
+									current,
+								)
+							: await resolveVenueWriteKeeping(
+									tx,
+									clubId,
+									plan.changes.defaultLocation.to,
+									"officer",
+									current,
+								)
 						: null;
 					const defaults = {
 						...(venue && {
@@ -746,9 +862,13 @@ export const updateMeetingScheduleTool: McpToolDefinition = {
 							...(plan.changes.timeOfDay && {
 								timeOfDay: plan.changes.timeOfDay.to,
 							}),
-							...(plan.changes.location && {
-								location: plan.changes.location.to,
-							}),
+							...(plan.changes.location &&
+								(plan.venuePicks?.schedule
+									? {
+											venueId: plan.venuePicks.schedule.next.venueId,
+											room: plan.venuePicks.schedule.next.room,
+										}
+									: { location: plan.changes.location.to })),
 						},
 						now,
 						writeClubColumns,

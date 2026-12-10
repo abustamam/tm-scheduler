@@ -42,6 +42,7 @@ import {
 	showsMeetingReadiness,
 } from "#/lib/meeting-readiness";
 import { promoGuestBookPath } from "#/lib/promo-template";
+import { venueParts } from "#/lib/venue";
 import { firstTimeRoleHolders } from "#/server/first-time-toastmaster-logic";
 import { readAgendaSnapshot } from "#/server/meeting-agenda-edit-logic";
 import { resolveMeetingNumber } from "#/server/meeting-number-logic";
@@ -88,6 +89,7 @@ export const getAgendaTool: McpToolDefinition = {
 		title: "Get agenda",
 		description:
 			"One meeting's agenda: length in minutes, club-local end time, theme, Word of the Day, whether it is locked, " +
+			"the location (`location`, with `venueId`, `room` and the venue's `address`), " +
 			"and every role slot with its assignee or `open`. Slot ids from here " +
 			"are what role assignment takes. `runSheet` is the timed agenda: each " +
 			"row's id, kind, label, minutes, start time and flex range, and when " +
@@ -123,6 +125,7 @@ export const getAgendaTool: McpToolDefinition = {
 				tableTopicsNotes: meetings.tableTopicsNotes,
 				wodDefinition: meetings.wodDefinition,
 				wodExample: meetings.wodExample,
+				venueId: meetings.venueId,
 				room: meetings.room,
 				...VENUE_JOIN_COLUMNS,
 				// Read ONLY to decide whether the meeting has a call link, through
@@ -173,6 +176,14 @@ export const getAgendaTool: McpToolDefinition = {
 			locked: isMeetingLocked(meeting.status),
 			theme: meeting.theme,
 			location: joinedLocation(meeting),
+			// The pick behind `location` (#1705): the ids and the address, so a
+			// caller can tell which venue it is and set the room without re-typing.
+			venueId: meeting.venueId,
+			room: meeting.room,
+			address: venueParts(
+				{ name: meeting.venueName, address: meeting.venueAddress },
+				meeting.room,
+			).address,
 			// The page to paste in the call chat (#1690). Null when there is no call
 			// to paste it in, or the meeting is cancelled.
 			guestBookUrl: hasMeetingGuestLink(meeting.joinUrl, meeting.status)

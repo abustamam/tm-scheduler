@@ -59,6 +59,15 @@ import {
 import { McpError } from "../errors";
 import type { DbOrTx } from "../member-meeting";
 import type { McpToolDefinition } from "../tool";
+import {
+	assertPickAllowed,
+	assertTextOrPick,
+	type PickPlan,
+	pickSent,
+	planVenuePick,
+	ROOM_INPUT,
+	VENUE_ID_INPUT,
+} from "./venue-input";
 
 export const EDIT_MEETING_TOOL = "edit_meeting";
 
@@ -114,6 +123,8 @@ const inputSchema = {
 	meetingId: z.string().uuid(),
 	theme: MEETING_FIELDS.theme.nullable().optional(),
 	location: MEETING_FIELDS.location.nullable().optional(),
+	venueId: VENUE_ID_INPUT,
+	room: ROOM_INPUT,
 	joinUrl: JOIN_URL_FIELD.nullable()
 		.optional()
 		.describe("The video call link. A value that is not a link clears it."),
@@ -157,6 +168,12 @@ interface EditPlan {
 	unchanged: Field[];
 	/** Sent fields the caller may not change. Non-empty means nothing is written. */
 	blocking: FieldBlocking[];
+	/**
+	 * Present only when venueId or room was sent (#1705): the resolved pick and a
+	 * snapshot of its venue, so a rename, address edit or archive between preview
+	 * and apply changes the planHash. `changes.location` shows the short label.
+	 */
+	venue?: PickPlan;
 }
 
 /** What the caller's three probes allow. */
@@ -174,6 +191,7 @@ function mayChange(grants: Grants, field: Field): boolean {
 }
 
 type Args = Partial<Record<Field, Value | undefined>>;
+type VenueArgs = { venueId?: string | null; room?: string | null };
 
 function normalize(field: Field, value: Value): Value {
 	if (field === "meetingNumber") return value;
@@ -187,6 +205,7 @@ async function buildPlan(
 	conn: DbOrTx,
 	meetingId: string,
 	args: Args,
+	venueArgs: VenueArgs,
 	grants: Grants,
 	lock: boolean,
 ): Promise<EditPlan> {
@@ -227,7 +246,36 @@ async function buildPlan(
 		if (to === from) unchanged.push(field);
 		else changes[field] = { from, to };
 	}
-	return { meetingId, changes, unchanged, blocking };
+	// A venue pick (#1705) is the `location` field, picked by id: the same
+	// grant, and the plan shows the short label old to new.
+	let venue: PickPlan | undefined;
+	if (pickSent(venueArgs)) {
+		if (!mayChange(grants, "location")) {
+			blocking.push({
+				code: "FIELD_NOT_ALLOWED",
+				field: "location",
+				message: `location can be changed by ${WHO_MAY.agenda}, and you are not one of them for this meeting.`,
+			});
+		}
+		venue = await planVenuePick(
+			conn,
+			meeting.clubId,
+			{ venueId: meeting.venueId, room: meeting.room },
+			venueArgs,
+			{ venueId: "venueId", room: "room" },
+			{ lock, currentText: meeting.location },
+		);
+		if (venue.changed) {
+			changes.location = {
+				// A legacy text-only row shows its stored text as the old value.
+				from: meeting.venueId === null ? meeting.location : currentLocation,
+				to: venue.label,
+			};
+		} else if (!unchanged.includes("location")) {
+			unchanged.push("location");
+		}
+	}
+	return { meetingId, changes, unchanged, blocking, ...(venue && { venue }) };
 }
 
 function summarize(plan: EditPlan): string {
@@ -277,7 +325,11 @@ export const editMeetingTool: McpToolDefinition = {
 			"Change one upcoming meeting's details. Send meetingId plus any of " +
 			"theme, location, joinUrl, notes, reminders (the announcements), " +
 			"wordOfTheDay, wodDefinition, wodExample, tableTopicsNotes, promoNote " +
-			"and meetingNumber. An omitted field is kept; null clears it. Who may " +
+			"and meetingNumber. To set an exact venue send venueId (from list_venues) " +
+			"and/or room instead of location text, never both: venueId alone moves " +
+			"the meeting to that venue and drops the old room, room alone changes " +
+			"the room at the current venue, venueId null clears the venue and room, " +
+			"room null clears only the room. An omitted field is kept; null clears it. Who may " +
 			"change what: an officer or the meeting's Toastmaster may change theme, " +
 			"location, joinUrl, notes and reminders; they and the Grammarian may " +
 			"change the word of the day fields; they and the Table Topics Master " +
@@ -329,7 +381,16 @@ export const editMeetingTool: McpToolDefinition = {
 		}
 		const args: Args = {};
 		for (const field of FIELDS) args[field] = parsed.data[field];
-		if (FIELDS.every((f) => args[f] === undefined)) {
+		const venueArgs: VenueArgs = {
+			venueId: parsed.data.venueId,
+			room: parsed.data.room,
+		};
+		assertTextOrPick(
+			{ text: "location", venueId: "venueId", room: "room" },
+			args.location,
+			venueArgs,
+		);
+		if (FIELDS.every((f) => args[f] === undefined) && !pickSent(venueArgs)) {
 			throw new McpError("VALIDATION", NOTHING_TO_CHANGE_MESSAGE);
 		}
 
@@ -342,7 +403,15 @@ export const editMeetingTool: McpToolDefinition = {
 			});
 
 		if (parsed.data.planHash === undefined) {
-			const plan = await buildPlan(db, meetingId, args, grants, false);
+			const plan = await buildPlan(
+				db,
+				meetingId,
+				args,
+				venueArgs,
+				grants,
+				false,
+			);
+			assertPickAllowed(plan.venue);
 			return {
 				applied: false,
 				meetingId,
@@ -368,7 +437,14 @@ export const editMeetingTool: McpToolDefinition = {
 				if (isClubArchived(clubRow)) {
 					throw new McpError("ARCHIVED", CLUB_ARCHIVED_MESSAGE);
 				}
-				const fresh = await buildPlan(tx, meetingId, args, grants, true);
+				const fresh = await buildPlan(
+					tx,
+					meetingId,
+					args,
+					venueArgs,
+					grants,
+					true,
+				);
 				const freshHash = hashOf(fresh);
 				if (freshHash !== expected) {
 					throw new McpError("PLAN_STALE", STALE_PLAN_MESSAGE, {
@@ -377,6 +453,7 @@ export const editMeetingTool: McpToolDefinition = {
 						summary: summarize(fresh),
 					});
 				}
+				assertPickAllowed(fresh.venue);
 				if (fresh.blocking.length > 0) {
 					throw new McpError(
 						"BLOCKED",
@@ -399,6 +476,12 @@ export const editMeetingTool: McpToolDefinition = {
 							meetingId,
 							actorMemberId,
 							...patchOf(FIELDS),
+							// The planner's resolved pair, only when it moves the row (the
+							// same hand-off as create_meetings and update_meeting_schedule).
+							...(fresh.venue?.changed && {
+								venueId: fresh.venue.next.venueId,
+								room: fresh.venue.next.room,
+							}),
 							// An officer's call; the Toastmaster's refuses meetingNumber
 							// and promoNote in the writer as well as above.
 							canReschedule: grants.officer,
