@@ -42,6 +42,7 @@ import { MeetingNavStrip } from "#/components/club/meeting-nav-strip";
 import { MeetingPersonalStrip } from "#/components/club/meeting-personal-strip";
 import {
 	firstTimeSlotIdsFor,
+	firstTimeSlotIdsForTmod,
 	MeetingReadinessPanel,
 } from "#/components/club/meeting-readiness-panel";
 import { MeetingRoomStrip } from "#/components/club/meeting-room-strip";
@@ -802,16 +803,21 @@ function MeetingView() {
 	const firstTimeContext = {
 		holders: firstTimeRoleHolders ?? null,
 		isOfficer: effectiveCanManage,
+		// This meeting's Toastmaster (#1686): survives preview, like the panel
+		// it sits in. The server sent a non-officer's list without their own
+		// entry or any phone.
+		isTmod,
 		viewerMemberId: myId,
 		meetingDate: nudgeDate,
 	};
 	// The slots the roles list marks "1st time" (#1679): officers only, and never
 	// the officer's own, like the panel's list.
-	const firstTimeSlotIds = firstTimeSlotIdsFor(
-		firstTimeRoleHolders ?? null,
-		effectiveCanManage,
-		myId,
-	);
+	const firstTimeSlotIds =
+		firstTimeSlotIdsFor(
+			firstTimeRoleHolders ?? null,
+			effectiveCanManage,
+			myId,
+		) ?? firstTimeSlotIdsForTmod(firstTimeRoleHolders ?? null, isTmod, myId);
 	// What each member's role still owes, for the rail's confirm drafts (#667).
 	// Built from the SAME unfiltered `slots` array as `panelRoleByMemberId`
 	// below — both take a double-booked member's first slot, so the role the

@@ -651,11 +651,11 @@ describe("MeetingAgenda remove-role control (#225)", () => {
 
 describe("first-time marker (#1679)", () => {
 	afterEach(() => cleanup());
-	const viewerOf = (canManage: boolean) =>
+	const viewerOf = (canManage: boolean, isTmod = false) =>
 		meetingViewer({
 			currentMemberId: "me",
 			canManage,
-			isTmod: false,
+			isTmod,
 			isGrammarian: false,
 			isEditableWindow: true,
 		});
@@ -687,6 +687,14 @@ describe("first-time marker (#1679)", () => {
 		);
 		expect(screen.getAllByTestId("first-time-marker")).toHaveLength(1);
 		expect(screen.getByText("1st time")).toBeTruthy();
+	});
+
+	// protects=this meeting's Toastmaster, not an officer, sees the marker; fails_when=the marker is still gated on canManage; no_claim=who the route passes marks to
+	it("shows for the Toastmaster who is not an officer", () => {
+		renderAgenda(viewerOf(false, true), [held()], undefined, undefined, {
+			firstTimeSlotIds: marks,
+		});
+		expect(screen.getAllByTestId("first-time-marker")).toHaveLength(1);
 	});
 
 	// protects=a plain member, and a viewer with no marks, never see it even if the prop is passed; fails_when=the canManage re-check is dropped; no_claim=the route's own gate
