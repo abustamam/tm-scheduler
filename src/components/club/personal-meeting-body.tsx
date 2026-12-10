@@ -102,11 +102,14 @@ import {
 } from "#/lib/meeting-lifecycle";
 import { TMOD_ROLE_KEY } from "#/lib/meeting-roles";
 import { parseMeetingKey } from "#/lib/meeting-url";
+import { NUDGE_LINKED_DUTY_IDS } from "#/lib/nudge";
 import {
+	type DutyId,
 	type DutyTarget,
 	dutiesForRole,
 	personalMeetingHref,
 	ROLE_CONFIRM_PROMPT,
+	type RoleDuty,
 } from "#/lib/role-duties";
 import {
 	DUTY_TOAST_MS,
@@ -422,6 +425,12 @@ export function PersonalMeetingBody({
 					</div>
 				) : null}
 			</header>
+
+			{/* The one thing still owed, above the answer buttons (#1689): on a
+			    phone the checklist below starts after about eight other elements. */}
+			{!writesClosed && holdsRole ? (
+				<NextStepCard view={view} target={target} />
+			) : null}
 
 			{/* Passed `writesClosed` so a stored answer never reads "Tap below" with
 			    nothing below it — the normal end state of every link that outlived
@@ -853,6 +862,52 @@ export function PersonalMeetingLoading({ meetingKey }: { meetingKey: string }) {
 			<p className="text-muted-foreground text-sm">
 				{label ? `Loading your ${label} meeting…` : "Loading your meeting…"}
 			</p>
+		</div>
+	);
+}
+
+/** The first undone duty that has its own one-field page (#1689), in the order
+ *  `view.roles` then `dutiesForRole` list them; null when none is owed. */
+function nextLinkedDuty(view: PersonalMeetingView): RoleDuty | null {
+	for (const role of view.roles) {
+		const ctx = buildDutyContext(view, role);
+		for (const duty of dutiesForRole({
+			roleName: role.roleName,
+			roleKey: role.roleKey,
+		})) {
+			if (
+				(NUDGE_LINKED_DUTY_IDS as readonly DutyId[]).includes(duty.id) &&
+				!duty.done(ctx)
+			) {
+				return duty;
+			}
+		}
+	}
+	return null;
+}
+
+/** A full-width button to the next owed task. Renders nothing when none is
+ *  owed, so the checklist below stays the whole story. */
+function NextStepCard({
+	view,
+	target,
+}: {
+	view: PersonalMeetingView;
+	target: DutyTarget;
+}) {
+	const duty = nextLinkedDuty(view);
+	if (!duty) return null;
+	return (
+		<div className="space-y-1">
+			<Button
+				asChild
+				size="lg"
+				variant="outline"
+				className="min-h-11 h-auto w-full whitespace-normal"
+			>
+				<Link to={duty.href(target)}>{`Next: ${duty.label}`}</Link>
+			</Button>
+			<p className="text-muted-foreground text-sm">It takes about a minute.</p>
 		</div>
 	);
 }

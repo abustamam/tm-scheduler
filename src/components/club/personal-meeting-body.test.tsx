@@ -510,7 +510,9 @@ describe("PersonalMeetingBody — what it renders", () => {
 		// carrying done/not-done to assistive tech.
 		await renderBody(makeView());
 		expect(
-			screen.getByRole("link", { name: /Set the meeting theme/ }),
+			// Anchored on the sr-only "To do:" so the next-step card's own link
+			// ("Next: Set the meeting theme", #1689) is not a second match.
+			screen.getByRole("link", { name: /^To do:.*Set the meeting theme/ }),
 		).toBeTruthy();
 		expect(screen.getByText("To do:")).toBeTruthy();
 	});
@@ -1144,5 +1146,120 @@ describe("PersonalMeetingBody - the Toastmaster's script link (#1480)", () => {
 		expect(sheet.getAttribute("href")).toMatch(
 			/^\/api\/meetings\/.+\/role-sheets\/timer\/pdf$/,
 		);
+	});
+});
+
+describe("PersonalMeetingBody — the next-step card (#1689)", () => {
+	const TMOD = makeView().roles[0];
+	const GRAMMARIAN = {
+		...TMOD,
+		slotId: "55555555-5555-4555-8555-555555555555",
+		roleName: "Grammarian",
+		roleKey: "grammarian",
+	};
+	const SPEAKER = {
+		...TMOD,
+		slotId: "66666666-6666-4666-8666-666666666666",
+		roleName: "Speaker",
+		roleKey: "speaker",
+	};
+	const nextLinks = () => screen.queryAllByRole("link", { name: /^Next: / });
+
+	// protects=the owed task is the first interactive thing after "Not you?", linking to its page; fails_when=the card is missing, mislabelled, links elsewhere, or sits after another control; no_claim=on-screen position on a phone (a browser check); the router is a memory router with one registered route
+	it("puts 'Next: Set the meeting theme' first after 'Not you?' for a TMOD with no theme", async () => {
+		await renderBody(makeView());
+		const card = screen.getByRole("link", {
+			name: "Next: Set the meeting theme",
+		});
+		expect(card.getAttribute("href")).toMatch(/\/me\/theme$/);
+		const notYou = screen.getByRole("button", { name: "Not you?" });
+		const interactive = Array.from(document.querySelectorAll("a, button"));
+		expect(interactive.indexOf(card)).toBe(interactive.indexOf(notYou) + 1);
+		expect(screen.getByText("It takes about a minute.")).toBeTruthy();
+	});
+
+	// protects=the card skips a done duty and falls through to the next role's; fails_when=it stops at the first role or names a done duty; no_claim=none beyond protects
+	it("names the Word of the Day when TMOD's theme is set and the Grammarian's word is not", async () => {
+		const base = makeView();
+		await renderBody(
+			makeView({
+				meeting: { ...base.meeting, theme: "New Beginnings" },
+				roles: [TMOD, GRAMMARIAN],
+			}),
+		);
+		expect(nextLinks().map((a) => a.textContent)).toEqual([
+			"Next: Set the Word of the Day",
+		]);
+	});
+
+	// protects=with two linked duties owed across two roles, exactly one card names the first role's duty, and reversing view.roles flips it; fails_when=the loop picks the last role, or renders one card per duty; no_claim=order within one role's duties (dutiesForRole's own list)
+	it("picks the first role's duty in view.roles order, and only one", async () => {
+		const base = makeView();
+		await renderBody(makeView({ roles: [TMOD, GRAMMARIAN] }));
+		expect(nextLinks().map((a) => a.textContent)).toEqual([
+			"Next: Set the meeting theme",
+		]);
+		cleanup();
+		await renderBody(
+			makeView({ meeting: base.meeting, roles: [GRAMMARIAN, TMOD] }),
+		);
+		expect(nextLinks().map((a) => a.textContent)).toEqual([
+			"Next: Set the Word of the Day",
+		]);
+	});
+
+	// protects=the card is the quiet outline button, so "I'll be there" stays the one primary (DESIGN.md); fails_when=the card link renders the default variant, or the RSVP button stops being the default; no_claim=how the variant looks (colours are a browser check); reads Button's rendered data-variant
+	it("renders the card as outline and 'I'll be there' as the primary", async () => {
+		await renderBody(makeView());
+		const card = screen.getByRole("link", {
+			name: "Next: Set the meeting theme",
+		});
+		const rsvp = screen.getByRole("button", { name: "I'll be there" });
+		expect(card.getAttribute("data-variant")).toBe("outline");
+		expect(rsvp.getAttribute("data-variant")).toBe("default");
+	});
+
+	// protects=no card when nothing linkable is owed, the member holds no role, or the window is closed; fails_when=any of those three renders one; no_claim=the holdsRole term of the gate is not independently proven (with no roles nextLinkedDuty already returns null); cancelled and past are the two closed-window causes
+	it("renders no card when all done, with no role, or on a cancelled or past meeting", async () => {
+		const base = makeView();
+		const done = { ...base.meeting, theme: "New Beginnings" };
+		const cases: PersonalMeetingView[] = [
+			makeView({ meeting: done }),
+			makeView({ roles: [] }),
+			makeView({ meeting: { ...base.meeting, status: "cancelled" } }),
+			makeView({
+				meeting: {
+					...base.meeting,
+					scheduledAt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
+				},
+			}),
+		];
+		for (const view of cases) {
+			await renderBody(view);
+			expect(nextLinks()).toHaveLength(0);
+			cleanup();
+		}
+		// The control: the same TMOD with the theme unset does get one.
+		await renderBody(base);
+		expect(nextLinks()).toHaveLength(1);
+	});
+
+	// protects=a Speaker's speech-details duty is not a linked duty, so no card; fails_when=the card widens past NUDGE_LINKED_DUTY_IDS; no_claim=none beyond protects
+	it("renders no card for a Speaker who owes only speech details", async () => {
+		await renderBody(makeView({ roles: [SPEAKER] }));
+		expect(screen.getByText("Add your speech details")).toBeTruthy();
+		expect(nextLinks()).toHaveLength(0);
+	});
+
+	// protects=the card sits before the RSVP buttons in the DOM; fails_when=it moves below them or into the checklist; no_claim=pixel position (jsdom has no layout)
+	it("renders the card before the RSVP buttons", async () => {
+		await renderBody(makeView());
+		const card = screen.getByRole("link", {
+			name: "Next: Set the meeting theme",
+		});
+		const rsvp = screen.getByRole("button", { name: "I'll be there" });
+		expect(
+			card.compareDocumentPosition(rsvp) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
 	});
 });
