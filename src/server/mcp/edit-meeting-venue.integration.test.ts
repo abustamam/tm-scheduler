@@ -313,6 +313,37 @@ describe.skipIf(!hasTestDb)("edit_meeting venue inputs (#1705)", () => {
 		expect((await pair())?.venueId).toBe(v2);
 	});
 
+	// protects=acceptance criterion 5: a Toastmaster obeys the TMOD venue rule
+	// through edit_meeting; fails_when=a Toastmaster can pick an archived venue
+	// that is not the meeting's current one; no_claim=the officer's path.
+	it("a Toastmaster's archived venue that is not the current one is VALIDATION and writes nothing", async () => {
+		await testDb
+			.update(venues)
+			.set({ archivedAt: new Date() })
+			.where(eq(venues.id, v2));
+		await expectMcpError(preview({ venueId: v2 }, "toastmaster"), "VALIDATION");
+		expect((await pair())?.venueId).toBe(v1);
+	});
+
+	// protects=a meeting with legacy location text and no venue (the forms can no
+	// longer make one) is cleared by venueId null, the plan shows old text to
+	// null, and the pair stays null; fails_when=the plan says "unchanged" and the
+	// text stays, or the plan's old value is null; no_claim=other fields.
+	it("venueId null clears a legacy text-only location, and the plan shows the text old to new", async () => {
+		await testDb
+			.update(meetings)
+			.set({ venueId: null, room: null, location: "The old church hall" })
+			.where(eq(meetings.id, seed.meetingId));
+		const p = await preview({ venueId: null });
+		expect(p.plan.unchanged).toEqual([]);
+		expect(p.plan.changes.location).toEqual({
+			from: "The old church hall",
+			to: null,
+		});
+		await apply({ venueId: null });
+		expect(await pair()).toEqual({ venueId: null, room: null, location: null });
+	});
+
 	it("a Grammarian's pick is blocked: the plan names location and the apply is BLOCKED", async () => {
 		const p = await preview({ venueId: v2 }, "grammarian");
 		expect(p.plan.blocking.map((b) => b.field)).toEqual(["location"]);

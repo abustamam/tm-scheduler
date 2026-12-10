@@ -263,10 +263,14 @@ async function buildPlan(
 			{ venueId: meeting.venueId, room: meeting.room },
 			venueArgs,
 			{ venueId: "venueId", room: "room" },
-			{ lock },
+			{ lock, currentText: meeting.location },
 		);
 		if (venue.changed) {
-			changes.location = { from: currentLocation, to: venue.label };
+			changes.location = {
+				// A legacy text-only row shows its stored text as the old value.
+				from: meeting.venueId === null ? meeting.location : currentLocation,
+				to: venue.label,
+			};
 		} else if (!unchanged.includes("location")) {
 			unchanged.push("location");
 		}
@@ -472,9 +476,12 @@ export const editMeetingTool: McpToolDefinition = {
 							meetingId,
 							actorMemberId,
 							...patchOf(FIELDS),
-							// The pick, only when it moves the pair (the writer compares
-							// the pair, and a bare room edits the current venue's room).
-							...(fresh.venue?.changed && venueArgs),
+							// The planner's resolved pair, only when it moves the row (the
+							// same hand-off as create_meetings and update_meeting_schedule).
+							...(fresh.venue?.changed && {
+								venueId: fresh.venue.next.venueId,
+								room: fresh.venue.next.room,
+							}),
 							// An officer's call; the Toastmaster's refuses meetingNumber
 							// and promoNote in the writer as well as above.
 							canReschedule: grants.officer,

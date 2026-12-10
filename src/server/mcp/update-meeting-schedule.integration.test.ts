@@ -1652,6 +1652,37 @@ describe.skipIf(!hasTestDb)("update_meeting_schedule (#1514)", () => {
 			await expectMcpError(apply(input, p.planHash as string), "PLAN_STALE");
 		});
 
+		// protects=the club default pair's venue is covered by the planHash for an
+		// address edit and an archive, not only a rename; fails_when=either is
+		// applied instead of PLAN_STALE, or the archived default is not rejected in
+		// the fresh plan; no_claim=the schedule pair (loop above).
+		for (const [label, change] of [
+			["given a new address", { address: "1 New Rd" }],
+			["archived", { archivedAt: new Date() }],
+		] as const) {
+			it(`the default pair's venue ${label} between preview and apply is PLAN_STALE and nothing is written`, async () => {
+				const input = { defaultVenueId: annex };
+				const p = await preview(input);
+				await testDb.update(venues).set(change).where(eq(venues.id, annex));
+				const before = await snapshot();
+				const err = await expectMcpError(
+					apply(input, p.planHash as string),
+					"PLAN_STALE",
+				);
+				expect(await snapshot()).toEqual(before);
+				const fresh = (
+					err.detail as {
+						plan: { venuePicks: { default: { rejected: string | null } } };
+					}
+				).plan;
+				if (label === "archived") {
+					expect(fresh.venuePicks.default.rejected).toMatch(/archived/);
+				} else {
+					expect(fresh.venuePicks.default.rejected).toBeNull();
+				}
+			});
+		}
+
 		it("a new meeting the top-up creates after a schedule venue change gets that venue's label", async () => {
 			const last = (
 				await testDb

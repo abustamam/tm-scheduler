@@ -4,14 +4,16 @@
  * Card: protects=the connector lists exactly the calling club's venues, active
  * ones by default and archived ones only on request, to any active member;
  * fails_when=another club's venue appears, an archived venue is listed by
- * default, a plain member is refused, or a stranger is served;
+ * default or to a plain member (`includeArchived` is officer-only, #1703), an
+ * active member is refused the active list, or an inactive member or stranger
+ * is served;
  * no_claim=the venue rows' own invariants (venue-logic suites) and that the
  * address is safe to show (it is already public on every meeting).
  */
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { apiTokens, meetings, venues } from "#/db/schema";
+import { apiTokens, meetings, members, venues } from "#/db/schema";
 import {
 	cleanup,
 	hasTestDb,
@@ -121,6 +123,35 @@ describe.skipIf(!hasTestDb)("list_venues (#1705)", () => {
 			message: NOT_OFFICER_MESSAGE,
 		});
 	});
+	// protects=`includeArchived` is officer-only, as listClubVenues in the app;
+	// fails_when=a plain member gets archived venues or the refusal is not
+	// FORBIDDEN, or the member loses the active list; no_claim=the officer path.
+	it("a plain member with includeArchived is FORBIDDEN; the same member without it gets the active venues only", async () => {
+		const err = await call(memberToken, { includeArchived: true }).catch(
+			(e: unknown) => e,
+		);
+		expect(err).toMatchObject({ code: "FORBIDDEN" });
+		const r = await call(memberToken);
+		expect(r.venues.map((v) => v.name)).toEqual(["Alpha Hall", "Beta Hall"]);
+		const explicitFalse = await call(memberToken, { includeArchived: false });
+		expect(explicitFalse.venues.map((v) => v.name)).toEqual([
+			"Alpha Hall",
+			"Beta Hall",
+		]);
+	});
+
+	// protects=a member who left the club (inactive) is refused outright;
+	// fails_when=their token still lists the club's venues; no_claim=who counts as
+	// active (the authz suites).
+	it("an inactive member of the club is refused", async () => {
+		await testDb
+			.update(members)
+			.set({ status: "inactive" })
+			.where(eq(members.id, seed.memberId));
+		const err = await call(memberToken).catch((e: unknown) => e);
+		expect(err).toMatchObject({ code: "FORBIDDEN" });
+	});
+
 	// protects=get_agenda names the venue behind `location` (venueId, room,
 	// address) so a caller can pass the id back to edit_meeting; fails_when=the
 	// fields are missing or carry another meeting's venue; no_claim=the agenda.

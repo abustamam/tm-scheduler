@@ -115,7 +115,15 @@ export async function planVenuePick(
 	current: VenueRef,
 	input: VenueInput,
 	names: { venueId: string; room: string },
-	opts: { lock: boolean },
+	opts: {
+		lock: boolean;
+		/**
+		 * The row's stored legacy `location` text. A row with text but no venue
+		 * (the forms can no longer make one) is cleared by `venueId: null`, as the
+		 * writer compares that text when there is no venue.
+		 */
+		currentText?: string | null;
+	},
 ): Promise<PickPlan> {
 	const venueId = input.venueId === undefined ? current.venueId : input.venueId;
 	const roomSent =
@@ -131,7 +139,10 @@ export async function planVenuePick(
 		}
 		return {
 			next: { venueId: null, room: null },
-			changed: current.venueId !== null || current.room !== null,
+			changed:
+				current.venueId !== null ||
+				current.room !== null ||
+				(opts.currentText ?? null) !== null,
 			label: null,
 			venue: null,
 			rejected: null,
