@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { PICKER_SHEET_CLASS } from "./member-picker-parts";
@@ -296,5 +296,19 @@ describe("NudgeRecruitPicker", () => {
 		await user.click(await screen.findByText("Abdul-Rasheed Bustamam"));
 		await user.click(screen.getByRole("checkbox", { name: /contacted/i }));
 		expect(calls).toEqual(["d:manual"]);
+	});
+
+	// protects=Escape closes the sheet and returns focus to "Nudge someone" (as the old popover did); fails_when=the button stops being the sheet's trigger and nothing restores focus; no_claim=focus order inside the sheet
+	it("returns focus to the Nudge button when Escape closes the sheet", async () => {
+		const user = await open([target()]);
+		// aria-hidden while the sheet is open, hence `hidden`.
+		const button = screen.getByRole("button", {
+			name: /nudge someone/i,
+			hidden: true,
+		});
+		await screen.findByRole("dialog");
+		await user.keyboard("{Escape}");
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(button));
 	});
 });

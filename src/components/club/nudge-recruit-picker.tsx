@@ -14,6 +14,7 @@ import {
 	SheetDescription,
 	SheetHeader,
 	SheetTitle,
+	SheetTrigger,
 } from "#/components/ui/sheet";
 import { buildPickerRows, pickerTier } from "#/lib/agenda";
 import type { EvaluatorFormBrief } from "#/lib/evaluator-form";
@@ -155,9 +156,6 @@ export function NudgeRecruitPicker({
 
 	return (
 		<>
-			<Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-				Nudge someone
-			</Button>
 			<Sheet
 				open={open}
 				onOpenChange={(v) => {
@@ -165,6 +163,12 @@ export function NudgeRecruitPicker({
 					if (!v) setPicked(null);
 				}}
 			>
+				{/* The trigger lets Radix return focus to this button on close. */}
+				<SheetTrigger asChild>
+					<Button size="sm" variant="outline">
+						Nudge someone
+					</Button>
+				</SheetTrigger>
 				<SheetContent side="bottom" className={PICKER_SHEET_CLASS}>
 					<SheetHeader>
 						<SheetTitle>Nudge {roleName}</SheetTitle>
