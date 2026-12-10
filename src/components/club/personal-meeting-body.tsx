@@ -866,8 +866,6 @@ export function PersonalMeetingLoading({ meetingKey }: { meetingKey: string }) {
 	);
 }
 
-/** The stored rung, in the member's own words. `reached_out` never reaches the
- *  client — the seam collapses it — so there is no arm for it here. */
 /** The first undone duty that has its own one-field page (#1689), in the order
  *  `view.roles` then `dutiesForRole` list them; null when none is owed. */
 function nextLinkedDuty(view: PersonalMeetingView): RoleDuty | null {
@@ -904,6 +902,7 @@ function NextStepCard({
 			<Button
 				asChild
 				size="lg"
+				variant="outline"
 				className="min-h-11 h-auto w-full whitespace-normal"
 			>
 				<Link to={duty.href(target)}>{`Next: ${duty.label}`}</Link>
@@ -913,6 +912,8 @@ function NextStepCard({
 	);
 }
 
+/** The stored rung, in the member's own words. `reached_out` never reaches the
+ *  client — the seam collapses it — so there is no arm for it here. */
 export function AnswerState({
 	status,
 	writesClosed,

@@ -1192,7 +1192,34 @@ describe("PersonalMeetingBody — the next-step card (#1689)", () => {
 		]);
 	});
 
-	// protects=no card when nothing linkable is owed, the member holds no role, or the window is closed; fails_when=any of those three renders one; no_claim=none beyond protects (cancelled and past are the two closed-window causes)
+	// protects=with two linked duties owed across two roles, exactly one card names the first role's duty, and reversing view.roles flips it; fails_when=the loop picks the last role, or renders one card per duty; no_claim=order within one role's duties (dutiesForRole's own list)
+	it("picks the first role's duty in view.roles order, and only one", async () => {
+		const base = makeView();
+		await renderBody(makeView({ roles: [TMOD, GRAMMARIAN] }));
+		expect(nextLinks().map((a) => a.textContent)).toEqual([
+			"Next: Set the meeting theme",
+		]);
+		cleanup();
+		await renderBody(
+			makeView({ meeting: base.meeting, roles: [GRAMMARIAN, TMOD] }),
+		);
+		expect(nextLinks().map((a) => a.textContent)).toEqual([
+			"Next: Set the Word of the Day",
+		]);
+	});
+
+	// protects=the card is the quiet outline button, so "I'll be there" stays the one primary (DESIGN.md); fails_when=the card link renders the default variant, or the RSVP button stops being the default; no_claim=how the variant looks (colours are a browser check); reads Button's rendered data-variant
+	it("renders the card as outline and 'I'll be there' as the primary", async () => {
+		await renderBody(makeView());
+		const card = screen.getByRole("link", {
+			name: "Next: Set the meeting theme",
+		});
+		const rsvp = screen.getByRole("button", { name: "I'll be there" });
+		expect(card.getAttribute("data-variant")).toBe("outline");
+		expect(rsvp.getAttribute("data-variant")).toBe("default");
+	});
+
+	// protects=no card when nothing linkable is owed, the member holds no role, or the window is closed; fails_when=any of those three renders one; no_claim=the holdsRole term of the gate is not independently proven (with no roles nextLinkedDuty already returns null); cancelled and past are the two closed-window causes
 	it("renders no card when all done, with no role, or on a cancelled or past meeting", async () => {
 		const base = makeView();
 		const done = { ...base.meeting, theme: "New Beginnings" };
