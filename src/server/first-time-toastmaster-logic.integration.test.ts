@@ -57,13 +57,20 @@ vi.mock("#/lib/auth", () => ({
 	},
 }));
 
-const { firstTimeToastmaster } = await import("./first-time-toastmaster-logic");
-const { getMeeting } = await import("#/server/meetings");
+const { firstTimeRoleHolders } = await import("./first-time-toastmaster-logic");
+const { getMeeting, getPublicMeetingByKey } = await import("#/server/meetings");
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.now();
 
-describe.skipIf(!hasTestDb)("first-time Toastmaster (#1481)", () => {
+/** The Toastmaster's entry, or null: the #1481 assertions below read this. */
+async function firstTimeToastmaster(meetingId: string) {
+	return (
+		(await firstTimeRoleHolders(meetingId)).find((h) => h.isToastmaster) ?? null
+	);
+}
+
+describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 	let seeded: SeededClub;
 	let otherClubId: string | null = null;
 	/** The Toastmaster role at the seeded club, and at the other club. */
@@ -119,6 +126,9 @@ describe.skipIf(!hasTestDb)("first-time Toastmaster (#1481)", () => {
 	beforeEach(async () => {
 		seeded = await seedClub();
 		tmDef = await addDef(seeded.clubId);
+		// The club's history: 4 earlier meetings with no slots, so the threshold
+		// is met and the tests below see the predicates, not the cold start.
+		for (const d of [-100, -101, -102, -103]) await addMeeting(d);
 	});
 
 	afterEach(async () => {
@@ -289,7 +299,9 @@ describe.skipIf(!hasTestDb)("first-time Toastmaster (#1481)", () => {
 			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
 			sessionUserId = seeded.adminUserId;
 			const detail = await getMeeting({ data: seeded.meetingId });
-			expect(detail.firstTimeToastmaster?.memberId).toBe(seeded.memberId);
+			expect(detail.firstTimeRoleHolders?.map((h) => h.memberId)).toEqual([
+				seeded.memberId,
+			]);
 		});
 
 		// protects=a member, and a signed-out reader, get null (the field names a person's inexperience and carries a phone); fails_when=the canManage gate is dropped; no_claim=that the Toastmaster themselves is denied other fields
@@ -297,12 +309,51 @@ describe.skipIf(!hasTestDb)("first-time Toastmaster (#1481)", () => {
 			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
 			sessionUserId = seeded.memberUserId; // the first-timer, not an officer
 			expect(
-				(await getMeeting({ data: seeded.meetingId })).firstTimeToastmaster,
+				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
 			).toBeNull();
 			sessionUserId = null;
 			expect(
-				(await getMeeting({ data: seeded.meetingId })).firstTimeToastmaster,
+				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
 			).toBeNull();
+		});
+
+		// protects=the public loader (print, present and public reads call loadMeetingDetail(id, null)) carries no first-time data even for an eligible club, signed in as an officer or not; fails_when=the query runs for non-managers or the field is filled on the public path; no_claim=the officer path (above)
+		it("the public loader carries no first-time data", async () => {
+			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
+			// Eligible: the officer path sees the entry for the same meeting.
+			sessionUserId = seeded.adminUserId;
+			expect(
+				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
+			).toHaveLength(1);
+			for (const user of [null, seeded.adminUserId, seeded.memberUserId]) {
+				sessionUserId = user;
+				const pub = await getPublicMeetingByKey({
+					data: { clubId: seeded.clubId, key: seeded.meetingId },
+				});
+				expect(pub.firstTimeRoleHolders ?? null).toBeNull();
+			}
+		});
+
+		// protects=a slot held by a member of ANOTHER club is dropped (no name at this club) rather than crashing or leaking; fails_when=the missing-name `continue` is removed and the entry is built with an undefined name; no_claim=how that slot got there
+		it("skips a holder with no member row at this club", async () => {
+			otherClubId = randomUUID();
+			await testDb.insert(clubs).values({
+				id: otherClubId,
+				name: "Other Club",
+				slug: `other-${otherClubId}`,
+			});
+			const [foreign] = await testDb
+				.insert(members)
+				.values({
+					clubId: otherClubId,
+					personId: seeded.personId,
+					name: "Foreign Member",
+					clubRole: "member",
+					status: "active",
+				})
+				.returning({ id: members.id });
+			await holdTm(seeded.meetingId, { memberId: foreign.id });
+			expect(await firstTimeRoleHolders(seeded.meetingId)).toEqual([]);
 		});
 
 		// protects=a cancelled meeting's payload carries none, even for an officer; fails_when=the cancelled guard is dropped; no_claim=how the page renders a cancelled meeting
@@ -314,8 +365,132 @@ describe.skipIf(!hasTestDb)("first-time Toastmaster (#1481)", () => {
 				.where(eq(meetings.id, seeded.meetingId));
 			sessionUserId = seeded.adminUserId;
 			expect(
-				(await getMeeting({ data: seeded.meetingId })).firstTimeToastmaster,
-			).toBeNull();
+				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
+			).toEqual([]);
+		});
+	});
+
+	describe("every role (#1679)", () => {
+		async function addRole(
+			name: string,
+			key: string | null,
+			isSpeakerRole = false,
+		): Promise<string> {
+			const [d] = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: seeded.clubId,
+					name,
+					key,
+					category: "functionary",
+					isSpeakerRole,
+				})
+				.returning({ id: roleDefinitions.id });
+			return d.id;
+		}
+		const hold = (meetingId: string, def: string, memberId: string, i = 0) =>
+			holdTm(meetingId, { memberId }, def, "claimed", i);
+
+		// protects=a non-Toastmaster role is flagged, with the role's name and the Speaker flag; fails_when=detection is still Toastmaster-only or isSpeaker is dropped; no_claim=wording (nudge tests)
+		it("flags any role, and marks the speaker role", async () => {
+			const evalDef = await addRole("General Evaluator", "general_evaluator");
+			const spk = await addRole("Speaker", "speaker", true);
+			await hold(seeded.meetingId, evalDef, seeded.memberId);
+			await hold(seeded.meetingId, spk, seeded.adminMemberId);
+			const got = await firstTimeRoleHolders(seeded.meetingId);
+			expect(
+				got.map((h) => [h.memberId, h.roleName, h.isSpeaker, h.isToastmaster]),
+			).toEqual(
+				expect.arrayContaining([
+					[seeded.memberId, "General Evaluator", false, false],
+					[seeded.adminMemberId, "Speaker", true, false],
+				]),
+			);
+			expect(got).toHaveLength(2);
+		});
+
+		// protects=one earlier slot of role R removes only R's entry; fails_when=history is matched across roles or not at all; no_claim=other members
+		it("a member first-time in two roles gets two entries, and an earlier slot of one removes one", async () => {
+			const a = await addRole("Ah-Counter", "ah_counter");
+			const b = await addRole("Grammarian", "grammarian");
+			await hold(seeded.meetingId, a, seeded.memberId);
+			await hold(seeded.meetingId, b, seeded.memberId);
+			expect(await firstTimeRoleHolders(seeded.meetingId)).toHaveLength(2);
+			await hold(await addMeeting(-14), a, seeded.memberId);
+			const got = await firstTimeRoleHolders(seeded.meetingId);
+			expect(got.map((h) => h.roleName)).toEqual(["Grammarian"]);
+		});
+
+		// protects=Evaluator 1 and 2 held by one member are one entry carrying both slots; fails_when=entries are per slot; no_claim=ordering
+		it("several slots of one role give one entry", async () => {
+			const ev = await addRole("Evaluator", "evaluator");
+			await hold(seeded.meetingId, ev, seeded.memberId, 0);
+			await hold(seeded.meetingId, ev, seeded.memberId, 1);
+			const got = await firstTimeRoleHolders(seeded.meetingId);
+			expect(got).toHaveLength(1);
+			expect(got[0]?.slotIds).toHaveLength(2);
+		});
+
+		// protects=a club-made role (null key) compares by definition id: holding it before removes the flag, and a DIFFERENT null-key role does not; fails_when=null keys are all treated as one role, or never match; no_claim=names
+		it("compares a club-made role by its definition id", async () => {
+			const mine = await addRole("Greeter", null);
+			const other = await addRole("Door Host", null);
+			await hold(await addMeeting(-14), other, seeded.memberId);
+			await hold(seeded.meetingId, mine, seeded.memberId);
+			expect(await firstTimeRoleHolders(seeded.meetingId)).toHaveLength(1);
+			await hold(await addMeeting(-21), mine, seeded.memberId);
+			expect(await firstTimeRoleHolders(seeded.meetingId)).toHaveLength(0);
+		});
+
+		// protects=nothing shows until 4 earlier non-cancelled meetings, for any role including the Toastmaster; fails_when=the threshold is dropped, off by one, counts cancelled meetings, counts later or other-club meetings; no_claim=the history predicates (above)
+		it("needs 4 earlier non-cancelled meetings of this club", async () => {
+			const fresh = await seedClub();
+			try {
+				const def = await addDef(fresh.clubId);
+				const add = async (offsetDays: number, status = "scheduled") => {
+					const [m] = await testDb
+						.insert(meetings)
+						.values({
+							clubId: fresh.clubId,
+							scheduledAt: new Date(NOW + offsetDays * DAY),
+							status: status as "scheduled",
+						})
+						.returning({ id: meetings.id });
+					return m.id;
+				};
+				await testDb.insert(roleSlots).values({
+					meetingId: fresh.meetingId,
+					roleDefinitionId: def,
+					status: "claimed",
+					assignedMemberId: fresh.memberId,
+				});
+				const [thisMeeting] = await testDb
+					.select({ at: meetings.scheduledAt })
+					.from(meetings)
+					.where(eq(meetings.id, fresh.meetingId));
+				const base = Math.round((thisMeeting.at.getTime() - NOW) / DAY);
+				for (const d of [-7, -14, -21]) await add(base + d);
+				expect(await firstTimeRoleHolders(fresh.meetingId)).toEqual([]);
+				await add(base - 28, "cancelled");
+				await add(base + 7); // a LATER meeting
+				expect(await firstTimeRoleHolders(fresh.meetingId)).toEqual([]);
+				await add(base - 35, "completed");
+				expect(await firstTimeRoleHolders(fresh.meetingId)).toHaveLength(1);
+			} finally {
+				await cleanup(fresh.clubId, [fresh.adminUserId, fresh.memberUserId]);
+			}
+		});
+
+		// protects=an officer in preview as a member, a plain member and a signed-out reader get null from the gate; fails_when=the gate is dropped; no_claim=the self-exclusion (panel test)
+		it("the payload gate runs the query only for a manager", async () => {
+			const { firstTimeRoleHoldersFor } = await import(
+				"./first-time-toastmaster-logic"
+			);
+			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
+			expect(await firstTimeRoleHoldersFor(seeded.meetingId, false)).toBeNull();
+			expect(
+				await firstTimeRoleHoldersFor(seeded.meetingId, true),
+			).toHaveLength(1);
 		});
 	});
 });

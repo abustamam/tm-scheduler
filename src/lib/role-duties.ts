@@ -392,6 +392,26 @@ export function dutiesForRole(role: RoleIdentity): readonly RoleDuty[] {
 }
 
 /**
+ * The link a first-timer in this role is sent to read what the role involves
+ * (#1679), or null when there is nothing honest to link.
+ *
+ * The role's first duty page when it owns one; else the club's roles guide for
+ * a role this registry recognises (a keyed role, or a canonical name); null for
+ * a club-made role (NULL key, unrecognised name), which the guide says nothing
+ * specific about. Relative: a draft prepends its own origin.
+ */
+export function roleGuideHref(
+	role: RoleIdentity,
+	target: DutyTarget,
+): string | null {
+	const duty = dutiesForRole(role)[0];
+	if (duty) return duty.href(target);
+	return resolveRoleKey(role) === null
+		? null
+		: ROLE_CONFIRM_PROMPT.href(target);
+}
+
+/**
  * The ask for a role with no recordable duty: confirm you are doing it, and
  * here is what it involves. Points at the club's own roles guide, which already
  * lists that club's roles and its own descriptions (#318).

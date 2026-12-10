@@ -24,6 +24,7 @@ import {
 	dutyNudgeUrls,
 	NUDGE_LINKED_DUTY_IDS,
 	nextOrientationItem,
+	nudgeSubject,
 	orientationNudgeAvailable,
 	outstandingDuties,
 	outstandingDutiesByMember,
@@ -1532,6 +1533,58 @@ describe("buildNudge firstTimeToastmaster mode (#1481)", () => {
 		);
 		expect(withPhone.message.startsWith("Hi Sam,")).toBe(true);
 		expect(buildNudge({ ...input, phone: null }).whatsappUrl).toBeUndefined();
+	});
+});
+
+describe("buildNudge firstTimeRole mode (#1679)", () => {
+	const base = {
+		mode: "firstTimeRole" as const,
+		name: "Sam Smith",
+		meetingDate: "Tue, Nov 10",
+	};
+
+	// protects=the draft names the role and date, links the guide, and invites a chat; fails_when=the guide sentence is lost or the role is not named; no_claim=where the guide URL points (role-duties tests)
+	it("names the role and links its guide", () => {
+		const r = buildNudge({
+			...base,
+			roleName: "Timer",
+			guideUrl: "https://gavelup.app/club/mcf/roles-guide",
+		});
+		expect(r.message).toBe(
+			"Hi Sam, you're Timer on Tue, Nov 10, your first time in that role. Here's what the role involves: https://gavelup.app/club/mcf/roles-guide. Want to talk it through before the meeting?",
+		);
+	});
+
+	// protects=a role with no guide drops the sentence, no empty link or colon; fails_when=the sentence is kept for null/blank; no_claim=which roles have a guide
+	it.each([
+		null,
+		undefined,
+		"  ",
+	])("leaves out the guide sentence for %j", (guideUrl) => {
+		const r = buildNudge({ ...base, roleName: "Greeter", guideUrl });
+		expect(r.message).toBe(
+			"Hi Sam, you're Greeter on Tue, Nov 10, your first time in that role. Want to talk it through before the meeting?",
+		);
+	});
+
+	// protects=the Speaker draft says "first speech with us", never "first time in that role"; fails_when=isSpeaker is ignored; no_claim=the panel line
+	it("uses the speech wording for a Speaker", () => {
+		const r = buildNudge({ ...base, roleName: "Speaker", isSpeaker: true });
+		expect(r.message).toContain("your first speech with us");
+		expect(r.message).not.toContain("first time in that role");
+		expect(r.message).toBe(
+			"Hi Sam, you're speaking on Tue, Nov 10, your first speech with us. Want to talk it through before the meeting?",
+		);
+	});
+
+	// protects=the email subject of a first-time draft (subjectFor's firstTimeRole arm); fails_when=the arm is dropped or isSpeaker ignored; no_claim=the body
+	it("has its own email subject, speech or role", () => {
+		expect(nudgeSubject({ ...base, roleName: "Timer" })).toBe(
+			"Your first time as Timer \u2014 Tue, Nov 10",
+		);
+		expect(
+			nudgeSubject({ ...base, roleName: "Speaker", isSpeaker: true }),
+		).toBe("Your first speech with us \u2014 Tue, Nov 10");
 	});
 });
 

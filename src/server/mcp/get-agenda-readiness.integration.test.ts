@@ -43,6 +43,12 @@ interface AgendaOut {
 	status: string;
 	readiness: MeetingReadiness | null;
 	slots: { role: string }[];
+	firstTimeRoles: {
+		memberId: string;
+		name: string;
+		role: string;
+		isSpeaker: boolean;
+	}[];
 }
 
 describe.skipIf(!hasTestDb)("get_agenda readiness (#963)", () => {
@@ -324,5 +330,54 @@ describe.skipIf(!hasTestDb)("get_agenda readiness (#963)", () => {
 		expect(JSON.stringify(out.readiness)).not.toMatch(
 			/gina\.guest@example\.com|5557654321|@/,
 		);
+	});
+
+	// protects=get_agenda carries the first-time list for an officer token once the club has 4 earlier meetings, with no contact fields, and a plain member's token cannot call it; fails_when=the field is dropped, the threshold is not applied, or the tool opens to members; no_claim=the detection predicates (first-time-toastmaster-logic.integration.test.ts)
+	it("carries firstTimeRoles for an officer token, and refuses a member token (#1679)", async () => {
+		await testDb
+			.update(roleSlots)
+			.set({ status: "claimed", assignedMemberId: seed.memberId })
+			.where(eq(roleSlots.id, seed.slotId));
+		expect((await getAgenda()).firstTimeRoles).toEqual([]);
+
+		await testDb.insert(meetings).values(
+			[1, 2, 3, 4].map((n) => ({
+				clubId: seed.clubId,
+				scheduledAt: new Date(Date.now() - n * 7 * 24 * 60 * 60 * 1000),
+				status: "completed" as const,
+			})),
+		);
+		// The token holder is ALSO a first-timer (Greeter): the list still omits
+		// them ("an officer never sees an entry about themself").
+		await slotFor(await role("Greeter", null), {
+			status: "claimed",
+			assignedMemberId: seed.adminMemberId,
+		});
+		const out = await getAgenda();
+		expect(
+			out.firstTimeRoles.some((r) => r.memberId === seed.adminMemberId),
+		).toBe(false);
+		expect(out.firstTimeRoles).toEqual([
+			{
+				memberId: seed.memberId,
+				name: "Member User",
+				role: "Timer",
+				isSpeaker: false,
+			},
+		]);
+		expect(Object.keys(out.firstTimeRoles[0] ?? {}).sort()).toEqual([
+			"isSpeaker",
+			"memberId",
+			"name",
+			"role",
+		]);
+
+		const memberToken = await mintToken(seed.memberUserId);
+		await expect(
+			getAgendaTool.handler(
+				{ meetingId: seed.meetingId },
+				{ rawToken: memberToken },
+			),
+		).rejects.toThrow();
 	});
 });

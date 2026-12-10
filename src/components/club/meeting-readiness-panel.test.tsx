@@ -8,7 +8,11 @@ import type {
 	ReadinessItem,
 } from "#/lib/meeting-readiness";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
-import { MeetingReadinessPanel } from "./meeting-readiness-panel";
+import {
+	firstTimeSlotIdsFor,
+	MeetingReadinessPanel,
+	visibleFirstTimeHolders,
+} from "./meeting-readiness-panel";
 
 vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn() },
@@ -303,6 +307,41 @@ describe("first-time Toastmaster note (#1481)", () => {
 		name: "Pat Newcomer",
 		preferredName: "Pat",
 		phone: null as string | null,
+		roleIdentity: "toastmaster_of_the_day",
+		roleKey: "toastmaster_of_the_day" as string | null,
+		roleName: "Toastmaster of the Day",
+		isSpeaker: false,
+		isToastmaster: true,
+		slotIds: ["s1"],
+	};
+	const timer = {
+		...note,
+		memberId: "m-sam",
+		name: "Sam Smith",
+		preferredName: "Sam",
+		roleIdentity: "timer",
+		roleKey: "timer" as string | null,
+		roleName: "Timer",
+		isToastmaster: false,
+	};
+	const speaker = {
+		...timer,
+		memberId: "m-lee",
+		name: "Lee Jones",
+		preferredName: "Lee",
+		roleIdentity: "speaker",
+		roleKey: "speaker" as string | null,
+		roleName: "Speaker",
+		isSpeaker: true,
+	};
+	const clubMade = {
+		...timer,
+		memberId: "m-kim",
+		name: "Kim Park",
+		preferredName: "Kim",
+		roleIdentity: "def-1",
+		roleKey: null as string | null,
+		roleName: "Greeter",
 	};
 	const notReady: MeetingReadiness = {
 		ready: false,
@@ -323,7 +362,7 @@ describe("first-time Toastmaster note (#1481)", () => {
 	async function renderWith(
 		readiness: MeetingReadiness,
 		over: {
-			note?: typeof note | null;
+			holders?: (typeof note)[] | null;
 			isOfficer?: boolean;
 			viewerMemberId?: string | null;
 		} = {},
@@ -335,7 +374,7 @@ describe("first-time Toastmaster note (#1481)", () => {
 				meetingId="2026-10-10"
 				timezone="America/Chicago"
 				firstTime={{
-					note,
+					holders: [note],
 					isOfficer: true,
 					viewerMemberId: "officer",
 					meetingDate: "Sat, Oct 10",
@@ -350,9 +389,7 @@ describe("first-time Toastmaster note (#1481)", () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		vi.stubGlobal("navigator", { clipboard: { writeText } });
 		await renderWith(notReady);
-		expect(
-			screen.getByText("Pat's first time as Toastmaster here."),
-		).toBeTruthy();
+		expect(screen.getByText("Pat \u00b7 Toastmaster of the Day")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Note to Pat" }));
 		await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
 		const text = writeText.mock.calls[0][0] as string;
@@ -367,7 +404,7 @@ describe("first-time Toastmaster note (#1481)", () => {
 	// protects=with a phone the button is a WhatsApp link carrying the draft; fails_when=the phone is ignored and a copy button renders; no_claim=the number's formatting (nudge.test.ts)
 	it("with a phone the button opens WhatsApp", async () => {
 		await renderWith(notReady, {
-			note: { ...note, phone: "+15555550122" },
+			holders: [{ ...note, phone: "+15555550122" }],
 		});
 		const link = screen.getByRole("link", { name: "Note to Pat" });
 		expect(link.getAttribute("href")).toContain("15555550122");
@@ -379,23 +416,23 @@ describe("first-time Toastmaster note (#1481)", () => {
 	// protects=an officer who IS the first-timer, a non-officer viewer (the Toastmaster the panel also opens for) and a null prop see no row; fails_when=any of the three gates is dropped; no_claim=who the route opens the panel for (the wiring guard)
 	it("hides for the first-timer themselves, for a non-officer and for a null prop", async () => {
 		await renderWith(notReady, { viewerMemberId: "m-new" });
-		expect(screen.queryByTestId("first-time-toastmaster-note")).toBeNull();
+		expect(screen.queryByTestId("first-time-roles-note")).toBeNull();
 		cleanup();
 		await renderWith(notReady, { isOfficer: false });
-		expect(screen.queryByTestId("first-time-toastmaster-note")).toBeNull();
+		expect(screen.queryByTestId("first-time-roles-note")).toBeNull();
 		cleanup();
-		await renderWith(notReady, { note: null });
-		expect(screen.queryByTestId("first-time-toastmaster-note")).toBeNull();
+		await renderWith(notReady, { holders: null });
+		expect(screen.queryByTestId("first-time-roles-note")).toBeNull();
 	});
 
 	// protects=the row shows beside "Everything's set" and neither state's rows change; fails_when=the ready branch returns before the note, or the note replaces a readiness row; no_claim=`meetingReadiness()`'s own `ready` (meeting-readiness tests)
 	it("shows when everything is set, and in the not-ready card without touching its items", async () => {
 		await renderWith(allDone);
 		expect(screen.getByText("Everything's set for this meeting")).toBeTruthy();
-		expect(screen.getByTestId("first-time-toastmaster-note")).toBeTruthy();
+		expect(screen.getByTestId("first-time-roles-note")).toBeTruthy();
 		cleanup();
 		await renderWith(notReady);
-		expect(screen.getByTestId("first-time-toastmaster-note")).toBeTruthy();
+		expect(screen.getByTestId("first-time-roles-note")).toBeTruthy();
 		expect(screen.getAllByTestId(/^readiness-item-/)).toHaveLength(1);
 	});
 
@@ -405,5 +442,89 @@ describe("first-time Toastmaster note (#1481)", () => {
 		await renderWith(allDone);
 		expect(JSON.stringify(allDone)).toBe(before);
 		expect(allDone.ready).toBe(true);
+	});
+
+	// protects=the list is one line per (member, role) with the role's name, Speaker reads "first speech here", and each line has its own Note button whose draft names the role, links the guide when the role has one and leaves the sentence out when not; fails_when=a row is dropped, the speaker wording is lost, a club-made role gets an empty/broken link, or the Toastmaster draft is used for other roles; no_claim=the draft's exact wording (nudge.test.ts)
+	it("lists every role, with a role-specific draft per line", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		vi.stubGlobal("navigator", { clipboard: { writeText } });
+		await renderWith(notReady, {
+			holders: [
+				timer,
+				speaker,
+				clubMade,
+				{
+					...timer,
+					roleName: "Ah-Counter",
+					roleKey: "ah_counter",
+					roleIdentity: "ah_counter",
+				},
+			],
+		});
+		expect(screen.getByText("First time in a role")).toBeTruthy();
+		expect(screen.getAllByTestId("first-time-role-row")).toHaveLength(4);
+		expect(screen.getByText("Sam \u00b7 Timer")).toBeTruthy();
+		expect(screen.getByText("Lee \u00b7 first speech here")).toBeTruthy();
+
+		fireEvent.click(screen.getByRole("button", { name: "Note to Kim" }));
+		await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+		const noGuide = writeText.mock.calls[0][0] as string;
+		expect(noGuide).toContain("you're Greeter on Sat, Oct 10");
+		expect(noGuide).not.toContain("http");
+		expect(noGuide).not.toContain("involves");
+
+		fireEvent.click(screen.getByRole("button", { name: "Note to Lee" }));
+		await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+		const speakerDraft = writeText.mock.calls[1][0] as string;
+		expect(speakerDraft).toContain("your first speech with us");
+		expect(speakerDraft).toContain("/club/downtown/meeting/2026-10-10");
+		vi.unstubAllGlobals();
+	});
+
+	// protects=an officer's own entry is dropped but others stay; fails_when=the self filter is dropped or drops everything; no_claim=the payload gate
+	it("drops only the viewer's own entries", async () => {
+		await renderWith(notReady, {
+			holders: [timer, speaker],
+			viewerMemberId: "m-sam",
+		});
+		expect(screen.queryByText("Sam \u00b7 Timer")).toBeNull();
+		expect(screen.getByText("Lee \u00b7 first speech here")).toBeTruthy();
+	});
+});
+
+describe("first-time visibility rule (#1679)", () => {
+	const h = (memberId: string, slotIds: string[]) =>
+		({
+			memberId,
+			name: memberId,
+			preferredName: memberId,
+			phone: null,
+			roleIdentity: "timer",
+			roleKey: "timer",
+			roleName: "Timer",
+			isSpeaker: false,
+			isToastmaster: false,
+			slotIds,
+		}) as Parameters<typeof visibleFirstTimeHolders>[0] extends
+			| (infer T)[]
+			| null
+			? T
+			: never;
+	const holders = [h("me", ["s-me"]), h("sam", ["s1", "s2"])];
+
+	// protects=the one rule for who sees the list: officer only, never about themself; fails_when=the officer check or the self-exclusion is dropped; no_claim=the route's use of it (first-time-route-wiring.guard.test.ts)
+	it("shows an officer everyone but themself", () => {
+		expect(
+			visibleFirstTimeHolders(holders, true, "me").map((x) => x.memberId),
+		).toEqual(["sam"]);
+		expect(firstTimeSlotIdsFor(holders, true, "me")).toEqual(
+			new Set(["s1", "s2"]),
+		);
+	});
+
+	it("shows a non-officer (member, or an admin previewing as one) nothing", () => {
+		expect(visibleFirstTimeHolders(holders, false, "x")).toEqual([]);
+		expect(firstTimeSlotIdsFor(holders, false, "x")).toBeUndefined();
+		expect(visibleFirstTimeHolders(null, true, "x")).toEqual([]);
 	});
 });

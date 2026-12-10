@@ -36,6 +36,7 @@ import {
 	personalMeetingHref,
 	ROLE_CONFIRM_PROMPT,
 	type RoleDuty,
+	roleGuideHref,
 } from "./role-duties";
 
 const TARGET = { clubId: "harbor-city", meetingId: "2026-09-15" };
@@ -645,5 +646,33 @@ describe("the registry stays pure", () => {
 				`"${key}"`,
 			);
 		}
+	});
+});
+
+describe("roleGuideHref (#1679)", () => {
+	// protects=the guide a first-timer is sent, per role kind; fails_when=an arm is dropped (duty page, roles-guide fallback, club-made null); no_claim=that the route resolves
+	it("links the role's own duty page when it has one", () => {
+		const timer = { roleName: "Timer", roleKey: "timer" };
+		const duty = dutiesForRole(timer)[0] as RoleDuty;
+		expect(roleGuideHref(timer, TARGET)).toBe(duty.href(TARGET));
+	});
+
+	it("falls back to the club's roles guide for a recognised role with no duty", () => {
+		const r = ROLE_TEMPLATE.find(
+			(t) => dutiesForRole({ roleName: t.name, roleKey: t.key }).length === 0,
+		);
+		expect(r).toBeDefined();
+		expect(
+			roleGuideHref(
+				{ roleName: r?.name ?? "", roleKey: r?.key ?? null },
+				TARGET,
+			),
+		).toBe(ROLE_CONFIRM_PROMPT.href(TARGET));
+	});
+
+	it("is null for a club-made role", () => {
+		expect(
+			roleGuideHref({ roleName: "Snack Captain", roleKey: null }, TARGET),
+		).toBeNull();
 	});
 });

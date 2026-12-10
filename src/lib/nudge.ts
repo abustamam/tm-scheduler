@@ -47,7 +47,8 @@ export type NudgeMode =
 	| "mentorRequest"
 	| "mentorWelcome"
 	| "reachOut"
-	| "firstTimeToastmaster";
+	| "firstTimeToastmaster"
+	| "firstTimeRole";
 
 interface NudgeInputBase {
 	name: string;
@@ -185,6 +186,17 @@ export type NudgeInput =
 			mode: "firstTimeToastmaster";
 			scriptUrl: string;
 	  })
+	// An officer's note to someone in a role for the first time here (#1679).
+	// Its own constituent, for the reason above: it names the role, so it carries
+	// `roleName`, but it links the role's guide (`guideUrl`, ABSOLUTE, or absent
+	// for a club-made role) instead of the agenda. `isSpeaker` switches to "your
+	// first speech with us" so it never suggests they are new to speaking.
+	| (Omit<NudgeInputBase, "shareUrl"> & {
+			mode: "firstTimeRole";
+			roleName: string;
+			guideUrl?: string | null;
+			isSpeaker?: boolean;
+	  })
 	| (NudgeInputBase & {
 			mode: "confirm" | "recruit";
 			/** The role being asked about. Role-specific asks stay on the slot
@@ -319,6 +331,14 @@ function messageFor(i: NudgeInput): string {
 	}
 	if (i.mode === "firstTimeToastmaster") {
 		return `Hi ${who}, here's your Toastmaster script for ${i.meetingDate}: ${i.scriptUrl}\nIt walks through the whole meeting in order, with everyone's names and what to say for each speaker. Read it out loud once before the meeting; it takes about 10 minutes.\nWant to run through it together the day before?`;
+	}
+	if (i.mode === "firstTimeRole") {
+		const guide = i.guideUrl?.trim();
+		const what = i.isSpeaker
+			? `you're speaking on ${i.meetingDate}, your first speech with us`
+			: `you're ${i.roleName} on ${i.meetingDate}, your first time in that role`;
+		const sentence = guide ? `. Here's what the role involves: ${guide}.` : ".";
+		return `Hi ${who}, ${what}${sentence} Want to talk it through before the meeting?`;
 	}
 	if (i.mode === "mentorRequest") {
 		return `Hi ${who}, I've asked you to be my mentor in GavelUp (${i.focusLabel}). You can accept or decline on your dashboard: ${i.origin}/dashboard`;
@@ -724,6 +744,11 @@ function subjectFor(i: NudgeInput): string {
 	if (i.mode === "mentorWelcome") return "Mentoring";
 	if (i.mode === "firstTimeToastmaster") {
 		return `Your Toastmaster script — ${i.meetingDate}`;
+	}
+	if (i.mode === "firstTimeRole") {
+		return i.isSpeaker
+			? `Your first speech with us — ${i.meetingDate}`
+			: `Your first time as ${i.roleName} — ${i.meetingDate}`;
 	}
 	if (i.mode === "invite") {
 		if (i.custom?.subject != null) {

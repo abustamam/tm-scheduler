@@ -40,7 +40,10 @@ import { MeetingFeedbackLink } from "#/components/club/meeting-feedback-link";
 import { MeetingMinutes } from "#/components/club/meeting-minutes";
 import { MeetingNavStrip } from "#/components/club/meeting-nav-strip";
 import { MeetingPersonalStrip } from "#/components/club/meeting-personal-strip";
-import { MeetingReadinessPanel } from "#/components/club/meeting-readiness-panel";
+import {
+	firstTimeSlotIdsFor,
+	MeetingReadinessPanel,
+} from "#/components/club/meeting-readiness-panel";
 import { MeetingRoomStrip } from "#/components/club/meeting-room-strip";
 import { MeetingTabs } from "#/components/club/meeting-tabs";
 import {
@@ -362,7 +365,7 @@ function MeetingView() {
 		tableTopicsMaxSeconds,
 		clubRoles,
 		coverRequests,
-		firstTimeToastmaster,
+		firstTimeRoleHolders,
 		pairedRoleDefinitionIds,
 		clubGuests,
 		hasJoinLink,
@@ -793,15 +796,22 @@ function MeetingView() {
 		meetingKey: urlKey,
 	};
 	const nudgeDate = footerDate(meeting.scheduledAt, timezone);
-	// The first-time Toastmaster note's inputs (#1481); the panel re-checks who
+	// The first-time list's inputs (#1481, #1679); the panel re-checks who
 	// is looking. `effectiveCanManage`, so an admin previewing as a member is no
 	// officer here.
 	const firstTimeContext = {
-		note: firstTimeToastmaster ?? null,
+		holders: firstTimeRoleHolders ?? null,
 		isOfficer: effectiveCanManage,
 		viewerMemberId: myId,
 		meetingDate: nudgeDate,
 	};
+	// The slots the roles list marks "1st time" (#1679): officers only, and never
+	// the officer's own, like the panel's list.
+	const firstTimeSlotIds = firstTimeSlotIdsFor(
+		firstTimeRoleHolders ?? null,
+		effectiveCanManage,
+		myId,
+	);
 	// What each member's role still owes, for the rail's confirm drafts (#667).
 	// Built from the SAME unfiltered `slots` array as `panelRoleByMemberId`
 	// below — both take a double-booked member's first slot, so the role the
@@ -1505,6 +1515,7 @@ function MeetingView() {
 								<MeetingAgenda
 									offlineMinutes={offlineMinutes}
 									slotExtra={coverChipUnderRow}
+									firstTimeSlotIds={firstTimeSlotIds}
 									slots={slots}
 									speechIntroductions={speechIntroductions}
 									viewer={viewer}

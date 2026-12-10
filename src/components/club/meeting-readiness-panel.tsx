@@ -14,7 +14,8 @@ import { buildCoverCall, coverLink } from "#/lib/cover";
 import type { MeetingReadiness, ReadinessGap } from "#/lib/meeting-readiness";
 import { buildNudge, toastmasterScriptUrl } from "#/lib/nudge";
 import { detectPlatform } from "#/lib/platform";
-import type { FirstTimeToastmaster } from "#/server/first-time-toastmaster-logic";
+import { roleGuideHref } from "#/lib/role-duties";
+import type { FirstTimeRoleHolder } from "#/server/first-time-toastmaster-logic";
 
 /** How many gaps a row names before it says "+N more". The data never truncates. */
 const MAX_GAPS_SHOWN = 3;
@@ -66,18 +67,18 @@ async function shareCoverCall(
 }
 
 /**
- * "{Name}'s first time as Toastmaster here", with a drafted note to send them
- * (#1481). A NOTE, not a readiness item: it never changes `ready` and shows in
- * both states of the panel. The draft is copied, or opened in WhatsApp when the
- * member has a phone; a person sends it, nothing here does (ADR-0028).
+ * One line of the first-time list (#1481, #1679): "Sam · Timer", with a drafted
+ * note to send them. The Toastmaster's draft is the script one; every other
+ * role's names the role and links its guide. Copied, or opened in WhatsApp when
+ * the member has a phone; a person sends it, nothing here does (ADR-0028).
  */
-function FirstTimeToastmasterRow({
-	note,
+function FirstTimeRoleRow({
+	holder,
 	clubId,
 	meetingId,
 	meetingDate,
 }: {
-	note: FirstTimeToastmaster;
+	holder: FirstTimeRoleHolder;
 	clubId: string;
 	meetingId: string;
 	meetingDate: string;
@@ -87,28 +88,46 @@ function FirstTimeToastmasterRow({
 	const [mounted, setMounted] = useState(false);
 	useEffect(() => setMounted(true), []);
 	const origin = mounted ? window.location.origin : "";
-	const draft = buildNudge({
-		mode: "firstTimeToastmaster",
-		name: note.name,
-		preferredName: note.preferredName,
-		phone: note.phone,
-		meetingDate,
-		scriptUrl: toastmasterScriptUrl(origin, { clubId, meetingId }),
-		platform: mounted ? detectPlatform(navigator) : "mobile",
-	});
+	const platform = mounted ? detectPlatform(navigator) : "mobile";
+	const guidePath = roleGuideHref(
+		{ roleName: holder.roleName, roleKey: holder.roleKey },
+		{ clubId, meetingId },
+	);
+	const draft = holder.isToastmaster
+		? buildNudge({
+				mode: "firstTimeToastmaster",
+				name: holder.name,
+				preferredName: holder.preferredName,
+				phone: holder.phone,
+				meetingDate,
+				scriptUrl: toastmasterScriptUrl(origin, { clubId, meetingId }),
+				platform,
+			})
+		: buildNudge({
+				mode: "firstTimeRole",
+				name: holder.name,
+				preferredName: holder.preferredName,
+				phone: holder.phone,
+				meetingDate,
+				roleName: holder.roleName,
+				isSpeaker: holder.isSpeaker,
+				guideUrl: guidePath ? `${origin}${guidePath}` : null,
+				platform,
+			});
 	return (
-		<div
-			data-testid="first-time-toastmaster-note"
+		<li
+			data-testid="first-time-role-row"
 			className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm"
 		>
 			<p className="min-w-0 break-words">
-				{note.preferredName}'s first time as Toastmaster here.
+				{holder.preferredName} &middot;{" "}
+				{holder.isSpeaker ? "first speech here" : holder.roleName}
 			</p>
 			{draft.whatsappUrl ? (
 				<Button asChild variant="outline" size="sm">
 					<a href={draft.whatsappUrl} target="_blank" rel="noopener noreferrer">
 						<MessageCircle className="size-4" aria-hidden />
-						Note to {note.preferredName}
+						Note to {holder.preferredName}
 					</a>
 				</Button>
 			) : (
@@ -119,15 +138,15 @@ function FirstTimeToastmasterRow({
 					onClick={() =>
 						shareCoverCall(
 							draft.message,
-							`Copied. Send it to ${note.preferredName}.`,
+							`Copied. Send it to ${holder.preferredName}.`,
 						)
 					}
 				>
 					<Share2 className="size-4" aria-hidden />
-					Note to {note.preferredName}
+					Note to {holder.preferredName}
 				</Button>
 			)}
-		</div>
+		</li>
 	);
 }
 
@@ -150,6 +169,37 @@ function FirstTimeToastmasterRow({
  * The component is handed its answer and decides nothing about WHO sees it; the
  * route gates it with `canSeeMeetingReadiness` / `showsMeetingReadiness`.
  */
+/**
+ * Who the viewer may see in the first-time list (#1679): nobody unless they are
+ * an officer outside preview, and never themselves ("an officer never sees an
+ * entry about themself"). The ONE place that rule lives; the panel and the
+ * roles-list marker both read it, and `first-time-route-wiring.guard.test.ts`
+ * pins that the route goes through it.
+ */
+export function visibleFirstTimeHolders(
+	holders: FirstTimeRoleHolder[] | null,
+	isOfficer: boolean,
+	viewerMemberId: string | null,
+): FirstTimeRoleHolder[] {
+	if (!isOfficer || !holders) return [];
+	return holders.filter((h) => h.memberId !== viewerMemberId);
+}
+
+/** The slots the roles list marks "1st time": `undefined` unless an officer. */
+export function firstTimeSlotIdsFor(
+	holders: FirstTimeRoleHolder[] | null,
+	isOfficer: boolean,
+	viewerMemberId: string | null,
+): Set<string> | undefined {
+	return isOfficer
+		? new Set(
+				visibleFirstTimeHolders(holders, isOfficer, viewerMemberId).flatMap(
+					(h) => h.slotIds,
+				),
+			)
+		: undefined;
+}
+
 export function MeetingReadinessPanel({
 	readiness,
 	clubId,
@@ -164,11 +214,11 @@ export function MeetingReadinessPanel({
 	meetingId: string;
 	/** The club's zone, for the "dropped it Tue 9:14pm" note. */
 	timezone: string;
-	/** The first-time Toastmaster note's inputs (#1481). The payload carries
-	 *  `note` for officers only, and this component re-checks who is looking. */
+	/** The first-time list's inputs (#1481, #1679). The payload carries
+	 *  `holders` for officers only, and this component re-checks who is looking. */
 	firstTime?: {
-		note: FirstTimeToastmaster | null;
-		/** An admin outside preview: the only viewer the note is for. The panel
+		holders: FirstTimeRoleHolder[] | null;
+		/** An admin outside preview: the only viewer the list is for. The panel
 		 *  also opens for the Toastmaster, who must not see it. */
 		isOfficer: boolean;
 		/** The viewer's own member id; an officer who IS the first-timer does not
@@ -178,16 +228,29 @@ export function MeetingReadinessPanel({
 		meetingDate: string;
 	};
 }) {
+	const firstTimeRows = firstTime
+		? visibleFirstTimeHolders(
+				firstTime.holders,
+				firstTime.isOfficer,
+				firstTime.viewerMemberId,
+			)
+		: [];
 	const firstTimeNote =
-		firstTime?.note &&
-		firstTime.isOfficer &&
-		firstTime.viewerMemberId !== firstTime.note.memberId ? (
-			<FirstTimeToastmasterRow
-				note={firstTime.note}
-				clubId={clubId}
-				meetingId={meetingId}
-				meetingDate={firstTime.meetingDate}
-			/>
+		firstTime && firstTimeRows.length > 0 ? (
+			<div data-testid="first-time-roles-note" className="space-y-1.5">
+				<p className="text-sm font-semibold">First time in a role</p>
+				<ul className="space-y-1.5">
+					{firstTimeRows.map((h) => (
+						<FirstTimeRoleRow
+							key={`${h.memberId}|${h.roleIdentity}`}
+							holder={h}
+							clubId={clubId}
+							meetingId={meetingId}
+							meetingDate={firstTime.meetingDate}
+						/>
+					))}
+				</ul>
+			</div>
 		) : null;
 	// Built the way `MeetingToolbar`'s Present link is: the same route, the same
 	// params (the route's club slug and URL meeting key) and a new tab, so the

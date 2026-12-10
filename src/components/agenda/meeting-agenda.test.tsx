@@ -649,6 +649,58 @@ describe("MeetingAgenda remove-role control (#225)", () => {
 	});
 });
 
+describe("first-time marker (#1679)", () => {
+	afterEach(() => cleanup());
+	const viewerOf = (canManage: boolean) =>
+		meetingViewer({
+			currentMemberId: "me",
+			canManage,
+			isTmod: false,
+			isGrammarian: false,
+			isEditableWindow: true,
+		});
+	const held = () =>
+		slot({
+			id: "s-first",
+			status: "claimed",
+			assigneeId: "other",
+			assigneeName: "Other Person",
+		});
+	const marks = new Set(["s-first"]);
+
+	// protects=an officer sees "1st time" on exactly the flagged slot; fails_when=the prop is not wired to the row, or marks every slot; no_claim=who is flagged (the logic tests)
+	it("shows for an officer on the flagged slot only", () => {
+		renderAgenda(
+			viewerOf(true),
+			[
+				held(),
+				slot({
+					id: "s-other",
+					status: "claimed",
+					assigneeId: "x",
+					assigneeName: "Xavier",
+				}),
+			],
+			undefined,
+			undefined,
+			{ firstTimeSlotIds: marks },
+		);
+		expect(screen.getAllByTestId("first-time-marker")).toHaveLength(1);
+		expect(screen.getByText("1st time")).toBeTruthy();
+	});
+
+	// protects=a plain member, and a viewer with no marks, never see it even if the prop is passed; fails_when=the canManage re-check is dropped; no_claim=the route's own gate
+	it("never shows for a plain member or without marks", () => {
+		renderAgenda(viewerOf(false), [held()], undefined, undefined, {
+			firstTimeSlotIds: marks,
+		});
+		expect(screen.queryByTestId("first-time-marker")).toBeNull();
+		cleanup();
+		renderAgenda(viewerOf(true), [held()]);
+		expect(screen.queryByTestId("first-time-marker")).toBeNull();
+	});
+});
+
 describe("tap-to-nudge confirm gate (#37)", () => {
 	afterEach(() => cleanup());
 	const manager = () =>

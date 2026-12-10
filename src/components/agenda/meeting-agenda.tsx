@@ -226,6 +226,13 @@ export interface MeetingAgendaProps {
 	 * The agenda stays unaware of what it is.
 	 */
 	slotExtra?: (slot: AgendaSlot) => ReactNode;
+	/**
+	 * Slot ids whose holder is in that role for the first time here (#1679).
+	 * Officer-only: the route passes it for an officer outside preview, and the
+	 * marker re-checks `viewer.canManage`, so a plain member, a guest or a
+	 * signed-out viewer never sees it even if a caller passes it by mistake.
+	 */
+	firstTimeSlotIds?: ReadonlySet<string>;
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -264,6 +271,7 @@ export function MeetingAgenda({
 	onUncontacted,
 	onOwnLateRelease,
 	slotExtra,
+	firstTimeSlotIds,
 	speechIntroductions = null,
 	offlineMinutes: rawOfflineMinutes,
 }: MeetingAgendaProps) {
@@ -674,6 +682,15 @@ export function MeetingAgenda({
 															{slotAssigneeDisplay(slot)}
 															{isMine ? (
 																<span className="text-primary"> (you)</span>
+															) : null}
+															{viewer.canManage &&
+															firstTimeSlotIds?.has(slot.id) ? (
+																<span
+																	data-testid="first-time-marker"
+																	className="ml-2 rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground"
+																>
+																	1st time
+																</span>
 															) : null}
 														</p>
 													) : (

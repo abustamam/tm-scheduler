@@ -42,6 +42,7 @@ import {
 	showsMeetingReadiness,
 } from "#/lib/meeting-readiness";
 import { promoGuestBookPath } from "#/lib/promo-template";
+import { firstTimeRoleHolders } from "#/server/first-time-toastmaster-logic";
 import { readAgendaSnapshot } from "#/server/meeting-agenda-edit-logic";
 import { resolveMeetingNumber } from "#/server/meeting-number-logic";
 import { loadMeetingSlots } from "#/server/meeting-slots-logic";
@@ -101,6 +102,8 @@ export const getAgendaTool: McpToolDefinition = {
 			"missing before an upcoming meeting (open or unconfirmed roles, " +
 			"theme, Word of the Day, Table Topics, speech details); it is null " +
 			"once the meeting is completed, cancelled or past. " +
+			"`firstTimeRoles` lists who holds a role at this club for the first time " +
+			"(empty until the club has four earlier meetings in the app). " +
 			"`guestBookUrl` is the link to paste in the call chat so online guests add themselves to this meeting's guest list.",
 		inputSchema,
 	},
@@ -217,6 +220,20 @@ export const getAgendaTool: McpToolDefinition = {
 			// non-member and a plain member are refused before any of it is read
 			// (#1259); a test pins that.
 			tableTopicsSpeakers,
+			// Who is in a role for the first time at this club (#1679), so "who is
+			// doing a role for the first time on Thursday?" answers from plain
+			// language. Officer audience, like the rest of this tool; names and
+			// roles only, no contact details. Empty until the club has 4 earlier
+			// meetings in the app (an imported history has none to compare).
+			// Never the caller's own entry: an officer sees nothing about themself.
+			firstTimeRoles: (await firstTimeRoleHolders(meeting.id))
+				.filter((h) => h.memberId !== club.membershipId)
+				.map((h) => ({
+					memberId: h.memberId,
+					name: h.name,
+					role: h.roleName,
+					isSpeaker: h.isSpeaker,
+				})),
 			// What is still missing before an upcoming meeting (#963), derived by the
 			// function the meeting page's "Before the meeting" panel reads, from the
 			// SAME slot rows, so the two cannot disagree. Gaps carry a slot label and
