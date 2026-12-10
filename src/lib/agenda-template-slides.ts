@@ -74,6 +74,7 @@ import {
 	ROLE,
 	type Slide,
 	tableTopicsNoteLines,
+	wordOfDaySlide,
 } from "./agenda-slides";
 import type { BeatAwardCategory } from "./award-categories";
 import type { NextMeetingSummary } from "./next-meeting-summary";
@@ -226,6 +227,18 @@ export function beatTimingText(row: AgendaRow): BeatTiming | null {
 	};
 }
 
+/**
+ * The Word of the Day clause the functionary-intro beat carries on the PRINTED
+ * row (#508), for the first-time Grammarian reading the paper. On the wall the
+ * Grammarian has a slide of their own (#1677), so the clause is trimmed from the
+ * projected detail only; the row itself is untouched.
+ *
+ * The beat is recognised by its text, not by its owner: the owner varies by club
+ * (#367) and a row carries no beat identity. The role name inside the clause is
+ * the club's own (#445), hence `[^·]+`.
+ */
+const WOD_CLAUSE = /\s*·\s*the [^·]+ gives the Word of the Day\s*$/;
+
 export function buildTemplateSlideDeck({
 	meeting,
 	club,
@@ -281,6 +294,15 @@ export function buildTemplateSlideDeck({
 			if (vote) deck.push(vote);
 			continue;
 		}
+		// The functionary-intro beat: its Word of the Day clause moves off this
+		// slide onto a slide of the Grammarian's own, right after it (#1677). The
+		// slide is null with no word on file, and the clause goes either way: the
+		// wall must not promise a word nobody has set.
+		const hasWodClause =
+			!row.awardCategory && !row.section && WOD_CLAUSE.test(row.detail);
+		const detailText = hasWodClause
+			? row.detail.replace(WOD_CLAUSE, "")
+			: row.detail;
 		deck.push({
 			kind: "templateBeat",
 			// Slot first (a contestant keeps identity when an earlier one is
@@ -296,7 +318,7 @@ export function buildTemplateSlideDeck({
 			// person, and #463 is the standing reminder that these two are not
 			// interchangeable.
 			label: row.who,
-			detail: row.detail.trim() || null,
+			detail: detailText.trim() || null,
 			minutes: row.minutes,
 			// The row's marks already carry the club's window, so the two decks
 			// state one disqualification rule between them.
@@ -308,6 +330,10 @@ export function buildTemplateSlideDeck({
 			// is the ROW's flag, set from the slot (#1164).
 			...visitingFlag(row),
 		});
+		if (hasWodClause) {
+			const wod = wordOfDaySlide(meeting, slots);
+			if (wod) deck.push(wod);
+		}
 	}
 
 	// Meeting-level text, not a beat — so unlike awards or guest comments it has

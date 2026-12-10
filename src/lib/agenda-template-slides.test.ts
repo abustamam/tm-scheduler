@@ -752,3 +752,82 @@ describe("the (V) key on a templated deck (#1164)", () => {
 		expect(flagged[0]?.legend).not.toBeNull();
 	});
 });
+
+describe("buildTemplateSlideDeck Word of the Day slide (#1677)", () => {
+	const INTRO_DETAIL =
+		"Introduces the Timer, Ah-Counter, Grammarian & Vote Counter; each explains their role";
+	const WOD_CLAUSE = " · the Grammarian gives the Word of the Day";
+	const row = (who: string, detail: string): AgendaRow => ({
+		who,
+		roleKey: null,
+		detail,
+		minutes: 3,
+		marks: null,
+	});
+	const grammarian: AgendaSlot = {
+		...contestant(0, "Gina"),
+		id: "g1",
+		roleName: "Grammarian",
+		roleKey: "grammarian",
+		category: "functionary",
+		isSpeakerRole: false,
+	};
+	const rows = [
+		row("Toastmaster of the Day · Tom", "Opens meeting"),
+		// The owner varies by club (#367): a Toastmaster here, not a GE.
+		row("Toastmaster of the Day · Tom", INTRO_DETAIL + WOD_CLAUSE),
+		row("Speaker 1 · Ada", "Prepared speech"),
+	];
+	const build = (over: Partial<MeetingForDeck>, slots: AgendaSlot[] = []) =>
+		buildTemplateSlideDeck({
+			meeting: { ...meeting, ...over },
+			club,
+			rows,
+			slots,
+		});
+
+	it("follows the functionary-intro slide with the word, and trims its clause", () => {
+		const deck = build({ wordOfTheDay: "Intrepid" }, [grammarian]);
+		const i = deck.findIndex(
+			(s) => s.kind === "templateBeat" && s.detail?.startsWith("Introduces"),
+		);
+		const intro = deck[i];
+		if (intro?.kind !== "templateBeat") throw new Error("no intro slide");
+		expect(intro.detail).toBe(INTRO_DETAIL);
+		expect(deck[i + 1]).toMatchObject({
+			kind: "wordOfDay",
+			word: "Intrepid",
+			definition: null,
+			example: null,
+			presenter: { role: "Grammarian", name: "Gina" },
+		});
+		expect(deck.filter((s) => s.kind === "wordOfDay")).toHaveLength(1);
+	});
+
+	it("carries the definition and example when on file", () => {
+		const deck = build({
+			wordOfTheDay: "Intrepid",
+			wodDefinition: "fearless",
+			wodExample: "An intrepid explorer",
+		});
+		expect(deck.find((s) => s.kind === "wordOfDay")).toMatchObject({
+			definition: "fearless",
+			example: "An intrepid explorer",
+		});
+	});
+
+	it("builds no slide without a word, and leaves the printed row's clause alone", () => {
+		const deck = build({ wordOfTheDay: "  ", wodDefinition: "fearless" });
+		expect(kinds(deck)).not.toContain("wordOfDay");
+		expect(rows[1].detail).toContain("gives the Word of the Day");
+	});
+
+	it("adds nothing to a template without the functionary-intro beat", () => {
+		const deck = buildTemplateSlideDeck({
+			meeting: { ...meeting, wordOfTheDay: "Intrepid" },
+			club,
+			rows: [row("Speaker 1 · Ada", "Prepared speech")],
+		});
+		expect(kinds(deck)).not.toContain("wordOfDay");
+	});
+});

@@ -578,6 +578,47 @@ export type SlideDeckInput = Omit<RunOfShowConfig, "tableTopicsLimits"> & {
 	feedbackUrl?: string | null;
 };
 
+/**
+ * The Word of the Day in full: word, definition, example. `null` when the
+ * meeting has no word on file.
+ *
+ * Gated on the word alone (#1677), as the Table Topics slide already is (#355):
+ * a word with no definition or example still gets a slide, the word plus its
+ * presenter, because the word is the only thing the room needs to hear. It has
+ * no run-sheet beat of its own, which is why it is content-gated, not role-gated.
+ *
+ * The Grammarian presents it and the slide says so, since sitting inside the
+ * Toastmaster's opening would otherwise imply the Toastmaster does (#354).
+ * Shared by the standard and the templated deck.
+ */
+export function wordOfDaySlide(
+	meeting: Pick<
+		MeetingForDeck,
+		"wordOfTheDay" | "wodDefinition" | "wodExample"
+	>,
+	slots: AgendaSlot[],
+): Slide | null {
+	const word = meeting.wordOfTheDay?.trim() || null;
+	if (!word) return null;
+	const grammarian = byRole(slots, ROLE.grammarian);
+	return {
+		kind: "wordOfDay",
+		word,
+		definition: meeting.wodDefinition?.trim() || null,
+		example: meeting.wodExample?.trim() || null,
+		presenter:
+			grammarian.length > 0
+				? {
+						role: grammarian[0].roleName,
+						name: assigneeDisplay(grammarian[0]),
+						...visitingFlag(grammarian[0]),
+					}
+				: null,
+		// Only the presenter is a person on this slide.
+		...visitingFlag(grammarian[0]),
+	};
+}
+
 export function buildSlideDeck({
 	meeting,
 	club,
@@ -656,38 +697,10 @@ export function buildSlideDeck({
 	// they cannot disagree about whether the club runs a Timer.
 	const hasTimer = byRole(slots, ROLE.timer).length > 0;
 
-	/**
-	 * The Word of the Day in full — word, definition, example. Built here and
-	 * pushed below at whichever point in the opening the club actually delivers
-	 * it; `null` when there is nothing to show. Content-gated (needs a definition
-	 * or an example), not role-gated, which is why it has no run-sheet beat of its
-	 * own.
-	 *
-	 * The Grammarian presents it and the slide says so, since sitting inside the
-	 * Toastmaster's opening would otherwise imply the Toastmaster does (#354).
-	 */
+	// The Word of the Day in full, built once here and pushed below at whichever
+	// point in the opening the club delivers it. See `wordOfDaySlide`.
 	const wodDefinition = meeting.wodDefinition?.trim() || null;
-	const wodExample = meeting.wodExample?.trim() || null;
-	const grammarian = byRole(slots, ROLE.grammarian);
-	const wodSlide: Slide | null =
-		wodWord && (wodDefinition || wodExample)
-			? {
-					kind: "wordOfDay",
-					word: wodWord,
-					definition: wodDefinition,
-					example: wodExample,
-					presenter:
-						grammarian.length > 0
-							? {
-									role: grammarian[0].roleName,
-									name: assigneeDisplay(grammarian[0]),
-									...visitingFlag(grammarian[0]),
-								}
-							: null,
-					// Only the presenter is a person on this slide.
-					...visitingFlag(grammarian[0]),
-				}
-			: null;
+	const wodSlide = wordOfDaySlide(meeting, slots);
 
 	// Standard flow: still part of the Toastmaster's opening (#354). The word was
 	// just announced on the intro slide, so its definition and example belong
