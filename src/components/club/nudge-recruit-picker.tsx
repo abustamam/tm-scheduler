@@ -121,6 +121,11 @@ export function NudgeRecruitPicker({
 	// Assign's own row builder, so the order and history cannot drift from it.
 	const people = useMemo(() => {
 		const byId = new Map(targets.map((t) => [t.id, t]));
+		const targetOf = (id: string): RecruitTarget => {
+			const t = byId.get(id);
+			if (!t) throw new Error(`no recruit target for row ${id}`);
+			return t;
+		};
 		const roleByMemberId: Record<string, string> = {};
 		for (const t of targets) {
 			if (t.alreadyRole) roleByMemberId[t.id] = t.alreadyRole;
@@ -137,7 +142,7 @@ export function NudgeRecruitPicker({
 			preferredName: row.preferredName,
 			rank: pickerTier(row),
 			row,
-			target: byId.get(row.id) as RecruitTarget,
+			target: targetOf(row.id),
 		}));
 	}, [targets, roleRecency]);
 	// `picked` is a point-in-time snapshot from the moment it was selected; once

@@ -252,7 +252,7 @@ describe("NudgeRecruitPicker", () => {
 				roleRecency={{ s: recent }}
 				targets={[
 					target({ id: "n", name: "Nia" }),
-					target({ id: "s", name: "Sol", alreadyRole: "Speaker" }),
+					target({ id: "s", name: "Ann", alreadyRole: "Speaker" }),
 					target({ id: "u", name: "Uma", notAvailable: true }),
 				]}
 			/>,
@@ -260,8 +260,9 @@ describe("NudgeRecruitPicker", () => {
 		const user = userEvent.setup();
 		await user.click(screen.getByRole("button", { name: /nudge someone/i }));
 		const rows = names();
-		// Tier order: free, already holds a role, not available.
-		expect(rows.map((r) => r.slice(0, 3))).toEqual(["Nia", "Sol", "Uma"]);
+		// Tier order: free, already holds a role, not available. Ann sorts
+		// first by name, so only the tier ranking can put her second.
+		expect(rows.map((r) => r.slice(0, 3))).toEqual(["Nia", "Ann", "Uma"]);
 		expect(rows[0]).toContain("Never done this role");
 		expect(rows[1]).toContain("Last:");
 		expect(rows[1]).not.toContain("Never done this role");
@@ -269,23 +270,13 @@ describe("NudgeRecruitPicker", () => {
 		expect(rows[2]).toContain("Never done this role");
 	});
 
-	// protects=the sheet uses the shared scroll-capped class and a row's tags wrap instead of overflowing at 375px; fails_when=either class is dropped from the component; no_claim=real layout (jsdom has none; classes are read from the rendered component, not retyped)
-	it("keeps the shared sheet cap and wrapping tags", async () => {
-		await open([
-			target({
-				notAvailable: true,
-				alreadyRole: "Timer",
-				contacted: true,
-				phone: null,
-				email: null,
-			}),
-		]);
+	// protects=the sheet carries the shared scroll-capped class; fails_when=PICKER_SHEET_CLASS is dropped from the sheet; no_claim=any layout, and not the tags' wrapping (nudge-recruit-picker-geometry.test.tsx measures 375px in Chrome)
+	it("keeps the shared sheet class", async () => {
+		await open([target()]);
 		const dialog = await screen.findByRole("dialog");
 		for (const c of PICKER_SHEET_CLASS.split(" ")) {
 			expect(dialog.classList.contains(c)).toBe(true);
 		}
-		const tags = screen.getByText("Not available").parentElement;
-		expect(tags?.classList.contains("flex-wrap")).toBe(true);
 	});
 
 	// protects=toggling Contacted inside the sheet reports "manual" for that member; fails_when=the checkbox is unwired; no_claim=persistence (the caller owns it)
