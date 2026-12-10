@@ -208,17 +208,22 @@ One `CONTEXT.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 When the user's request matches an available skill, invoke it via the Skill tool. MVP phase, live
 users, one maintainer who steers specs rather than writing code: review effort goes where it has
 been shown to pay, release ceremony is zero, deferred debt is not logged. `/ship` does not run here.
+**Route by this table unprompted:** the maintainer directs outcomes and does not name skills.
 
 | To… | Use |
 |---|---|
+| Weigh a product bet (a new feature area, or a change to who the product is for or what it costs) | `/office-hours` (is it worth building?) or `/plan-ceo-review` (scope of a written plan), then shape it below. A feature inside an existing area goes straight to shaping. |
 | Shape a feature | brainstorming or `/grilling`, then **always `/spec`** → `ready-for-agent` issues citing files. `/autoplan` only if `/spec` emits three or more. |
 | Triage the room's issues | `/triage` |
 | Plan a wave | `bun run batch:issues`, acted on per the `dispatching-issue-waves` project skill |
 | Debug | superpowers' `systematic-debugging` (gstack retired `/investigate` in v1.98) |
+| Implement | the `implementer` agent (Sonnet; "Sessions and agents cost tokens"). |
 | Open a PR | `gh pr create`. The agent stops there. |
-| Review a PR | `/review-pr N` from the main session; gstack `/review` in the PR's worktree **as well** for a risk category (below). |
+| Review a PR | `/review-pr N` from the main session; gstack `/review` in the PR's worktree **as well** for a risk category (below). Plain `/review` attempts the Codex pass itself; record whether it ran ("Which review"). Add `--army` (specialist subagents) for a risk-category PR with a migration or over 300 changed lines. |
+| Second opinion on a spec or plan | `/codex` (consult). Not for PR review: `/review` covers it. |
 | Land | `gh pr merge --squash --auto` (needs "Allow auto-merge" ON). `gh pr update-branch N` only for a real conflict. |
-| Verify a wave | `/qa-only` against the deployed app, once per wave, **on GavelUp Demo Club** (`/club/gavelup-demo-club`): seed the data a check needs there, list the writes in the report, revert them after. Never write to a real club. A finding becomes an issue only per "What earns an issue". |
+| Verify a wave | `/qa-only` against the deployed app, once per wave, **on GavelUp Demo Club** (`/club/gavelup-demo-club`): seed the data a check needs there, list the writes in the report, revert them after. Never write to a real club. A finding becomes an issue only per "What earns an issue". Not `/qa`: it edits code, and fixes here go through issues. |
+| Audit the codebase, when asked | `/improve`: read-only, and its plans stay uncommitted. An agent never starts one on its own. |
 | See what shipped | `/retro` (gstack); `/session-retro` for what made a session harder than it needed to be. |
 | Park debt | Don't. `TODOS/` takes no new files. |
 
@@ -272,7 +277,7 @@ room → file issues → /triage → ready-for-agent → batch:issues → worktr
                             │                                                → gh pr create → /review-pr → merge → /qa-only (per wave)
                             ├→ ready-for-human → /grilling → /spec → ready-for-agent
                             └→ needs-info → wait
-idea → [brainstorming | /grilling] → /spec → ready-for-agent issues → (as above)
+idea → [/office-hours →] [brainstorming | /grilling] → /spec → ready-for-agent issues → (as above)
 ```
 
 Find the root cause (`systematic-debugging`) before implementing: given "the banner says the
