@@ -7,15 +7,23 @@
  * meeting's whole lineup in id order; fails_when=the relink writes its source
  * before taking its target again (Postgres aborts one side with 40P01, a
  * REJECTED promise here, not a hang); no_claim=the relink's checks, messages
- * and result (`speeches.integration.test.ts`).
+ * and result (`speeches.integration.test.ts`); that the ORDERED SLOT LOCK
+ * ITSELF is what prevents the deadlock. Since #1715 the relink locks the
+ * meeting row first, and the tool holds that row while it waits, so the relink
+ * parks on the meeting and never reaches the slot lock. Measured: reversing the
+ * slot lock's order (`asc` to `desc`) leaves this test green, and no other
+ * speech, slots, cover or link-saved suite fails on it either. Likewise
+ * weakening the meeting lock alone (`no key update` to `key share`) leaves it
+ * green. Not measured: whether it fails with both removed together.
  *
  * Speaker slots L < H (by id), the speech on H (held by its owner), L open.
  * The interleave is forced:
  *   1. a blocker holds L FOR UPDATE;
  *   2. the tool (a preview: it takes the lineup lock too) parks on L, holding
- *      every lineup slot below it;
- *   3. the relink starts. Without the ordered lock it unlinks H, takes it, and
- *      parks on L behind the blocker; with it, it parks on L holding nothing;
+ *      the meeting row and every lineup slot below it;
+ *   3. the relink starts. Without the meeting lock and the ordered slot lock
+ *      it unlinks H, takes it, and parks on L behind the blocker; now it parks
+ *      on the meeting row holding nothing;
  *   4. the blocker commits. Without the fix the tool gets L and wants H while
  *      the relink holds H and wants L: a deadlock. With it the tool finishes
  *      first and the relink follows.
@@ -185,7 +193,7 @@ describe.skipIf(!hasTestDb)(
 						select count(*)::int as n from pg_stat_activity
 						where datname = current_database()
 						  and state = 'active' and wait_event_type = 'Lock'
-						  and query ilike '%role_slots%'
+						  and (query ilike '%role_slots%' or query ilike '%meetings%')
 						  and pg_blocking_pids(pid) && ${sql.param([blocker.pid, toolPid])}::int[]`);
 					if ((res.rows[0] as { n: number }).n >= 2) break;
 					if (Date.now() > deadline) {

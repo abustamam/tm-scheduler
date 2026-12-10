@@ -43,7 +43,11 @@ import { logActivity } from "./activity";
 import { closeCoverRequest } from "./cover-close";
 import { PLAN_ACCEPTING_CANCELLED } from "./meeting-write-options";
 import { lockMembershipsAgainstMerge } from "./membership-merge-lock";
-import { lockMemberForAssignment, markComingOnSelfClaim } from "./slots-logic";
+import {
+	lockMemberForAssignment,
+	markComingOnSelfClaim,
+	SLOT_CHANGED_RELOAD_MESSAGE,
+} from "./slots-logic";
 
 // Either the main db client or a drizzle transaction — so these helpers can run
 // inside a caller's transaction and commit atomically with the slot change.
@@ -384,6 +388,31 @@ export async function attachSpeechToOpenSlot(
 	// The lock also covers a source in another club or a completed meeting,
 	// which the checks below go on to refuse, so a relink can now wait on that
 	// row's writer before it is refused.
+	// Meetings first (#1715), in ascending id, then the slots. Restoring or
+	// completing a cancelled meeting takes only that meeting's row lock, so a
+	// source meeting's status read below was a race: the restore could commit
+	// between the read and the unlink and leave a live meeting with its speaker
+	// slot emptied. Same mode and shape as `linkSavedSpeechToHeldSlot`.
+	const preSources = await conn
+		.selectDistinct({ meetingId: roleSlots.meetingId })
+		.from(roleSlots)
+		.where(eq(roleSlots.speechId, args.speechId));
+	const lockedMeetingIds = [
+		...new Set([slot.meetingId, ...preSources.map((s) => s.meetingId)]),
+	].sort();
+	const lockedMeetings = await conn
+		.select({ id: meetings.id, status: meetings.status })
+		.from(meetings)
+		.where(inArray(meetings.id, lockedMeetingIds))
+		.orderBy(asc(meetings.id))
+		.for("no key update");
+	const targetMeeting = lockedMeetings.find((m) => m.id === slot.meetingId);
+	if (!targetMeeting) throw new Error("Meeting not found.");
+	// The target's status read at the top is a snapshot; judge the locked row.
+	assertMeetingAccepts(targetMeeting.status, "record", {
+		messages: { cancelled: "That meeting is cancelled." },
+	});
+
 	await conn
 		.select({ id: roleSlots.id })
 		.from(roleSlots)
@@ -403,12 +432,20 @@ export async function attachSpeechToOpenSlot(
 	const sources = await conn
 		.select({
 			id: roleSlots.id,
+			meetingId: roleSlots.meetingId,
 			clubId: meetings.clubId,
 			meetingStatus: meetings.status,
 		})
 		.from(roleSlots)
 		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
 		.where(eq(roleSlots.speechId, args.speechId));
+	for (const source of sources) {
+		// The speech moved onto a meeting this did not lock while it waited: its
+		// status is not protected, so refuse with nothing written.
+		if (!lockedMeetingIds.includes(source.meetingId)) {
+			throw new Error(SLOT_CHANGED_RELOAD_MESSAGE);
+		}
+	}
 	for (const source of sources) {
 		if (source.clubId !== slot.clubId) {
 			throw new Error(SPEECH_SCHEDULED_ELSEWHERE_MESSAGE);
