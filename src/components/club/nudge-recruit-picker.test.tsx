@@ -2,6 +2,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
+import { PICKER_SHEET_CLASS } from "./member-picker-parts";
 import {
 	buildRecruitTargets,
 	NudgeRecruitPicker,
@@ -229,5 +230,80 @@ describe("NudgeRecruitPicker", () => {
 		expect(names()[0]).toContain("Robert Smith");
 		await user.click(screen.getAllByRole("option")[0] as HTMLElement);
 		expect(await screen.findByRole("link", { name: /whatsapp/i })).toBeTruthy();
+	});
+
+	// protects=the picker is a sheet titled with the role, not a popover, and has no guest form; fails_when=it goes back to a popover or grows an add-guest form; no_claim=Assign's own sheet
+	it("opens a sheet titled for the role, with no add-guest form", async () => {
+		await open([target()]);
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog.textContent).toContain("Nudge Timer");
+		expect(screen.queryByText(/add a new guest/i)).toBeNull();
+		expect(screen.queryByLabelText(/new guest name/i)).toBeNull();
+	});
+
+	// protects=each row shows Assign's role history ("Never done this role" or "Last: <date>") for THIS role and orders by Assign's tiers; fails_when=roleRecency is not threaded to the rows or the shared builder is bypassed; no_claim=the exact date format (formatLastServed owns it)
+	it("shows each member's history with the role, in Assign's order", async () => {
+		const recent = "2026-01-15";
+		render(
+			<NudgeRecruitPicker
+				roleName="Timer"
+				meetingDate="Thu, Jul 23"
+				shareUrl="https://gavelup.app/club/mcf/meeting/abc"
+				roleRecency={{ s: recent }}
+				targets={[
+					target({ id: "n", name: "Nia" }),
+					target({ id: "s", name: "Sol", alreadyRole: "Speaker" }),
+					target({ id: "u", name: "Uma", notAvailable: true }),
+				]}
+			/>,
+		);
+		const user = userEvent.setup();
+		await user.click(screen.getByRole("button", { name: /nudge someone/i }));
+		const rows = names();
+		// Tier order: free, already holds a role, not available.
+		expect(rows.map((r) => r.slice(0, 3))).toEqual(["Nia", "Sol", "Uma"]);
+		expect(rows[0]).toContain("Never done this role");
+		expect(rows[1]).toContain("Last:");
+		expect(rows[1]).not.toContain("Never done this role");
+		expect(rows[1]).toContain("Already: Speaker");
+		expect(rows[2]).toContain("Never done this role");
+	});
+
+	// protects=the sheet uses the shared scroll-capped class and a row's tags wrap instead of overflowing at 375px; fails_when=either class is dropped from the component; no_claim=real layout (jsdom has none; classes are read from the rendered component, not retyped)
+	it("keeps the shared sheet cap and wrapping tags", async () => {
+		await open([
+			target({
+				notAvailable: true,
+				alreadyRole: "Timer",
+				contacted: true,
+				phone: null,
+				email: null,
+			}),
+		]);
+		const dialog = await screen.findByRole("dialog");
+		for (const c of PICKER_SHEET_CLASS.split(" ")) {
+			expect(dialog.classList.contains(c)).toBe(true);
+		}
+		const tags = screen.getByText("Not available").parentElement;
+		expect(tags?.classList.contains("flex-wrap")).toBe(true);
+	});
+
+	// protects=toggling Contacted inside the sheet reports "manual" for that member; fails_when=the checkbox is unwired; no_claim=persistence (the caller owns it)
+	it("toggles Contacted from the draft step", async () => {
+		const calls: string[] = [];
+		const user = userEvent.setup();
+		render(
+			<NudgeRecruitPicker
+				roleName="Timer"
+				meetingDate="Thu, Jul 23"
+				shareUrl="https://gavelup.app/club/mcf/meeting/abc"
+				targets={[target()]}
+				onContacted={(id, via) => calls.push(`${id}:${via}`)}
+			/>,
+		);
+		await user.click(screen.getByRole("button", { name: /nudge someone/i }));
+		await user.click(await screen.findByText("Abdul-Rasheed Bustamam"));
+		await user.click(screen.getByRole("checkbox", { name: /contacted/i }));
+		expect(calls).toEqual(["d:manual"]);
 	});
 });

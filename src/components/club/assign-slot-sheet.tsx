@@ -2,6 +2,12 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
+	PICKER_SHEET_CLASS,
+	PickerHistory,
+	pickerNameClass,
+	reviveRecency,
+} from "#/components/club/member-picker-parts";
+import {
 	PersonPicker,
 	type PickerPerson,
 } from "#/components/club/person-picker";
@@ -19,7 +25,6 @@ import { showWriteError } from "#/components/write-error-toast";
 import { useOnlineStatus } from "#/hooks/use-online-status";
 import {
 	buildPickerRows,
-	formatLastServed,
 	type PickerRow,
 	pickerTier,
 	resolveAssignAction,
@@ -120,14 +125,9 @@ export function AssignSlotSheet({
 		allowGuests &&
 		(!offlineMinutes || (online && offlineMinutes.pendingCount === 0));
 	// Revive the ISO recency for the role being assigned into Dates for the rows.
-	const lastServedAt: Record<string, Date> = {};
-	if (slot) {
-		for (const [memberId, iso] of Object.entries(
-			roleRecency[slot.roleDefinitionId] ?? {},
-		)) {
-			lastServedAt[memberId] = new Date(iso);
-		}
-	}
+	const lastServedAt = slot
+		? reviveRecency(roleRecency[slot.roleDefinitionId])
+		: {};
 	const rows = buildPickerRows(
 		roster,
 		roleByMemberId,
@@ -282,7 +282,7 @@ export function AssignSlotSheet({
 
 	return (
 		<Sheet open={slot !== null} onOpenChange={onOpenChange}>
-			<SheetContent side="bottom" className="max-h-[90svh] overflow-y-auto">
+			<SheetContent side="bottom" className={PICKER_SHEET_CLASS}>
 				<SheetHeader>
 					<SheetTitle>
 						{isReassign ? "Reassign" : "Assign"} {slot?.label ?? "role"}
@@ -315,22 +315,12 @@ export function AssignSlotSheet({
 									? void assignGuest({ guestId: person.id })
 									: void pick(person.id)
 							}
-							// Only the NAME recedes for a Not-available member (#377). Dimming
-							// the whole row would drag the muted sub-line and the amber "Never
-							// done this role" hint below WCAG AA; the "Not available" badge
-							// carries the semantic signal.
 							nameClassName={(person) =>
-								person.row?.unavailable ? "text-muted-foreground" : undefined
+								person.row ? pickerNameClass(person.row) : undefined
 							}
 							renderSubline={(person) =>
-								person.kind === "guest" ? null : person.row.lastServedAt ? (
-									<span className="text-muted-foreground text-xs">
-										Last: {formatLastServed(person.row.lastServedAt)}
-									</span>
-								) : (
-									<span className="font-semibold text-warning-foreground text-xs">
-										Never done this role
-									</span>
+								person.kind === "guest" ? null : (
+									<PickerHistory row={person.row} />
 								)
 							}
 							renderMeta={(person) =>
