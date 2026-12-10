@@ -228,8 +228,9 @@ export interface MeetingAgendaProps {
 	slotExtra?: (slot: AgendaSlot) => ReactNode;
 	/**
 	 * Slot ids whose holder is in that role for the first time here (#1679).
-	 * Officer-only: the route passes it for an officer outside preview, and the
-	 * marker re-checks `viewer.canManage`, so a plain member, a guest or a
+	 * For an officer outside preview or this meeting's Toastmaster (#1686): the
+	 * route passes it for them only, and the marker re-checks `viewer.canAssign`
+	 * (an officer or the Toastmaster), so a plain member, a guest or a
 	 * signed-out viewer never sees it even if a caller passes it by mistake.
 	 */
 	firstTimeSlotIds?: ReadonlySet<string>;
@@ -683,7 +684,7 @@ export function MeetingAgenda({
 															{isMine ? (
 																<span className="text-primary"> (you)</span>
 															) : null}
-															{viewer.canManage &&
+															{viewer.canAssign &&
 															firstTimeSlotIds?.has(slot.id) ? (
 																<span
 																	data-testid="first-time-marker"

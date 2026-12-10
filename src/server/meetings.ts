@@ -309,9 +309,13 @@ async function loadMeetingDetail(
 	// The roll-aware list is for active members only: the roll is members-only,
 	// while `answeredRungs` below is public and carries the plan.
 	let viewerIsMember = canManage;
+	// The viewer's member row in this club when they are NOT an officer (null
+	// for an officer), for the Toastmaster's first-time list below (#1686).
+	let nonOfficerMemberId: string | null = null;
 	if (!viewerIsMember && currentUserId) {
 		const membership = await getActiveMembership(currentUserId, meeting.clubId);
 		viewerIsMember = membership !== null;
+		nonOfficerMemberId = membership?.id ?? null;
 	}
 	const unavailableMembers = viewerIsMember
 		? await listUnavailableWithNames(db, meetingId)
@@ -661,9 +665,15 @@ async function loadMeetingDetail(
 		pairedRoleDefinitionIds,
 		coverRequests,
 		speechIntroductions,
-		// The officer's "first time in a role" list (#1481, #1679). Null for every
-		// other viewer: it names a person's inexperience and carries their phone.
-		firstTimeRoleHolders: await firstTimeRoleHoldersFor(meetingId, canManage),
+		// The "first time in a role" list (#1481, #1679, #1686): who gets it, and
+		// how, is `firstTimeRoleHoldersFor`'s policy. Null for everyone else: it
+		// names a person's inexperience.
+		firstTimeRoleHolders: await firstTimeRoleHoldersFor(
+			meetingId,
+			canManage,
+			nonOfficerMemberId,
+			slots,
+		),
 	};
 }
 

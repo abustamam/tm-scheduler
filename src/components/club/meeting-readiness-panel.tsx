@@ -170,19 +170,24 @@ function FirstTimeRoleRow({
  * route gates it with `canSeeMeetingReadiness` / `showsMeetingReadiness`.
  */
 /**
- * Who the viewer may see in the first-time list (#1679): nobody unless they are
- * an officer outside preview, and never themselves ("an officer never sees an
- * entry about themself"). The ONE place that rule lives; the panel and the
- * roles-list marker both read it, and `first-time-route-wiring.guard.test.ts`
- * pins that the route goes through it.
+ * Who the viewer may see in the first-time list (#1679, #1686): an officer
+ * outside preview, or this meeting's Toastmaster; never an entry about
+ * themselves. The Toastmaster's rows carry no phone, so their
+ * "Note to" action is copy-only. The server already strips the phone for a
+ * non-officer Toastmaster; the strip here covers an officer who is the
+ * Toastmaster previewing as a member, whose payload still has it. The ONE
+ * place that rule lives; the panel and the roles-list marker both read it, and
+ * `first-time-route-wiring.guard.test.ts` pins that the route goes through it.
  */
 export function visibleFirstTimeHolders(
 	holders: FirstTimeRoleHolder[] | null,
 	isOfficer: boolean,
 	viewerMemberId: string | null,
+	isTmod = false,
 ): FirstTimeRoleHolder[] {
-	if (!isOfficer || !holders) return [];
-	return holders.filter((h) => h.memberId !== viewerMemberId);
+	if (!holders || !(isOfficer || isTmod)) return [];
+	const others = holders.filter((h) => h.memberId !== viewerMemberId);
+	return isOfficer ? others : others.map((h) => ({ ...h, phone: null }));
 }
 
 /** The slots the roles list marks "1st time": `undefined` unless an officer. */
@@ -194,6 +199,21 @@ export function firstTimeSlotIdsFor(
 	return isOfficer
 		? new Set(
 				visibleFirstTimeHolders(holders, isOfficer, viewerMemberId).flatMap(
+					(h) => h.slotIds,
+				),
+			)
+		: undefined;
+}
+
+/** The same marker for this meeting's Toastmaster (#1686): `undefined` unless one. */
+export function firstTimeSlotIdsForTmod(
+	holders: FirstTimeRoleHolder[] | null,
+	isTmod: boolean,
+	viewerMemberId: string | null,
+): Set<string> | undefined {
+	return isTmod
+		? new Set(
+				visibleFirstTimeHolders(holders, false, viewerMemberId, true).flatMap(
 					(h) => h.slotIds,
 				),
 			)
@@ -215,12 +235,15 @@ export function MeetingReadinessPanel({
 	/** The club's zone, for the "dropped it Tue 9:14pm" note. */
 	timezone: string;
 	/** The first-time list's inputs (#1481, #1679). The payload carries
-	 *  `holders` for officers only, and this component re-checks who is looking. */
+	 *  `holders` for officers and this meeting's Toastmaster, and this
+	 *  component re-checks who is looking. */
 	firstTime?: {
 		holders: FirstTimeRoleHolder[] | null;
-		/** An admin outside preview: the only viewer the list is for. The panel
-		 *  also opens for the Toastmaster, who must not see it. */
+		/** An admin outside preview: sees contact fields on the list. */
 		isOfficer: boolean;
+		/** This meeting's Toastmaster (#1686): sees the list too, copy-only and
+		 *  without their own entry. Optional, defaults to false (fail closed). */
+		isTmod?: boolean;
 		/** The viewer's own member id; an officer who IS the first-timer does not
 		 *  see the note about themselves. */
 		viewerMemberId: string | null;
@@ -233,6 +256,7 @@ export function MeetingReadinessPanel({
 				firstTime.holders,
 				firstTime.isOfficer,
 				firstTime.viewerMemberId,
+				firstTime.isTmod ?? false,
 			)
 		: [];
 	const firstTimeNote =

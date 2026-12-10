@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { user } from "#/db/auth-schema";
 import {
 	clubs,
 	guests,
@@ -21,6 +22,7 @@ import {
 	hasTestDb,
 	type SeededClub,
 	seedClub,
+	setMemberPhone,
 	testDb,
 	withGuestPerson,
 } from "#/test/db";
@@ -304,10 +306,25 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 			]);
 		});
 
-		// protects=a member, and a signed-out reader, get null (the field names a person's inexperience and carries a phone); fails_when=the canManage gate is dropped; no_claim=that the Toastmaster themselves is denied other fields
-		it("a member, a Toastmaster who is not an officer, and a signed-out reader get null", async () => {
-			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
-			sessionUserId = seeded.memberUserId; // the first-timer, not an officer
+		// protects=a plain member (who holds no Toastmaster slot) and a signed-out reader get null; fails_when=the field is filled for anyone who is neither an officer nor the Toastmaster; no_claim=the Toastmaster branch (below)
+		it("a plain member and a signed-out reader get null", async () => {
+			// The member holds a NON-Toastmaster role; the admin is the Toastmaster.
+			const timer = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: seeded.clubId,
+					name: "Timer",
+					key: "timer",
+					category: "functionary",
+				})
+				.returning({ id: roleDefinitions.id });
+			await holdTm(
+				seeded.meetingId,
+				{ memberId: seeded.memberId },
+				timer[0].id,
+			);
+			await holdTm(seeded.meetingId, { memberId: seeded.adminMemberId });
+			sessionUserId = seeded.memberUserId;
 			expect(
 				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
 			).toBeNull();
@@ -315,6 +332,106 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 			expect(
 				(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
 			).toBeNull();
+		});
+
+		describe("this meeting's Toastmaster, not an officer (#1686)", () => {
+			/** The admin holds a role (with a phone); the plain member is the Toastmaster. */
+			async function seedTmodWithAFirstTimer() {
+				const [spk] = await testDb
+					.insert(roleDefinitions)
+					.values({
+						clubId: seeded.clubId,
+						name: "Speaker",
+						key: "speaker",
+						category: "speaker",
+						isSpeakerRole: true,
+					})
+					.returning({ id: roleDefinitions.id });
+				await setMemberPhone(seeded.adminMemberId, "+15555550199");
+				await holdTm(seeded.meetingId, { memberId: seeded.memberId });
+				await holdTm(
+					seeded.meetingId,
+					{ memberId: seeded.adminMemberId },
+					spk.id,
+				);
+			}
+
+			// protects=a non-officer Toastmaster gets every entry except their own, with no phone anywhere in the serialized payload; fails_when=the self-filter or the phone strip is dropped, or the Toastmaster gate stays closed; no_claim=the rendering (panel test)
+			it("gets every entry except their own, with no contact field", async () => {
+				await seedTmodWithAFirstTimer();
+				sessionUserId = seeded.memberUserId;
+				const got = (await getMeeting({ data: seeded.meetingId }))
+					.firstTimeRoleHolders;
+				expect(got?.map((h) => h.memberId)).toEqual([seeded.adminMemberId]);
+				expect(got?.every((h) => h.phone === null)).toBe(true);
+				expect(JSON.stringify(got)).not.toContain("5555550199");
+			});
+
+			// protects=an officer who IS this meeting's Toastmaster gets the officer view from the server: phones kept, and the server does not drop their own entry (the client does, #1679); fails_when=the officer branch is replaced by the Toastmaster strip or the self-filter; no_claim=the client-side self-exclusion (panel test)
+			it("an officer who is this meeting's Toastmaster keeps the phone", async () => {
+				const [spk] = await testDb
+					.insert(roleDefinitions)
+					.values({
+						clubId: seeded.clubId,
+						name: "Speaker",
+						key: "speaker",
+						category: "speaker",
+						isSpeakerRole: true,
+					})
+					.returning({ id: roleDefinitions.id });
+				await setMemberPhone(seeded.memberId, "+15555550177");
+				await setMemberPhone(seeded.adminMemberId, "+15555550199");
+				// The signed-in officer is the Toastmaster; the member holds Speaker.
+				await holdTm(seeded.meetingId, { memberId: seeded.adminMemberId });
+				await holdTm(seeded.meetingId, { memberId: seeded.memberId }, spk.id);
+				sessionUserId = seeded.adminUserId;
+				const got = (await getMeeting({ data: seeded.meetingId }))
+					.firstTimeRoleHolders;
+				expect(got?.find((h) => h.memberId === seeded.memberId)?.phone).toBe(
+					"+15555550177",
+				);
+				// Server-side the officer's own entry stays; the client drops it.
+				expect(got?.map((h) => h.memberId).sort()).toEqual(
+					[seeded.adminMemberId, seeded.memberId].sort(),
+				);
+			});
+
+			// protects=a signed-in user with no membership in the club (a guest) gets null even though a first-timer exists; fails_when=the gate opens for a non-member; no_claim=signed-out readers (above)
+			it("a signed-in non-member gets null", async () => {
+				await seedTmodWithAFirstTimer();
+				const strangerId = randomUUID();
+				await testDb.insert(user).values({
+					id: strangerId,
+					name: "Stranger",
+					email: `stranger-${strangerId}@example.test`,
+					emailVerified: true,
+				});
+				try {
+					sessionUserId = strangerId;
+					expect(
+						(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
+					).toBeNull();
+				} finally {
+					sessionUserId = null;
+					await testDb.delete(user).where(eq(user.id, strangerId));
+				}
+			});
+
+			// protects=a member who held the Toastmaster slot at an EARLIER meeting, not this one, gets null; fails_when=the gate reads any Toastmaster slot instead of this meeting's; no_claim=nothing else
+			it("a Toastmaster of an earlier meeting only gets null", async () => {
+				await seedTmodWithAFirstTimer();
+				// Swap: this meeting's Toastmaster is the admin; the member held it before.
+				await testDb
+					.update(roleSlots)
+					.set({ assignedMemberId: seeded.adminMemberId })
+					.where(eq(roleSlots.meetingId, seeded.meetingId));
+				const earlier = await addMeeting(-1);
+				await holdTm(earlier, { memberId: seeded.memberId });
+				sessionUserId = seeded.memberUserId;
+				expect(
+					(await getMeeting({ data: seeded.meetingId })).firstTimeRoleHolders,
+				).toBeNull();
+			});
 		});
 
 		// protects=the public loader (print, present and public reads call loadMeetingDetail(id, null)) carries no first-time data even for an eligible club, signed in as an officer or not; fails_when=the query runs for non-managers or the field is filled on the public path; no_claim=the officer path (above)
@@ -487,9 +604,11 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 				"./first-time-toastmaster-logic"
 			);
 			await holdTm(seeded.meetingId, { memberId: seeded.memberId });
-			expect(await firstTimeRoleHoldersFor(seeded.meetingId, false)).toBeNull();
 			expect(
-				await firstTimeRoleHoldersFor(seeded.meetingId, true),
+				await firstTimeRoleHoldersFor(seeded.meetingId, false, null, []),
+			).toBeNull();
+			expect(
+				await firstTimeRoleHoldersFor(seeded.meetingId, true, null, []),
 			).toHaveLength(1);
 		});
 	});

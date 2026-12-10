@@ -10,6 +10,7 @@ import type {
 import { renderUnderMemoryRouter } from "#/test/router-harness";
 import {
 	firstTimeSlotIdsFor,
+	firstTimeSlotIdsForTmod,
 	MeetingReadinessPanel,
 	visibleFirstTimeHolders,
 } from "./meeting-readiness-panel";
@@ -364,6 +365,7 @@ describe("first-time Toastmaster note (#1481)", () => {
 		over: {
 			holders?: (typeof note)[] | null;
 			isOfficer?: boolean;
+			isTmod?: boolean;
 			viewerMemberId?: string | null;
 		} = {},
 	) {
@@ -422,6 +424,29 @@ describe("first-time Toastmaster note (#1481)", () => {
 		expect(screen.queryByTestId("first-time-roles-note")).toBeNull();
 		cleanup();
 		await renderWith(notReady, { holders: null });
+		expect(screen.queryByTestId("first-time-roles-note")).toBeNull();
+	});
+
+	// protects=this meeting's Toastmaster (not an officer) sees copy-only rows even if a phone is in the payload, and no WhatsApp link renders; fails_when=the phone is not stripped for the Toastmaster or the Toastmaster gate is closed; no_claim=the server strip (integration test)
+	it("the Toastmaster sees a copy-only row with no WhatsApp link", async () => {
+		await renderWith(notReady, {
+			holders: [{ ...timer, phone: "+15555550122" }],
+			isOfficer: false,
+			isTmod: true,
+		});
+		expect(screen.getAllByTestId("first-time-role-row")).toHaveLength(1);
+		expect(screen.getByRole("button", { name: "Note to Sam" })).toBeTruthy();
+		expect(screen.queryByRole("link", { name: "Note to Sam" })).toBeNull();
+	});
+
+	// protects=the Toastmaster never sees an entry about themself; fails_when=the self-exclusion is skipped on the Toastmaster branch; no_claim=the server filter
+	it("the Toastmaster does not see themself", async () => {
+		await renderWith(notReady, {
+			holders: [timer],
+			isOfficer: false,
+			isTmod: true,
+			viewerMemberId: "m-sam",
+		});
 		expect(screen.queryByTestId("first-time-roles-note")).toBeNull();
 	});
 
@@ -520,6 +545,20 @@ describe("first-time visibility rule (#1679)", () => {
 		expect(firstTimeSlotIdsFor(holders, true, "me")).toEqual(
 			new Set(["s1", "s2"]),
 		);
+	});
+
+	// protects=the Toastmaster branch is copy-only and self-free, and an officer keeps the phone; fails_when=the phone strip, the self-exclusion or the isTmod gate is dropped; no_claim=the route's use of it
+	it("shows the Toastmaster everyone but themself, without a phone", () => {
+		const withPhone = holders.map((x) => ({ ...x, phone: "+15555550122" }));
+		const got = visibleFirstTimeHolders(withPhone, false, "me", true);
+		expect(got.map((x) => [x.memberId, x.phone])).toEqual([["sam", null]]);
+		expect(
+			visibleFirstTimeHolders(withPhone, true, "me", true).map((x) => x.phone),
+		).toEqual(["+15555550122"]);
+		expect(firstTimeSlotIdsForTmod(withPhone, true, "me")).toEqual(
+			new Set(["s1", "s2"]),
+		);
+		expect(firstTimeSlotIdsForTmod(withPhone, false, "me")).toBeUndefined();
 	});
 
 	it("shows a non-officer (member, or an admin previewing as one) nothing", () => {
