@@ -14,7 +14,9 @@
  * slot lock's order (`asc` to `desc`) leaves this test green, and no other
  * speech, slots, cover or link-saved suite fails on it either. Likewise
  * weakening the meeting lock alone (`no key update` to `key share`) leaves it
- * green. Not measured: whether it fails with both removed together.
+ * green. Both removed together (`asc` to `desc` AND `no key update` to
+ * `key share`, one `bun run mutate` call): KILLED, so the test bites only on the
+ * pair, and each guard alone is redundant behind the other.
  *
  * Speaker slots L < H (by id), the speech on H (held by its owner), L open.
  * The interleave is forced:

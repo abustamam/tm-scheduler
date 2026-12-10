@@ -35,6 +35,7 @@ vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
 const { attachSpeechToOpenSlot, SPEECH_ON_COMPLETED_MEETING_MESSAGE } =
 	await import("./speeches-logic");
+const { SLOT_CHANGED_RELOAD_MESSAGE } = await import("./slots-logic");
 
 describe.skipIf(!hasTestDb)(
 	"reschedule a saved speech vs a source-meeting restore (#1715)",
@@ -122,12 +123,14 @@ describe.skipIf(!hasTestDb)(
 				assignedMemberId: seed.memberId,
 				speechId: sp.id,
 			});
-			const targetSlot = await slot(await meeting("scheduled"));
+			const targetMeeting = await meeting("scheduled");
+			const targetSlot = await slot(targetMeeting);
 			return {
 				speechId: sp.id,
 				sourceMeeting,
 				sourceSlot,
 				targetSlot,
+				targetMeeting,
 			};
 		}
 
@@ -176,6 +179,97 @@ describe.skipIf(!hasTestDb)(
 			await attach(s.speechId, s.targetSlot);
 			expect(await slotSpeechId(s.sourceSlot)).toBeNull();
 			expect(await slotSpeechId(s.targetSlot)).toBe(s.speechId);
+		});
+
+		it("a restore ALONE of the cancelled source commits first: the reschedule refuses with the reload message and the source keeps its speech", async () => {
+			// protects=a restore that races a reschedule is never answered by
+			//   emptying the restored meeting's speaker slot (the #1715 harm: the
+			//   meeting is live again with its speaker slot silently emptied)
+			// fails_when=the status-changed check on a source is removed: the
+			//   reschedule re-reads the source as scheduled, moves the speech off it
+			//   and resolves "attached"
+			// no_claim=an uncontended move off a scheduled source (unchanged,
+			//   not refused); the restore is the real meeting row lock + status
+			//   UPDATE replayed in a held transaction
+			const s = await seedScenario();
+			const restored = await openBlockingTx(async (tx) => {
+				await lockMeetingForSlotEdit(tx, s.sourceMeeting);
+				await tx
+					.update(meetings)
+					.set({ status: "scheduled" })
+					.where(eq(meetings.id, s.sourceMeeting));
+			});
+			const attaching = attach(s.speechId, s.targetSlot).then(
+				() => "attached",
+				(e: Error) => e.message,
+			);
+			await waitForLockWait("meetings", restored.pid);
+			await restored.commit();
+			expect(await attaching).toBe(SLOT_CHANGED_RELOAD_MESSAGE);
+			expect(await slotSpeechId(s.sourceSlot)).toBe(s.speechId);
+			expect(await slotSpeechId(s.targetSlot)).toBeNull();
+		});
+
+		it("the target meeting is cancelled while the reschedule waits: it refuses on the locked row and writes nothing", async () => {
+			// protects=a speech is never put onto a meeting that was cancelled
+			//   after this call read it as scheduled
+			// fails_when=the re-assert on the locked target row is removed: the
+			//   stale scheduled snapshot passes and the speech lands on the
+			//   cancelled meeting
+			// no_claim=the target's status at call time (the top-of-function read)
+			const s = await seedScenario();
+			const cancelling = await openBlockingTx(async (tx) => {
+				await lockMeetingForSlotEdit(tx, s.targetMeeting);
+				await tx
+					.update(meetings)
+					.set({ status: "cancelled" })
+					.where(eq(meetings.id, s.targetMeeting));
+			});
+			const attaching = attach(s.speechId, s.targetSlot).then(
+				() => "attached",
+				(e: Error) => e.message,
+			);
+			await waitForLockWait("meetings", cancelling.pid);
+			await cancelling.commit();
+			expect(await attaching).toBe("That meeting is cancelled.");
+			expect(await slotSpeechId(s.sourceSlot)).toBe(s.speechId);
+			expect(await slotSpeechId(s.targetSlot)).toBeNull();
+		});
+
+		it("the speech moves to a meeting this did not lock while it waits: it refuses with the reload message and writes nothing", async () => {
+			// protects=a source slot on a meeting outside the lock set is never
+			//   unlinked on a status nobody protected
+			// fails_when=the sources check that compares a source meeting's pre-lock
+			//   status with its locked one is removed: a source on a meeting with no
+			//   pre-lock status is unlinked and the speech lands on the target. (It is
+			//   the same check as the restore case; there is no separate
+			//   unlocked-meeting branch, it would be shadowed by this one.)
+			// no_claim=which of the two causes fired, only that the call refuses with
+			//   the reload message; the interleave is forced by holding the original
+			//   source's meeting row while the speech is moved off it in that same
+			//   transaction
+			const s = await seedScenario();
+			const thirdSlot = await slot(await meeting("scheduled"));
+			const moving = await openBlockingTx(async (tx) => {
+				await lockMeetingForSlotEdit(tx, s.sourceMeeting);
+				await tx
+					.update(roleSlots)
+					.set({ speechId: null })
+					.where(eq(roleSlots.id, s.sourceSlot));
+				await tx
+					.update(roleSlots)
+					.set({ speechId: s.speechId })
+					.where(eq(roleSlots.id, thirdSlot));
+			});
+			const attaching = attach(s.speechId, s.targetSlot).then(
+				() => "attached",
+				(e: Error) => e.message,
+			);
+			await waitForLockWait("meetings", moving.pid);
+			await moving.commit();
+			expect(await attaching).toBe(SLOT_CHANGED_RELOAD_MESSAGE);
+			expect(await slotSpeechId(thirdSlot)).toBe(s.speechId);
+			expect(await slotSpeechId(s.targetSlot)).toBeNull();
 		});
 	},
 );
