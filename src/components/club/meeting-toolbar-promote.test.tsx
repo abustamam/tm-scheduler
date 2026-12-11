@@ -81,9 +81,9 @@ describe("Promote on the meeting toolbar (#931)", () => {
 				data: { meetingId: DB_ID },
 			}),
 		);
-		// The drafted WhatsApp message is on screen, headline first.
+		// The drafted group message is on screen, headline first.
 		const draft = (await screen.findByLabelText(
-			"WhatsApp message",
+			"Group message",
 		)) as HTMLTextAreaElement;
 		expect(draft.value).toMatch(
 			/^\*You're invited to Toastmasters: Downtown Speakers/,

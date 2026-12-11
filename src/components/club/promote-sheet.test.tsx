@@ -86,7 +86,7 @@ describe("the WhatsApp draft", () => {
 
 	it("a one-time edit is what gets copied", async () => {
 		const user = await renderDrafts();
-		const box = screen.getByLabelText("WhatsApp message");
+		const box = screen.getByLabelText("Group message");
 		await user.clear(box);
 		await user.type(box, "Custom hello");
 		await user.click(screen.getByRole("button", { name: /^copy$/i }));
@@ -207,7 +207,7 @@ describe("template warnings", () => {
 			"{hots}",
 		);
 		expect(
-			(screen.getByLabelText("WhatsApp message") as HTMLTextAreaElement).value,
+			(screen.getByLabelText("Group message") as HTMLTextAreaElement).value,
 		).toContain("RSVP to {hots}");
 	});
 });
@@ -260,7 +260,7 @@ describe("the sheet's meeting picker (#1537)", () => {
 		await renderUnderMemoryRouter(
 			<PromoteSheet open onOpenChange={() => {}} clubId="c1" />,
 		);
-		await screen.findByLabelText("WhatsApp message");
+		await screen.findByLabelText("Group message");
 		expect(screen.queryByLabelText("Meeting")).toBeNull();
 	});
 });

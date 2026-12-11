@@ -39,7 +39,7 @@ import {
 } from "#/lib/promo-template";
 
 export const CHANNEL_LABEL: Record<PromoChannel, string> = {
-	whatsapp: "WhatsApp",
+	whatsapp: "Message",
 	email: "Email",
 	flyer: "Flyer",
 };

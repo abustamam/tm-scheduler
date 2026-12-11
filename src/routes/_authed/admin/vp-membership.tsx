@@ -24,6 +24,7 @@ import {
 import { MemberAvatar } from "#/components/club/member-avatar";
 import { NudgeButtons } from "#/components/club/nudge-buttons";
 import { PageContainer } from "#/components/page-container";
+import { SmsPhoneLink } from "#/components/sms-phone-link";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -864,7 +865,10 @@ function GuestRow({
 						// them read as one smudged block on a narrow card.
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
 							{hasPhone ? (
-								<WhatsAppPhoneLink phone={guest.phone} name={guest.name} />
+								<span className="inline-flex items-center gap-1.5">
+									<WhatsAppPhoneLink phone={guest.phone} name={guest.name} />
+									<SmsPhoneLink phone={guest.phone} name={guest.name} />
+								</span>
 							) : null}
 							{email ? (
 								// The separator is BOUND to the email, not a sibling of it. As

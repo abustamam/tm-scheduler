@@ -36,7 +36,7 @@ export const getLineupBlastTool: McpToolDefinition = {
 			"Draft a meeting's lineup message: the filled roles in agenda order, " +
 			"marked confirmed or claimed (awaiting confirmation), then one line " +
 			"naming every open role, with a link to the " +
-			"public meeting page. Returns plain text (for WhatsApp) and HTML (for " +
+			"public meeting page. Returns plain text (for a group chat or text blast) and HTML (for " +
 			"email). Read-only: nothing is sent; a person copies and sends it. A " +
 			"cancelled meeting has no lineup and is refused as LOCKED; " +
 			"cancel_meeting returns that meeting's cancellation notice instead.",

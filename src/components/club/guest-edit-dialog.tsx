@@ -406,8 +406,8 @@ export function GuestEditDialog({
 							id={`guest-preferred-hint-${guest.id}`}
 							className="text-xs text-muted-foreground"
 						>
-							Used to greet them in WhatsApp and email drafts. Leave blank to
-							use their first name.
+							Used to greet them in message and email drafts. Leave blank to use
+							their first name.
 						</p>
 					</div>
 					<div className="space-y-2">

@@ -2,7 +2,8 @@
 //
 // The member page and a member's preferred contact method (#1093): the contact
 // row leads with the EFFECTIVE preference's link and a "Preferred" badge, a
-// `tel:`/`sms:` link exists only while that method is the effective preference,
+// `tel:` link exists only while Call is the effective preference, an `sms:`
+// link exists unless WhatsApp is (#1758),
 // and the edit dialog sends the field only when it changed and never for a
 // member who has signed in.
 //
@@ -124,13 +125,44 @@ function contactLinks(): HTMLAnchorElement[] {
 }
 
 describe("member page contact row (#1093)", () => {
-	it("with no preference: email then WhatsApp, no badge, no tel/sms", async () => {
+	// protects=with no preference the row reads email, SMS, WhatsApp, with no badge and no tel:; fails_when=SMS is gated on being preferred again, or sorts after WhatsApp; no_claim=the preferred layouts (tests below)
+	it("with no preference: email, SMS then WhatsApp, no badge, no tel", async () => {
 		await renderRoute();
 		const hrefs = contactLinks().map((a) => a.getAttribute("href") ?? "");
 		expect(hrefs[0]).toMatch(/^mailto:/);
-		expect(hrefs[1]).toContain("whatsapp");
-		expect(hrefs.some((h) => /^(tel|sms):/.test(h))).toBe(false);
+		expect(hrefs[1]).toBe("sms:+14155552671");
+		expect(hrefs[2]).toContain("whatsapp");
+		expect(hrefs.some((h) => h.startsWith("tel:"))).toBe(false);
 		expect(screen.queryByText("Preferred")).toBeNull();
+		const sms = document.querySelector('[data-slot="sms-phone"]');
+		expect(sms).toBeTruthy();
+		expect(sms?.closest("[data-testid=preferred-contact]")).toBeNull();
+	});
+
+	// protects=email- and call-preferred members still get a non-preferred SMS link, and a WhatsApp-preferred member gets none; fails_when=the `preferred !== "whatsapp"` gate is dropped or inverted; no_claim=the order for these (email/call cases below)
+	it("shows an sms-phone link for preference null, email and call, never for whatsapp", async () => {
+		for (const [pref, expected] of [
+			[null, 1],
+			["email", 1],
+			["call", 1],
+			["whatsapp", 0],
+		] as const) {
+			await renderRoute({ preferredContact: pref });
+			expect(
+				document.querySelectorAll('[data-slot="sms-phone"]'),
+				String(pref),
+			).toHaveLength(expected);
+			cleanup();
+		}
+	});
+
+	// protects=an SMS-preferred member's sms-phone link sits inside the preferred wrapper with the badge, and is not repeated; fails_when=the non-preferred SMS renders too (duplicate) or the preferred one loses its wrapper; no_claim=none beyond protects
+	it("keeps the SMS link inside the preferred wrapper, once, when SMS is preferred", async () => {
+		await renderRoute({ preferredContact: "sms" });
+		const slots = document.querySelectorAll('[data-slot="sms-phone"]');
+		expect(slots).toHaveLength(1);
+		expect(slots[0]?.closest("[data-testid=preferred-contact]")).toBeTruthy();
+		expect(screen.getByText("Preferred")).toBeTruthy();
 	});
 
 	it("leads with an sms: link and the badge when SMS is preferred", async () => {
@@ -151,7 +183,8 @@ describe("member page contact row (#1093)", () => {
 		await renderRoute({ preferredContact: "call" });
 		const hrefs = contactLinks().map((a) => a.getAttribute("href") ?? "");
 		expect(hrefs[0]).toBe("tel:+14155552671");
-		expect(hrefs.some((h) => h.startsWith("sms:"))).toBe(false);
+		expect(hrefs[1]).toMatch(/^mailto:/);
+		expect(hrefs[2]).toBe("sms:+14155552671");
 	});
 
 	it("moves WhatsApp first, once, when it is preferred", async () => {
@@ -165,9 +198,10 @@ describe("member page contact row (#1093)", () => {
 	it("moves email first, once, when it is preferred", async () => {
 		await renderRoute({ preferredContact: "email" });
 		const hrefs = contactLinks().map((a) => a.getAttribute("href") ?? "");
-		expect(hrefs).toHaveLength(2);
+		expect(hrefs).toHaveLength(3);
 		expect(hrefs[0]).toMatch(/^mailto:/);
-		expect(hrefs[1]).toContain("whatsapp");
+		expect(hrefs[1]).toBe("sms:+14155552671");
+		expect(hrefs[2]).toContain("whatsapp");
 	});
 });
 

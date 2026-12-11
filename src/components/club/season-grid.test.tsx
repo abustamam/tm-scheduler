@@ -891,6 +891,18 @@ describe("SeasonGrid contact column", () => {
 		expect(link.getAttribute("title")).toBe("Message Carla Nguyen on WhatsApp");
 	});
 
+	// protects=a member's phone cell carries an sms: link beside the WhatsApp number, and Dev's empty cell none; fails_when=the SmsPhoneLink is dropped or renders for a missing number; no_claim=the roster's WhatsApp-preferred gate (the grid has no preference data)
+	it("offers an SMS link beside the WhatsApp number (#1758)", async () => {
+		await renderContactGrid();
+		const sms = rowFor(/Carla Nguyen/).getByRole("link", {
+			name: "Text Carla Nguyen by SMS",
+		});
+		expect(sms.getAttribute("href")).toBe("sms:+14155552671");
+		expect(
+			rowFor(/Dev Patel/).queryByRole("link", { name: /by SMS/ }),
+		).toBeNull();
+	});
+
 	it("shows the em-dash fallback for a member with no number", async () => {
 		await renderContactGrid();
 		const row = rowFor(/Dev Patel/);

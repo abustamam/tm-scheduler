@@ -168,7 +168,7 @@ export function LineupBlastSheet({
 									size="sm"
 									onClick={() => copyText(blast.text, "Lineup")}
 								>
-									<Copy className="size-4" aria-hidden /> Copy for WhatsApp
+									<Copy className="size-4" aria-hidden /> Copy as text
 								</Button>
 								<Button
 									type="button"

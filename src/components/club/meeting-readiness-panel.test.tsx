@@ -408,11 +408,36 @@ describe("first-time Toastmaster note (#1481)", () => {
 		await renderWith(notReady, {
 			holders: [{ ...note, phone: "+15555550122" }],
 		});
-		const link = screen.getByRole("link", { name: "Note to Pat" });
+		const link = screen.getByRole("link", { name: "WhatsApp Pat" });
 		expect(link.getAttribute("href")).toContain("15555550122");
 		expect(decodeURIComponent(link.getAttribute("href") ?? "")).toContain(
 			"/me/script",
 		);
+	});
+
+	// protects=a holder with a phone gets a "Text Pat" sms: link carrying the draft, BEFORE the WhatsApp link in DOM order; fails_when=the SMS button is missing, lacks the body, or follows WhatsApp; no_claim=the holder's stated preference (the panel does not load it, so both always show)
+	it("with a phone a Text button precedes the WhatsApp button", async () => {
+		await renderWith(notReady, {
+			holders: [{ ...note, phone: "+15555550122" }],
+		});
+		const sms = screen.getByRole("link", { name: "Text Pat" });
+		const wa = screen.getByRole("link", { name: "WhatsApp Pat" });
+		const href = sms.getAttribute("href") ?? "";
+		expect(href.startsWith("sms:")).toBe(true);
+		expect(href).toContain("15555550122");
+		expect(decodeURIComponent(href)).toContain("/me/script");
+		expect(
+			sms.compareDocumentPosition(wa) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
+	// protects=a holder whose phone has no digits gets only the copy button, no Text link; fails_when=the no-phone fallback grows an sms: link or loses the copy button; no_claim=none beyond protects
+	it("a digit-less phone keeps the single copy button", async () => {
+		await renderWith(notReady, {
+			holders: [{ ...note, phone: "ask at church" }],
+		});
+		expect(screen.queryByRole("link", { name: "Text Pat" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Note to Pat" })).toBeTruthy();
 	});
 
 	// protects=an officer who IS the first-timer, a non-officer viewer (the Toastmaster the panel also opens for) and a null prop see no row; fails_when=any of the three gates is dropped; no_claim=who the route opens the panel for (the wiring guard)

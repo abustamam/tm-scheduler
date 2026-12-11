@@ -3,6 +3,7 @@ import {
 	Circle,
 	CircleCheck,
 	MessageCircle,
+	MessageSquareText,
 	Presentation,
 	Share2,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import { buildCoverCall, coverLink } from "#/lib/cover";
 import type { MeetingReadiness, ReadinessGap } from "#/lib/meeting-readiness";
 import { buildNudge, toastmasterScriptUrl } from "#/lib/nudge";
 import { detectPlatform } from "#/lib/platform";
+import { isIos, smsHref } from "#/lib/preferred-contact";
 import { roleGuideHref } from "#/lib/role-duties";
 import type { FirstTimeRoleHolder } from "#/server/first-time-toastmaster-logic";
 
@@ -89,6 +91,8 @@ function FirstTimeRoleRow({
 	useEffect(() => setMounted(true), []);
 	const origin = mounted ? window.location.origin : "";
 	const platform = mounted ? detectPlatform(navigator) : "mobile";
+	// iOS needs its own `sms:` body separator, as in `NudgeButtons`.
+	const ios = mounted && isIos(navigator);
 	const guidePath = roleGuideHref(
 		{ roleName: holder.roleName, roleKey: holder.roleKey },
 		{ clubId, meetingId },
@@ -114,6 +118,7 @@ function FirstTimeRoleRow({
 				guideUrl: guidePath ? `${origin}${guidePath}` : null,
 				platform,
 			});
+	const smsUrl = smsHref(holder.phone, ios ? "ios" : platform, draft.message);
 	return (
 		<li
 			data-testid="first-time-role-row"
@@ -124,12 +129,28 @@ function FirstTimeRoleRow({
 				{holder.isSpeaker ? "first speech here" : holder.roleName}
 			</p>
 			{draft.whatsappUrl ? (
-				<Button asChild variant="outline" size="sm">
-					<a href={draft.whatsappUrl} target="_blank" rel="noopener noreferrer">
-						<MessageCircle className="size-4" aria-hidden />
-						Note to {holder.preferredName}
-					</a>
-				</Button>
+				<div className="flex flex-wrap items-center gap-2">
+					{/* SMS first, then WhatsApp (#1758): this surface does not load the
+					    holder's preferred contact, so it always offers both. */}
+					{smsUrl ? (
+						<Button asChild variant="outline" size="sm">
+							<a href={smsUrl}>
+								<MessageSquareText className="size-4" aria-hidden />
+								Text {holder.preferredName}
+							</a>
+						</Button>
+					) : null}
+					<Button asChild variant="outline" size="sm">
+						<a
+							href={draft.whatsappUrl}
+							target="_blank"
+							rel="noopener noreferrer"
+						>
+							<MessageCircle className="size-4" aria-hidden />
+							WhatsApp {holder.preferredName}
+						</a>
+					</Button>
+				</div>
 			) : (
 				<Button
 					type="button"

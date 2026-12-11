@@ -3,6 +3,7 @@ import { Loader2, Lock, Plus, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CoverSheet, type CoverSlot } from "#/components/club/cover-sheet";
+import { SmsPhoneLink } from "#/components/sms-phone-link";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -1093,13 +1094,19 @@ export function SeasonGrid({
 													    No colour class: the component owns colour, because the
 													    `data-slot` that escapes the unlayered `a { color }` rule
 													    has to travel with it. */}
-													<WhatsAppPhoneLink
-														phone={contact?.phone}
-														name={row.label}
-														fallback={
-															<span className="text-muted-foreground">—</span>
-														}
-													/>
+													<span className="inline-flex items-center gap-1.5">
+														<WhatsAppPhoneLink
+															phone={contact?.phone}
+															name={row.label}
+															fallback={
+																<span className="text-muted-foreground">—</span>
+															}
+														/>
+														<SmsPhoneLink
+															phone={contact?.phone}
+															name={row.label}
+														/>
+													</span>
 												</td>
 											</>
 										) : null}

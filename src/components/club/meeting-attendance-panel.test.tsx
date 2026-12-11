@@ -1439,7 +1439,11 @@ describe("roll mode", () => {
 			"menuitem",
 		);
 		// Inside the menu the words ARE visible.
-		expect(items.map((i) => i.textContent)).toEqual(["WhatsApp", "Email"]);
+		expect(items.map((i) => i.textContent)).toEqual([
+			"SMS",
+			"WhatsApp",
+			"Email",
+		]);
 	});
 
 	it("#1309: a roll row has no inline contact link, and its menu holds exactly the available methods with today's hrefs", async () => {
@@ -1448,11 +1452,12 @@ describe("roll mode", () => {
 		const items = within(await openContact("Abe Nkemelu")).getAllByRole(
 			"menuitem",
 		);
-		expect(items).toHaveLength(2);
-		expect(items[0]?.getAttribute("href")).toMatch(
+		expect(items).toHaveLength(3);
+		expect(items[0]?.getAttribute("href")).toMatch(/^sms:\+?12025550101/);
+		expect(items[1]?.getAttribute("href")).toMatch(
 			/^https:\/\/[^?]+\?phone=12025550101/,
 		);
-		expect(items[1]?.getAttribute("href")).toMatch(
+		expect(items[2]?.getAttribute("href")).toMatch(
 			/^mailto:abe@example\.com\?/,
 		);
 		// Bea has an email only: her menu lists Email alone, not an empty shell.

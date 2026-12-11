@@ -286,14 +286,15 @@ describe("NudgeButtons", () => {
 		const names = () =>
 			screen.getAllByRole("link").map((l) => l.textContent ?? "");
 
-		it("renders today's two buttons with no preference", () => {
+		// protects=with no preference a phone offers SMS before WhatsApp, then Email, no badge; fails_when=SMS stays preferred-only (#1094's old rule) or follows WhatsApp; no_claim=the hrefs (matrix below)
+		it("offers SMS, WhatsApp and Email, in that order, with no preference", () => {
 			render(<NudgeButtons {...base} {...both} preferredContact={null} />);
-			expect(names()).toEqual(["WhatsApp", "Email"]);
+			expect(names()).toEqual(["SMS", "WhatsApp", "Email"]);
 		});
 
 		it("leads with and marks a preferred Email", () => {
 			render(<NudgeButtons {...base} {...both} preferredContact="email" />);
-			expect(names()).toEqual(["EmailPreferred", "WhatsApp"]);
+			expect(names()).toEqual(["EmailPreferred", "SMS", "WhatsApp"]);
 		});
 
 		it("leads with and marks a preferred WhatsApp, without extras", () => {
@@ -318,7 +319,7 @@ describe("NudgeButtons", () => {
 
 		it("adds a tel: Call button first", () => {
 			render(<NudgeButtons {...base} {...both} preferredContact="call" />);
-			expect(names()).toEqual(["CallPreferred", "WhatsApp", "Email"]);
+			expect(names()).toEqual(["CallPreferred", "SMS", "WhatsApp", "Email"]);
 			expect(screen.getAllByRole("link")[0]?.getAttribute("href")).toBe(
 				"tel:+14155552671",
 			);
@@ -376,6 +377,88 @@ describe("NudgeButtons", () => {
 		});
 	});
 
+	// protects=an SMS draft with the nudge body is offered for every preference except WhatsApp, in both layouts, ahead of WhatsApp when nothing is preferred; fails_when=the `!== "whatsapp"` gate is `=== "sms"` again, is dropped for WhatsApp-preferred, or SMS renders after WhatsApp; no_claim=that the OS opens a message app (jsdom has no sms: handler)
+	describe("SMS beside WhatsApp (#1758)", () => {
+		const both = { phone: "+14155552671", email: "j@x.io" };
+		const prefs = [null, "email", "call", "sms", "whatsapp"] as const;
+		const smsLinks = (layout: "inline" | "menu") =>
+			(layout === "menu"
+				? screen.queryAllByRole("menuitem")
+				: screen.queryAllByRole("link")
+			).filter((a) => (a.getAttribute("href") ?? "").startsWith("sms:"));
+
+		for (const layout of ["inline", "menu"] as const) {
+			for (const pref of prefs) {
+				it(`${layout}, preference ${pref ?? "none"}: SMS ${pref === "whatsapp" ? "hidden" : "shown with the body"}`, async () => {
+					render(
+						<NudgeButtons
+							{...base}
+							{...both}
+							preferredContact={pref}
+							layout={layout}
+						/>,
+					);
+					if (layout === "menu") {
+						await userEvent.click(
+							screen.getByRole("button", { name: "Contact Jane" }),
+						);
+					}
+					const sms = smsLinks(layout);
+					if (pref === "whatsapp") {
+						expect(sms).toHaveLength(0);
+						return;
+					}
+					expect(sms).toHaveLength(1);
+					expect(sms[0]?.getAttribute("href")).toMatch(
+						/^sms:\+14155552671\?body=/,
+					);
+					const all =
+						layout === "menu"
+							? screen.getAllByRole("menuitem")
+							: screen.getAllByRole("link");
+					const hrefs = all.map((a) => a.getAttribute("href") ?? "");
+					if (pref === null) {
+						expect(hrefs.findIndex((h) => h.startsWith("sms:"))).toBeLessThan(
+							hrefs.findIndex((h) => h.includes("whatsapp")),
+						);
+					}
+				});
+			}
+		}
+
+		// protects=on iOS the SMS body separator is `&body=`, elsewhere `?body=`; fails_when=the iOS flag stops reaching smsHref for a non-preferred SMS; no_claim=real iOS Messages behaviour
+		it("uses &body= on iOS and ?body= elsewhere", () => {
+			const ua = vi.spyOn(window.navigator, "userAgent", "get");
+			ua.mockReturnValue(
+				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+			);
+			render(<NudgeButtons {...base} {...both} preferredContact={null} />);
+			expect(smsLinks("inline")[0]?.getAttribute("href")).toMatch(
+				/^sms:\+14155552671&body=/,
+			);
+			cleanup();
+			ua.mockReturnValue("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36");
+			render(<NudgeButtons {...base} {...both} preferredContact={null} />);
+			expect(smsLinks("inline")[0]?.getAttribute("href")).toMatch(
+				/^sms:\+14155552671\?body=/,
+			);
+			ua.mockRestore();
+		});
+
+		// protects=a digit-less phone yields no SMS for a non-preferred method either; fails_when=the gate bypasses smsHref's null; no_claim=none beyond protects
+		it("renders no SMS for a phone with no digits and no preference", () => {
+			render(
+				<NudgeButtons
+					{...base}
+					phone="ask at church"
+					email="j@x.io"
+					preferredContact={null}
+				/>,
+			);
+			expect(smsLinks("inline")).toHaveLength(0);
+		});
+	});
+
 	describe('layout="menu" (#1309)', () => {
 		const both = { phone: "+14155552671", email: "j@x.io" };
 		const open = async () => {
@@ -427,6 +510,7 @@ describe("NudgeButtons", () => {
 			const items = await open();
 			expect(items.map((i) => i.textContent)).toEqual([
 				"Email · preferred",
+				"SMS",
 				"WhatsApp",
 			]);
 		});

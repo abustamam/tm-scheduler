@@ -274,6 +274,18 @@ describe("VP Membership guest card — contact line", () => {
 		expect(card.getByText("·")).toBeTruthy();
 	});
 
+	// protects=a guest with a phone gets an sms: anchor right after the WhatsApp number (guests carry no preference, so always); fails_when=the SmsPhoneLink is dropped or precedes the number; no_claim=a digit-less number (sms-phone-link.test.tsx)
+	it("offers an SMS link beside the WhatsApp number (#1758)", async () => {
+		await renderRoute([guestRow()]);
+		const card = within(cardTextColumn("Ada Guest"));
+		const sms = card.getByRole("link", { name: "Text Ada Guest by SMS" });
+		expect(sms.getAttribute("href")).toBe("sms:+14155552671");
+		const wa = card.getByRole("link", { name: /\+14155552671/ });
+		expect(
+			wa.compareDocumentPosition(sms) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+	});
+
 	it("keeps the separator bound to the email so they wrap together", async () => {
 		// The contact line became wrappable when phone and email stopped being one
 		// truncated string. As its own flex item the "·" could be pushed to the end

@@ -134,8 +134,12 @@ async function renderSettings(initial: {
 	};
 }
 
-const neverBody = () =>
-	screen.findByLabelText("Message") as Promise<HTMLTextAreaElement>;
+// "Message" also names the promo tab panel (#1758 renamed its tab from
+// "WhatsApp"), so pick the textarea out of the labelled elements.
+const neverBody = async () => {
+	const hits = await screen.findAllByLabelText("Message");
+	return hits.find((e) => e.tagName === "TEXTAREA") as HTMLTextAreaElement;
+};
 
 describe("a club switch on Club settings", () => {
 	// protects=the guest invite editor shows the NEW club's text and saves under

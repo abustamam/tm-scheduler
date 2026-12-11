@@ -108,3 +108,21 @@ describe("roster preferred-contact icon (#1093)", () => {
 		).toBeTruthy();
 	});
 });
+
+describe("roster SMS link beside the phone (#1758)", () => {
+	// protects=every member's phone cell carries an sms: link beside the WhatsApp number, except a WhatsApp-preferred member's; fails_when=the roster gate is dropped (SMS for all) or inverted; no_claim=the cell's visibility, which is `xl:` only (the geometry test)
+	it("shows SMS unless the member prefers WhatsApp", async () => {
+		await renderRoster([
+			memberRow("a0000000-0000-4000-8000-000000000001", "Amy Email", "email"),
+			memberRow("a0000000-0000-4000-8000-000000000004", "Wes Wa", "whatsapp"),
+			memberRow("a0000000-0000-4000-8000-000000000005", "Nora None", null),
+		]);
+		const sms = (name: string) =>
+			within(rowFor(name)).queryByRole("link", {
+				name: `Text ${name} by SMS`,
+			});
+		expect(sms("Amy Email")?.getAttribute("href")).toBe("sms:+14155552671");
+		expect(sms("Nora None")?.getAttribute("href")).toBe("sms:+14155552671");
+		expect(sms("Wes Wa")).toBeNull();
+	});
+});

@@ -123,7 +123,7 @@ describe("the example meeting", () => {
 			isExample: true,
 		});
 		for (const [tab, ch] of [
-			["WhatsApp", "whatsapp"],
+			["Message", "whatsapp"],
 			["Email", "email"],
 			["Flyer", "flyer"],
 		] as const) {
@@ -256,7 +256,7 @@ describe("toggles", () => {
 	// no_claim=that the inactive tabs are visible.
 	it("mounts nine labelled checkboxes regardless of the active tab", () => {
 		renderPreview();
-		for (const ch of ["WhatsApp", "Email", "Flyer"]) {
+		for (const ch of ["Message", "Email", "Flyer"]) {
 			for (const part of ["Intro", "Why join", "Closing line"]) {
 				expect(screen.getByLabelText(`${part} in ${ch}`)).toBeTruthy();
 			}
@@ -289,7 +289,7 @@ describe("toggles", () => {
 		expect(
 			within(output(container, "whatsapp")).getByText("Where: Library"),
 		).toBeTruthy();
-		await user.click(screen.getByLabelText("Intro in WhatsApp"));
+		await user.click(screen.getByLabelText("Intro in Message"));
 		expect(
 			within(output(container, "whatsapp")).queryByText("Where: Library"),
 		).toBeNull();
