@@ -65,6 +65,7 @@ import {
 	guestInviteValues,
 } from "#/lib/guest-invite-template";
 import { type BroughtCount, guestKindCaption } from "#/lib/guest-profile";
+import { undoConversionConfirmText } from "#/lib/guest-undo-confirm";
 import { mailtoHref } from "#/lib/mailto";
 import { navPageTitle } from "#/lib/page-title";
 import { greetingName } from "#/lib/person-name";
@@ -1082,11 +1083,10 @@ function GuestRowActions({
 		// and the menu sits on a card the admin may have opened for another reason.
 		if (
 			!window.confirm(
-				`Undo ${guest.name}'s conversion? This removes the membership it ` +
-					`created and returns them to Following up, with any roles they hold ` +
-					`going back to the guest. If an admin has changed the member's ` +
-					`status or role since, the member stays as set and keeps their ` +
-					`roles, and only the guest card returns to Following up.`,
+				undoConversionConfirmText(
+					guest.name,
+					guest.conversionCreatedMembership,
+				),
 			)
 		) {
 			return;
