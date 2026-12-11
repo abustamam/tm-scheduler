@@ -19,9 +19,11 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
-const { applyConvertGuestToMember, applyUndoGuestConversion } = await import(
-	"#/server/guest-pipeline-logic"
-);
+const {
+	applyConvertGuestToMember,
+	applyUndoGuestConversion,
+	loadGuestPipeline,
+} = await import("#/server/guest-pipeline-logic");
 
 describe.skipIf(!hasTestDb)("undo of a reuse conversion (#1748)", () => {
 	let seed: SeededClub;
@@ -93,12 +95,31 @@ describe.skipIf(!hasTestDb)("undo of a reuse conversion (#1748)", () => {
 			.where(eq(roleSlots.id, seed.slotId));
 		expect(moved?.m).toBe(m.id);
 
+		// The board says this conversion reused a member, for the confirm text.
+		const board = (await loadGuestPipeline(seed.clubId)).find(
+			(r) => r.id === g.id,
+		);
+		expect(board?.conversionUndoable).toBe(true);
+		expect(board?.conversionCreatedMembership).toBe(false);
+
+		// Awaited bare: a regression throws the refusal message into the report.
 		const undone = await applyUndoGuestConversion({
 			clubId: seed.clubId,
 			guestId: g.id,
 			actorMemberId: seed.adminMemberId,
-		}).catch((e: Error) => e);
-		expect(undone).not.toBeInstanceOf(Error);
+		});
+		expect(undone).toBeDefined();
+
+		const [acct] = await testDb
+			.select({ userId: people.userId })
+			.from(people)
+			.where(eq(people.id, personId));
+		expect(acct?.userId).toBe(userId);
+		const [acctUser] = await testDb
+			.select({ id: user.id })
+			.from(user)
+			.where(eq(user.id, userId));
+		expect(acctUser?.id).toBe(userId);
 
 		const [after] = await testDb
 			.select({ status: members.status, personId: members.personId })
@@ -123,3 +144,40 @@ describe.skipIf(!hasTestDb)("undo of a reuse conversion (#1748)", () => {
 		expect(slot?.g).toBe(g.id);
 	});
 });
+
+describe.skipIf(!hasTestDb)(
+	"board flag for a created membership (#1748)",
+	() => {
+		it("reports conversionCreatedMembership true when the conversion made the member", async () => {
+			const seed = await seedClub();
+			try {
+				const [g] = await testDb
+					.insert(guests)
+					.values(
+						await withGuestPerson(
+							{
+								clubId: seed.clubId,
+								name: "Fresh Guest",
+								email: `fresh-${randomUUID()}@test.example`,
+								stage: "prospect",
+							},
+							testDb,
+						),
+					)
+					.returning({ id: guests.id });
+				if (!g) throw new Error("guest");
+				await applyConvertGuestToMember({
+					clubId: seed.clubId,
+					guestId: g.id,
+					actorMemberId: seed.adminMemberId,
+				});
+				const board = (await loadGuestPipeline(seed.clubId)).find(
+					(r) => r.id === g.id,
+				);
+				expect(board?.conversionCreatedMembership).toBe(true);
+			} finally {
+				await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
+			}
+		});
+	},
+);

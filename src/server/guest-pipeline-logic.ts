@@ -1290,6 +1290,14 @@ export interface PipelineGuestRow {
 	 * false for a LINK, which `linkReversible` covers and Unlink handles.
 	 */
 	conversionUndoable: boolean;
+	/**
+	 * Whether the undoable conversion CREATED the membership (true: undo removes
+	 * it) or reused an existing one (false: undo leaves the member on the roster
+	 * with their account). Drives the undo confirm text (#1748). Absent when
+	 * `conversionUndoable` is false; optional so fixtures built before it keep
+	 * type-checking.
+	 */
+	conversionCreatedMembership?: boolean;
 	/** Earliest visited meeting date (derived — see `loadGuestPipeline`); null if none. */
 	firstVisitAt: Date | null;
 	/**
@@ -1682,11 +1690,11 @@ export async function loadGuestPipeline(
 	const visitsByGuest = new Map(visitRows.map((v) => [v.guestId, v]));
 	const slotsByGuest = new Map(slotRows.map((s) => [s.guestId, s]));
 	const reversible = new Set(linkRows.map((l) => l.guestId));
-	const undoable = new Set(
-		conversionRows
-			.filter((c) => readConversionRecord(c.detail) !== null)
-			.map((c) => c.guestId),
-	);
+	const undoable = new Map<string, boolean>();
+	for (const c of conversionRows) {
+		const rec = readConversionRecord(c.detail);
+		if (rec) undoable.set(c.guestId, rec.createdMembership);
+	}
 	const invitesByGuest = new Map<
 		string,
 		{
@@ -1733,6 +1741,7 @@ export async function loadGuestPipeline(
 			convertedMembershipId: r.convertedMembershipId,
 			linkReversible: reversible.has(r.id),
 			conversionUndoable: undoable.has(r.id),
+			conversionCreatedMembership: undoable.get(r.id),
 			visitCount: Number(v?.visitCount ?? 0),
 			firstVisitAt: v?.firstVisitAt ? new Date(v.firstVisitAt) : null,
 			inviteVisitCount: Number(inv?.visitCount ?? 0),
@@ -4938,6 +4947,9 @@ export async function applyUndoGuestConversion(
 		// unreachable for anyone who signs in. A PURE reuse (an active member the
 		// convert only moved slots onto, #1748) writes nothing to the membership, so
 		// a sign-in account is no reason to refuse; it is the common case.
+		// `demotedFrom` is defensive: convert records it only together with
+		// `reactivatedFrom`, so dropping that arm alone changes no reachable case
+		// and no test can tell.
 		const touchesMembership =
 			record.createdMembership || record.reactivatedFrom || record.demotedFrom;
 		if (touchesMembership && person?.userId) {
