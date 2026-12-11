@@ -93,6 +93,23 @@ export type ResolvedClub = {
 	defaultPrintLayout: AgendaLayout;
 };
 
+/** The club_number a URL segment stands for; null for an all-zero segment. */
+export function clubNumberSegment(seg: string): string | null {
+	return CLUB_NUMBER_RE.test(seg) ? normalizeClubNumber(seg) : seg;
+}
+
+/**
+ * The OR-ed match conditions for a URL segment. An all-zero segment has no
+ * number condition (#1751), so it cannot match a club with an empty number.
+ */
+export function identifierConditions(seg: string): SQL[] {
+	const numberSeg = clubNumberSegment(seg);
+	const conds: SQL[] = [eq(clubs.slug, seg.toLowerCase())];
+	if (numberSeg !== null) conds.push(eq(clubs.clubNumber, numberSeg));
+	if (UUID_RE.test(seg)) conds.push(eq(clubs.id, seg));
+	return conds;
+}
+
 /**
  * Resolve a URL segment to a club by slug (case-insensitive), then club number,
  * then UUID. Returns null if nothing matches. Slug is tried first, so a slug
@@ -108,10 +125,8 @@ export async function resolveClubByIdentifier(
 	// real UUID — otherwise Postgres throws "invalid input syntax for type uuid".
 	// A numeric segment matches the number as stored, which has no leading
 	// zeros (#1751). An all-zero segment normalizes to null: no number condition.
-	const numberSeg = CLUB_NUMBER_RE.test(seg) ? normalizeClubNumber(seg) : seg;
-	const conds: SQL[] = [eq(clubs.slug, lower)];
-	if (numberSeg !== null) conds.push(eq(clubs.clubNumber, numberSeg));
-	if (UUID_RE.test(seg)) conds.push(eq(clubs.id, seg));
+	const numberSeg = clubNumberSegment(seg);
+	const conds = identifierConditions(seg);
 
 	const rows = await db
 		.select({

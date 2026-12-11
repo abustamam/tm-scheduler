@@ -8,6 +8,7 @@
 import { z } from "zod";
 import {
 	CHARTER_STATUSES,
+	CLUB_NUMBER_FORMAT_MESSAGE,
 	CLUB_NUMBER_MAX,
 	CLUB_NUMBER_PATTERN,
 	normalizeClubNumber,
@@ -101,7 +102,7 @@ export const accessRequestSchema = z
 		)
 			.refine(
 				(v) => v === undefined || normalizeClubNumber(v) !== null,
-				"A club number is digits only.",
+				CLUB_NUMBER_FORMAT_MESSAGE,
 			)
 			.transform((v) => (v === undefined ? undefined : normalizeClubNumber(v))),
 		/**

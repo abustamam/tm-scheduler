@@ -219,6 +219,11 @@ describe.skipIf(!hasTestDb)("onboarding console (#182)", () => {
 			.from(clubs)
 			.where(eq(clubs.name, secondName));
 		expect(rows.length).toBe(0);
+		const orphanPerson = await testDb
+			.select({ id: people.id })
+			.from(people)
+			.where(eq(people.email, `second-${run}@example.com`));
+		expect(orphanPerson.length).toBe(0);
 	});
 
 	// protects=clubs.club_number holds the unpadded digits after a console create;

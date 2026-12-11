@@ -108,7 +108,8 @@ export const charterDateSchema = z
  * "00004896" -> "4896". Club numbers are never stored zero-padded (decided
  * 2026-12-11, #1751): Toastmasters displays them padded to 8 digits and people
  * copy them that way. Run AFTER the digits-only check. All zeros -> null (the
- * caller refuses it). The only place the rule is written.
+ * caller refuses it). The one rule for every club-number write and the URL
+ * resolver.
  */
 export function normalizeClubNumber(digits: string): string | null {
 	const stripped = digits.replace(/^0+/, "");
