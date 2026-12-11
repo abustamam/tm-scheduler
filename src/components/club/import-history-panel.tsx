@@ -1072,7 +1072,14 @@ function ListOnlyPeople({ people }: { people: PreviewPeople }) {
 }
 
 /** Source ids behind a button, collapsed: they are not in the DOM until it is opened. */
-function IdList({ ids }: { ids: readonly string[] | undefined }) {
+function IdList({
+	ids,
+	label,
+}: {
+	ids: readonly string[] | undefined;
+	/** What the ids belong to; names the control when its row no longer says. */
+	label?: string;
+}) {
 	const [open, setOpen] = useState(false);
 	if (!ids || ids.length === 0) return null;
 	return (
@@ -1083,6 +1090,11 @@ function IdList({ ids }: { ids: readonly string[] | undefined }) {
 				size="xs"
 				className="h-auto px-0 underline"
 				aria-expanded={open}
+				aria-label={
+					label
+						? `${open ? "Hide" : "Show"} source ids (${ids.length}) for ${label}`
+						: undefined
+				}
 				onClick={() => setOpen(!open)}
 			>
 				{open ? "Hide" : "Show"} source ids ({ids.length})
@@ -1097,7 +1109,7 @@ function IdList({ ids }: { ids: readonly string[] | undefined }) {
 }
 
 /** Only the counts with ids that were expected and not found; the rest add up and are not shown. */
-function ReportCounts({ counts }: { counts: ImportReport["counts"] }) {
+export function ReportCounts({ counts }: { counts: ImportReport["counts"] }) {
 	const differing = counts.filter((c) => c.missing.length > 0);
 	if (differing.length === 0) {
 		return (
@@ -1134,11 +1146,13 @@ function ReportCounts({ counts }: { counts: ImportReport["counts"] }) {
 								{/* The ids sit in their own full-width row, not in the Missing
 								    cell: a nowrap control there set that column's minimum width
 								    and pushed the table past a 375px container (#1746). */}
-								<tr>
-									<td colSpan={4} className="pb-1">
-										<IdList ids={c.missing} />
-									</td>
-								</tr>
+								{c.missing.length > 0 ? (
+									<tr>
+										<td colSpan={4} className="pb-1">
+											<IdList ids={c.missing} label={c.label} />
+										</td>
+									</tr>
+								) : null}
 							</Fragment>
 						))}
 					</tbody>
