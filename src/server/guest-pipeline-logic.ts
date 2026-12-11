@@ -3830,12 +3830,13 @@ export type UndoCascadeCheck = {
 	/** What the refusal says the member has (`UNDO_MEMBER_HAS_HISTORY_MESSAGE`). */
 	label: string;
 	/**
-	 * `always`: refuses on every path (the older dues, terms and requests checks).
+	 * `touches`: refuses wherever the undo touches the membership (it deletes it, or
+	 * restores a woken/demoted one); skipped on a pure reuse (#1753).
 	 * `created`: refuses only when the undo will delete a membership the conversion
 	 * created (`record.createdMembership`). On the reuse/reactivate path the undo
 	 * deletes nothing, so a row there is not at risk and refusing would be false.
 	 */
-	scope: "always" | "created";
+	scope: "touches" | "created";
 	/**
 	 * `name`: the row survives the delete and only loses the member's NAME (#1324),
 	 * so the refusal says that, and names the remedy that works (set the member
@@ -3873,7 +3874,7 @@ export const UNDO_CASCADE_CHECKS: UndoCascadeCheck[] = [
 	{
 		columns: ["member_dues.membership_id"],
 		label: "dues records",
-		scope: "always",
+		scope: "touches",
 		has: hasRowFor(memberDues, memberDues.membershipId),
 	},
 	{
@@ -3888,7 +3889,7 @@ export const UNDO_CASCADE_CHECKS: UndoCascadeCheck[] = [
 		// `guest-convert-privilege.integration.test.ts` fails you first.
 		columns: ["officer_terms.membership_id"],
 		label: "an officer term",
-		scope: "always",
+		scope: "touches",
 		has: hasRowFor(officerTerms, officerTerms.membershipId),
 	},
 	{
@@ -3896,7 +3897,7 @@ export const UNDO_CASCADE_CHECKS: UndoCascadeCheck[] = [
 		// member's record (#1052).
 		columns: ["speech_requests.membership_id"],
 		label: "speech requests",
-		scope: "always",
+		scope: "touches",
 		has: hasRowFor(speechRequests, speechRequests.membershipId),
 	},
 	{
@@ -5177,6 +5178,11 @@ export async function applyUndoGuestConversion(
 			// `created` scope: on the reuse/reactivate path the undo deletes no
 			// membership, so nothing cascades and the row is not at risk.
 			if (check.scope === "created" && !record.createdMembership) continue;
+			// `touches` scope: refuse wherever the undo deletes the membership or
+			// restores a woken/demoted one (#805). A PURE reuse (#1753) deletes and
+			// writes nothing on the membership, so those rows are untouched and
+			// refusing would strand the card at Joined.
+			if (check.scope === "touches" && !touchesMembership) continue;
 			if (await check.has(tx, membershipId, checkCtx)) {
 				throw new Error(
 					check.kind === "name"
@@ -5184,6 +5190,30 @@ export async function applyUndoGuestConversion(
 						: UNDO_MEMBER_HAS_HISTORY_MESSAGE(check.label),
 				);
 			}
+		}
+
+		// The one speech-request row a pure reuse must still respect: a request of
+		// the member's that was scheduled INTO a slot this conversion moved (the
+		// member released it, the VPE then scheduled their request there). The
+		// slot move-back below checks only "still held by the member", so it would
+		// hand that slot, with the member's speech on it, to the guest (#1753).
+		if (
+			!touchesMembership &&
+			record.slotIds.length > 0 &&
+			(
+				await tx
+					.select({ id: speechRequests.id })
+					.from(speechRequests)
+					.where(
+						and(
+							eq(speechRequests.membershipId, membershipId),
+							inArray(speechRequests.scheduledSlotId, record.slotIds),
+						),
+					)
+					.limit(1)
+			).length > 0
+		) {
+			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("speech requests"));
 		}
 
 		// Votes still being counted (#1323): the delete nulls them. Only when the
