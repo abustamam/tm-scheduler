@@ -1526,6 +1526,8 @@ describe("the import report 375px harness availability", () => {
 	});
 });
 
+const PHONE_WIDTH = 375;
+
 describe.skipIf(findChrome() === null)(
 	"the import report at 375px",
 	{ timeout: CHROME_TEST_TIMEOUT_MS },
@@ -1583,16 +1585,17 @@ addEventListener("load", function () {
 				[
 					{
 						id: "report",
-						width: 375,
+						width: PHONE_WIDTH,
 						html: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${html}</body></html>`,
 					},
 				],
 				{ probe, frameHeight: 812 },
 			).get("report");
+			if (!r) throw new Error("probe returned nothing");
 			// The viewport really is the width under test.
-			expect(r?.innerWidth).toBe(375);
-			expect(r?.scrollWidth).toBeLessThanOrEqual(r?.clientWidth as number);
-			expect(r?.over).toBeLessThanOrEqual(0.5);
+			expect(r.innerWidth).toBe(PHONE_WIDTH);
+			expect(r.scrollWidth).toBeLessThanOrEqual(r.clientWidth);
+			expect(r.over).toBeLessThanOrEqual(0.5);
 		});
 	},
 );

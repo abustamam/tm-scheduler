@@ -38,6 +38,9 @@ type Frame = {
 	dlgOver: number;
 	n: number;
 	minH: number;
+	dlgScrollOver: number;
+	chipN: number;
+	chipOver: number;
 };
 
 const slot = (id: string, roleLabel: string): CoverSlot => ({
@@ -79,13 +82,21 @@ addEventListener("load", function () {
 		return b.textContent.trim() && !b.closest("[data-slot=sheet-close]") && b.getAttribute("data-slot") === "button";
 	});
 	var hs = btns.map(function (b) { return Math.round(b.getBoundingClientRect().height); });
-	var dlg = document.querySelector("[role=dialog]").getBoundingClientRect();
+	var dlgEl = document.querySelector("[role=dialog]");
+	var dlg = dlgEl.getBoundingClientRect();
+	var fs = document.querySelector("fieldset");
 	parent.postMessage({ id: location.hash.slice(1), frame: {
 		innerWidth: innerWidth, clientWidth: d.clientWidth, scrollWidth: d.scrollWidth,
-		dlgOver: dlg.right - d.clientWidth, n: btns.length, minH: Math.min.apply(null, hs)
+		dlgOver: dlg.right - d.clientWidth, n: btns.length, minH: Math.min.apply(null, hs),
+		dlgScrollOver: dlgEl.scrollWidth - dlgEl.clientWidth,
+		chipN: fs ? fs.querySelectorAll("button").length : 0,
+		chipOver: fs ? fs.scrollWidth - fs.clientWidth : 0
 	} }, "*");
 });
 </script>`;
+			// The sheet is overflow-y-auto, so overflow-x computes to auto: chips that
+			// stop wrapping scroll INSIDE it and the document and the dialog's edge
+			// never see it. dlgScrollOver and chipOver read the elements' own boxes.
 			const r = measureInFrames<Frame>(
 				[
 					{
@@ -95,7 +106,8 @@ addEventListener("load", function () {
 					},
 				],
 				{ probe, frameHeight: 812 },
-			).get("sheet") as Frame;
+			).get("sheet");
+			if (!r) throw new Error("probe returned nothing");
 			// The viewport really is the width under test.
 			expect(r.innerWidth).toBe(PHONE_WIDTH);
 			return {
@@ -103,6 +115,9 @@ addEventListener("load", function () {
 				dialogOver: r.dlgOver,
 				buttons: r.n,
 				minHeight: r.minH,
+				dialogScrolls: r.dlgScrollOver,
+				chips: r.chipN,
+				chipOverflow: r.chipOver,
 			};
 		}
 
@@ -112,6 +127,7 @@ addEventListener("load", function () {
 			expect(r.scrolls).toBe(false);
 			expect(r.dialogOver).toBeLessThanOrEqual(0.5);
 			expect(r.minHeight).toBeGreaterThanOrEqual(44);
+			expect(r.dialogScrolls).toBeLessThanOrEqual(0);
 		});
 
 		it("several roles: the role chips wrap instead of overflowing", async () => {
@@ -121,9 +137,14 @@ addEventListener("load", function () {
 				slot("s3", "Grammarian"),
 				slot("s4", "Table Topics Master"),
 			]);
+			// A floor: Math.min of no buttons is Infinity and would pass the height.
+			expect(r.buttons).toBeGreaterThanOrEqual(3);
+			expect(r.chips).toBe(4);
 			expect(r.scrolls).toBe(false);
 			expect(r.dialogOver).toBeLessThanOrEqual(0.5);
 			expect(r.minHeight).toBeGreaterThanOrEqual(44);
+			expect(r.chipOverflow).toBeLessThanOrEqual(0);
+			expect(r.dialogScrolls).toBeLessThanOrEqual(0);
 		});
 	},
 );
