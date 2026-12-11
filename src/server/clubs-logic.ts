@@ -8,6 +8,7 @@ import { clubs, meetings, roleDefinitions, venues } from "#/db/schema";
 import { AGENDA_LAYOUTS, type AgendaLayout } from "#/lib/agenda-layouts";
 import { GE_LOCKED_MESSAGE } from "#/lib/club-agendas-copy";
 import { isClubArchived } from "#/lib/club-archive";
+import { CLUB_NUMBER_RE, normalizeClubNumber } from "#/lib/club-charter";
 import { normalizeScheduleText } from "#/lib/club-schedule-settings";
 import {
 	CLUB_TIMEZONES,
@@ -92,6 +93,23 @@ export type ResolvedClub = {
 	defaultPrintLayout: AgendaLayout;
 };
 
+/** The club_number a URL segment stands for; null for an all-zero segment. */
+export function clubNumberSegment(seg: string): string | null {
+	return CLUB_NUMBER_RE.test(seg) ? normalizeClubNumber(seg) : seg;
+}
+
+/**
+ * The OR-ed match conditions for a URL segment. An all-zero segment has no
+ * number condition (#1751), so it cannot match a club with an empty number.
+ */
+export function identifierConditions(seg: string): SQL[] {
+	const numberSeg = clubNumberSegment(seg);
+	const conds: SQL[] = [eq(clubs.slug, seg.toLowerCase())];
+	if (numberSeg !== null) conds.push(eq(clubs.clubNumber, numberSeg));
+	if (UUID_RE.test(seg)) conds.push(eq(clubs.id, seg));
+	return conds;
+}
+
 /**
  * Resolve a URL segment to a club by slug (case-insensitive), then club number,
  * then UUID. Returns null if nothing matches. Slug is tried first, so a slug
@@ -105,8 +123,10 @@ export async function resolveClubByIdentifier(
 
 	// Build match conditions. Only compare against `id` when the segment is a
 	// real UUID — otherwise Postgres throws "invalid input syntax for type uuid".
-	const conds: SQL[] = [eq(clubs.slug, lower), eq(clubs.clubNumber, seg)];
-	if (UUID_RE.test(seg)) conds.push(eq(clubs.id, seg));
+	// A numeric segment matches the number as stored, which has no leading
+	// zeros (#1751). An all-zero segment normalizes to null: no number condition.
+	const numberSeg = clubNumberSegment(seg);
+	const conds = identifierConditions(seg);
 
 	const rows = await db
 		.select({
@@ -125,7 +145,9 @@ export async function resolveClubByIdentifier(
 	// Precedence: slug > club number > id.
 	return (
 		rows.find((r) => r.slug === lower) ??
-		rows.find((r) => r.clubNumber === seg) ??
+		(numberSeg === null
+			? undefined
+			: rows.find((r) => r.clubNumber === numberSeg)) ??
 		rows[0]
 	);
 }

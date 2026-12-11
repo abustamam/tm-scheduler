@@ -104,15 +104,36 @@ export const charterDateSchema = z
 		message: CHARTER_DATE_FUTURE_MESSAGE,
 	});
 
-/** A club number as a form sends it: trimmed, "" read as absent (null), and
- *  otherwise digits only (`CLUB_NUMBER_PATTERN`). */
+/**
+ * "00004896" -> "4896". Club numbers are never stored zero-padded (decided
+ * 2026-12-11, #1751): Toastmasters displays them padded to 8 digits and people
+ * copy them that way. Run AFTER the digits-only check. All zeros -> null (the
+ * caller refuses it). The one rule for every club-number write and the URL
+ * resolver.
+ */
+export function normalizeClubNumber(digits: string): string | null {
+	const stripped = digits.replace(/^0+/, "");
+	return stripped === "" ? null : stripped;
+}
+
+/** A club number as a form sends it: trimmed, "" read as absent (null),
+ *  digits only (`CLUB_NUMBER_PATTERN`), and stored without leading zeros. An
+ *  all-zero number is refused. */
 export const optionalClubNumberSchema = z
 	.string()
 	.trim()
 	.nullish()
 	.transform((v) => (v ? v : null))
 	.pipe(
-		z.string().regex(CLUB_NUMBER_RE, CLUB_NUMBER_FORMAT_MESSAGE).nullable(),
+		z
+			.string()
+			.regex(CLUB_NUMBER_RE, CLUB_NUMBER_FORMAT_MESSAGE)
+			.refine(
+				(v) => normalizeClubNumber(v) !== null,
+				CLUB_NUMBER_FORMAT_MESSAGE,
+			)
+			.transform((v) => normalizeClubNumber(v))
+			.nullable(),
 	);
 
 /** The refusal for a club number another club already holds. */

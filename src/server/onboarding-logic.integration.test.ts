@@ -50,6 +50,11 @@ describe.skipIf(!hasTestDb)("onboarding console (#182)", () => {
 		return String(Math.floor(10_000_000 + Math.random() * 89_999_999));
 	}
 
+	/** 6 digits, so two zeros of padding still fit the 8-digit bound. */
+	function shortNumber() {
+		return String(Math.floor(100_000 + Math.random() * 899_999));
+	}
+
 	it("creates the club, the standard roles, and an unlinked admin membership atomically", async () => {
 		const number = uniqueNumber();
 		const res = await createClubWithAdmin({
@@ -176,6 +181,73 @@ describe.skipIf(!hasTestDb)("onboarding console (#182)", () => {
 			.from(people)
 			.where(eq(people.email, secondEmail));
 		expect(orphanPerson.length).toBe(0);
+	});
+
+	// protects=a padded club number cannot slip past the duplicate check and create a second club;
+	// fails_when=00004896 is accepted while 4896 exists (or any row is written);
+	// no_claim=goes through createClubSchema.parse like the server fn does; the HTTP layer is not exercised.
+	it("refuses a padded duplicate of an existing club number and writes nothing (#1751)", async () => {
+		const number = shortNumber();
+		const run = randomUUID().slice(0, 8);
+		const secondName = `Padded Club ${run}`;
+		const first = await createClubWithAdmin(
+			createClubSchema.parse({
+				clubName: `Unpadded Club ${run}`,
+				clubNumber: number,
+				charteredAt: "2020-01-01",
+				adminName: "First Admin",
+				adminEmail: `first-${run}@example.com`,
+				timezone: DEFAULT_CLUB_TIMEZONE,
+			}),
+		);
+		createdClubs.push(first.clubId);
+
+		await expect(
+			createClubWithAdmin(
+				createClubSchema.parse({
+					clubName: secondName,
+					clubNumber: `00${number}`,
+					charteredAt: "2020-01-01",
+					adminName: "Second Admin",
+					adminEmail: `second-${run}@example.com`,
+					timezone: DEFAULT_CLUB_TIMEZONE,
+				}),
+			),
+		).rejects.toThrow(`A club with number ${number} already exists.`);
+		const rows = await testDb
+			.select({ id: clubs.id })
+			.from(clubs)
+			.where(eq(clubs.name, secondName));
+		expect(rows.length).toBe(0);
+		const orphanPerson = await testDb
+			.select({ id: people.id })
+			.from(people)
+			.where(eq(people.email, `second-${run}@example.com`));
+		expect(orphanPerson.length).toBe(0);
+	});
+
+	// protects=clubs.club_number holds the unpadded digits after a console create;
+	// fails_when=the stored value keeps its leading zeros;
+	// no_claim=none beyond protects.
+	it("stores a padded club number unpadded (#1751)", async () => {
+		const number = shortNumber();
+		const run = randomUUID().slice(0, 8);
+		const res = await createClubWithAdmin(
+			createClubSchema.parse({
+				clubName: `Stored Club ${run}`,
+				clubNumber: `00${number}`,
+				charteredAt: "2020-01-01",
+				adminName: "Admin",
+				adminEmail: `stored-${run}@example.com`,
+				timezone: DEFAULT_CLUB_TIMEZONE,
+			}),
+		);
+		createdClubs.push(res.clubId);
+		const [row] = await testDb
+			.select({ clubNumber: clubs.clubNumber })
+			.from(clubs)
+			.where(eq(clubs.id, res.clubId));
+		expect(row.clubNumber).toBe(number);
 	});
 
 	it("allows editing the admin email while the Person is unlinked", async () => {
