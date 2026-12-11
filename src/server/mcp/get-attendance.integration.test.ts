@@ -36,6 +36,7 @@ interface Out {
 	members: {
 		memberId: string;
 		name: string;
+		preferredName: string | null;
 		status: string | null;
 		assumed: boolean;
 		storedStatus: string | null;
@@ -176,8 +177,24 @@ describe.skipIf(!hasTestDb)("get_attendance (#1745)", () => {
 				})),
 			),
 		});
-		expect(out.members.map((m) => [m.memberId, m.status, m.assumed])).toEqual(
-			expected.rows.map((r) => [r.id, r.status, r.assumed]),
+		expect(
+			out.members.map((m) => [
+				m.memberId,
+				m.name,
+				m.status,
+				m.assumed,
+				m.storedStatus,
+				m.role,
+			]),
+		).toEqual(
+			expected.rows.map((r) => [
+				r.id,
+				r.name,
+				r.status,
+				r.assumed,
+				r.storedStatus !== r.status ? r.storedStatus : null,
+				r.role ? r.role.roleName : null,
+			]),
 		);
 		expect(out.counts).toEqual({ ...expected.counts, guests: 1 });
 		// Pinned values, so a shared mistake in both sides cannot pass.
@@ -254,7 +271,7 @@ describe.skipIf(!hasTestDb)("get_attendance (#1745)", () => {
 		const other = await seedClub();
 		try {
 			const otherTok = await tokenFor(other.adminUserId);
-			await expect(call(otherTok)).rejects.toThrow();
+			await expect(call(otherTok)).rejects.toThrow(NOT_OFFICER_MESSAGE);
 		} finally {
 			await testDb
 				.delete(apiTokens)
@@ -266,16 +283,65 @@ describe.skipIf(!hasTestDb)("get_attendance (#1745)", () => {
 	it("writes nothing", async () => {
 		// protects=read-only contract
 		// fails_when=the read touches the plan table
-		// no_claim=other tables
-		const count = async () =>
-			(
+		// no_claim=tables the tool does not read
+		const snapshot = async () => ({
+			plan: (
 				await testDb
 					.select()
 					.from(meetingAttendancePlan)
 					.where(eq(meetingAttendancePlan.meetingId, seed.meetingId))
-			).length;
-		const before = await count();
+					.orderBy(meetingAttendancePlan.memberId)
+			).map((r) => JSON.stringify(r)),
+			slots: (
+				await testDb
+					.select()
+					.from(roleSlots)
+					.where(eq(roleSlots.meetingId, seed.meetingId))
+					.orderBy(roleSlots.id)
+			).map((r) => JSON.stringify(r)),
+			rsvps: (
+				await testDb
+					.select()
+					.from(meetingGuestRsvps)
+					.where(eq(meetingGuestRsvps.meetingId, seed.meetingId))
+					.orderBy(meetingGuestRsvps.id)
+			).map((r) => JSON.stringify(r)),
+			roster: (
+				await testDb
+					.select()
+					.from(members)
+					.where(eq(members.clubId, seed.clubId))
+					.orderBy(members.id)
+			).map((r) => JSON.stringify(r)),
+		});
+		const before = await snapshot();
+		expect(before.plan.length).toBeGreaterThan(0);
 		await call();
-		expect(await count()).toBe(before);
+		expect(await snapshot()).toEqual(before);
+	});
+
+	it("reads a claimed but unconfirmed role as held, not assumed coming", async () => {
+		// protects=AC2 (role field without assumption)
+		// fails_when=an unconfirmed claim is treated as confirmed, or its role is hidden
+		// no_claim=none beyond protects
+		await addMember("Gus");
+		await hold("Gus", 2, "claimed");
+		const out = await call();
+		const g = out.members.find((m) => m.memberId === ids.Gus);
+		expect(g).toMatchObject({ role: "Timer", assumed: false, status: null });
+	});
+
+	it("carries the goes-by name beside the name", async () => {
+		// protects=item 2: the panel's name
+		// fails_when=preferredName is dropped from the rows
+		// no_claim=the coalesce rule (meeting-contacts tests)
+		await testDb
+			.update(members)
+			.set({ preferredName: "Annie" })
+			.where(eq(members.id, ids.Ann as string));
+		const out = await call();
+		const by = (n: string) => out.members.find((m) => m.memberId === ids[n]);
+		expect(by("Ann")).toMatchObject({ name: "Ann", preferredName: "Annie" });
+		expect(by("Bo")?.preferredName).toBeNull();
 	});
 });
