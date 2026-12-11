@@ -4583,9 +4583,16 @@ async function otherGuestsAttachedSince(
 }
 
 /** Ballot rows `carryBallotRowsToGuest` re-pointed, for the undo's activity record. */
+type BallotRowRef = {
+	id: string;
+	meetingId: string;
+	category: "best_speaker" | "best_evaluator";
+};
 interface CarriedBallotRows {
-	votes: { id: string; meetingId: string; category: string }[];
-	disqualifications: { id: string; meetingId: string; category: string }[];
+	votes: BallotRowRef[];
+	disqualifications: BallotRowRef[];
+	/** The member's ruling left in place because the guest already had its own. */
+	strandedDisqualifications: BallotRowRef[];
 }
 
 /**
@@ -4599,42 +4606,83 @@ interface CarriedBallotRows {
  * member cast as a voter are never touched; nothing here refuses.
  *
  * If the guest already holds its own disqualification in that category on that
- * meeting, the member's is left where it is: moving it would break the
- * one-per-candidate-per-category index, and which ruling wins is not decided here.
+ * meeting, the member's is left where it is (moving it would break the
+ * one-per-candidate-per-category index) and reported as stranded. Provisional:
+ * the guest's existing ruling wins; the maintainer has not ruled (alternative:
+ * refuse the undo).
+ *
+ * Must run AFTER the undo has settled the member's slots (including the release
+ * of a reactivated member's upcoming slots), because candidacy is read from the
+ * final slot state.
  */
 async function carryBallotRowsToGuest(
 	tx: DbOrTx,
 	input: { memberId: string; guestId: string; movedMeetingIds: string[] },
 ): Promise<CarriedBallotRows> {
-	const out: CarriedBallotRows = { votes: [], disqualifications: [] };
-	if (input.movedMeetingIds.length === 0) return out;
+	const out: CarriedBallotRows = {
+		votes: [],
+		disqualifications: [],
+		strandedDisqualifications: [],
+	};
 	const categories = [
 		{ slot: "speaker", award: "best_speaker" },
 		{ slot: "evaluator", award: "best_evaluator" },
 	] as const;
+	// Does `col = id` still hold a slot of this category on the meeting?
+	const holds = async (
+		meetingId: string,
+		slotCategory: "speaker" | "evaluator",
+		col: PgColumn,
+		id: string,
+	) =>
+		(
+			await tx
+				.select({ id: roleSlots.id })
+				.from(roleSlots)
+				.innerJoin(
+					roleDefinitions,
+					eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+				)
+				.where(
+					and(
+						eq(roleSlots.meetingId, meetingId),
+						eq(roleDefinitions.category, slotCategory),
+						eq(col, id),
+					),
+				)
+				.limit(1)
+		).length > 0;
+	const dqWhere = (
+		meetingId: string,
+		award: BallotRowRef["category"],
+		col: PgColumn,
+		id: string,
+	) =>
+		and(
+			eq(meetingCandidateDisqualifications.meetingId, meetingId),
+			eq(meetingCandidateDisqualifications.category, award),
+			eq(col, id),
+		);
 	for (const meetingId of [...input.movedMeetingIds].sort()) {
 		for (const cat of categories) {
-			// After the move: does each of them still hold a slot of this category?
-			const holds = async (col: PgColumn, id: string) =>
-				(
-					await tx
-						.select({ id: roleSlots.id })
-						.from(roleSlots)
-						.innerJoin(
-							roleDefinitions,
-							eq(roleDefinitions.id, roleSlots.roleDefinitionId),
-						)
-						.where(
-							and(
-								eq(roleSlots.meetingId, meetingId),
-								eq(roleDefinitions.category, cat.slot),
-								eq(col, id),
-							),
-						)
-						.limit(1)
-				).length > 0;
-			if (!(await holds(roleSlots.assignedGuestId, input.guestId))) continue;
-			if (await holds(roleSlots.assignedMemberId, input.memberId)) continue;
+			if (
+				!(await holds(
+					meetingId,
+					cat.slot,
+					roleSlots.assignedGuestId,
+					input.guestId,
+				))
+			)
+				continue;
+			if (
+				await holds(
+					meetingId,
+					cat.slot,
+					roleSlots.assignedMemberId,
+					input.memberId,
+				)
+			)
+				continue;
 
 			const sessionIds = tx
 				.select({ id: meetingVoteSessions.id })
@@ -4659,28 +4707,46 @@ async function carryBallotRowsToGuest(
 				out.votes.push({ id: v.id, meetingId, category: cat.award });
 			}
 
-			const dqWhere = (col: PgColumn, id: string) =>
-				and(
-					eq(meetingCandidateDisqualifications.meetingId, meetingId),
-					eq(meetingCandidateDisqualifications.category, cat.award),
-					eq(col, id),
-				);
 			const [guestDq] = await tx
 				.select({ id: meetingCandidateDisqualifications.id })
 				.from(meetingCandidateDisqualifications)
 				.where(
 					dqWhere(
+						meetingId,
+						cat.award,
 						meetingCandidateDisqualifications.candidateGuestId,
 						input.guestId,
 					),
 				)
 				.limit(1);
-			if (guestDq) continue;
+			if (guestDq) {
+				const stranded = await tx
+					.select({ id: meetingCandidateDisqualifications.id })
+					.from(meetingCandidateDisqualifications)
+					.where(
+						dqWhere(
+							meetingId,
+							cat.award,
+							meetingCandidateDisqualifications.candidateMemberId,
+							input.memberId,
+						),
+					);
+				for (const d of stranded) {
+					out.strandedDisqualifications.push({
+						id: d.id,
+						meetingId,
+						category: cat.award,
+					});
+				}
+				continue;
+			}
 			const dqs = await tx
 				.update(meetingCandidateDisqualifications)
 				.set({ candidateMemberId: null, candidateGuestId: input.guestId })
 				.where(
 					dqWhere(
+						meetingId,
+						cat.award,
 						meetingCandidateDisqualifications.candidateMemberId,
 						input.memberId,
 					),
@@ -5147,7 +5213,7 @@ export async function applyUndoGuestConversion(
 		// Empty is legitimate — a guest who held no slots when converted — and the
 		// guard is still required, because drizzle compiles `inArray(col, [])` to
 		// `false` and the UPDATE would be a no-op that reads exactly like success.
-		let carried: CarriedBallotRows = { votes: [], disqualifications: [] };
+		let movedMeetingIds: string[] = [];
 		if (record.slotIds.length > 0) {
 			const movedSlots = await tx
 				.update(roleSlots)
@@ -5164,15 +5230,7 @@ export async function applyUndoGuestConversion(
 					),
 				)
 				.returning({ id: roleSlots.id, meetingId: roleSlots.meetingId });
-			// Reuse path only (#1735): the created path refuses on an open ballot
-			// and deletes the membership, so it has nothing to carry.
-			if (!record.createdMembership) {
-				carried = await carryBallotRowsToGuest(tx, {
-					memberId: membershipId,
-					guestId: input.guestId,
-					movedMeetingIds: [...new Set(movedSlots.map((s) => s.meetingId))],
-				});
-			}
+			movedMeetingIds = [...new Set(movedSlots.map((s) => s.meetingId))];
 		}
 
 		// The speeches the conversion re-owned go back to the guest (#1523), before
@@ -5354,6 +5412,18 @@ export async function applyUndoGuestConversion(
 			}
 		}
 
+		// Reuse path only (#1735): the created path refuses on an open ballot and
+		// deletes the membership, so it has nothing to carry. After the status block
+		// on purpose: it releases a reactivated member's upcoming slots, and the
+		// carry reads candidacy from the final slot state.
+		const carried: CarriedBallotRows = record.createdMembership
+			? { votes: [], disqualifications: [], strandedDisqualifications: [] }
+			: await carryBallotRowsToGuest(tx, {
+					memberId: membershipId,
+					guestId: input.guestId,
+					movedMeetingIds,
+				});
+
 		await tx
 			.update(guests)
 			.set({
@@ -5400,6 +5470,9 @@ export async function applyUndoGuestConversion(
 				...(carried.votes.length > 0 ? { carriedVotes: carried.votes } : {}),
 				...(carried.disqualifications.length > 0
 					? { carriedDisqualifications: carried.disqualifications }
+					: {}),
+				...(carried.strandedDisqualifications.length > 0
+					? { strandedDisqualifications: carried.strandedDisqualifications }
 					: {}),
 				...(record.createdMembership ? { personId: memberPersonId } : {}),
 				...(Object.keys(blanked).length > 0 ? { blanked } : {}),

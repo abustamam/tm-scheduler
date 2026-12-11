@@ -420,6 +420,10 @@ const MEETING_WRITERS: Record<string, Entry> = {
 	"src/server/guest-pipeline-logic.ts#applyRecordGuestInvite": {
 		class: "record",
 	},
+	"src/server/guest-pipeline-logic.ts#carryBallotRowsToGuest": {
+		class: "exempt",
+		reason: GUEST_REPOINT,
+	},
 	"src/server/guest-pipeline-logic.ts#applyUndoGuestConversion": {
 		class: "exempt",
 		reason: GUEST_REPOINT,
