@@ -1,18 +1,24 @@
 // @vitest-environment jsdom
 
 // AC 10 (#1758): the SMS link added beside every WhatsApp link overflows
-// nothing. The markup is the REAL attendance panel, the REAL season grid and
-// the REAL roster route, mounted in jsdom and serialised; headless Chrome then
+// nothing. The markup is the REAL agenda slot card and the REAL roster route,
+// mounted in jsdom and serialised; headless Chrome then
 // lays it out with the app's compiled Tailwind in an IFRAME of the width under
 // test (src/test/iframe-batch.ts: a window will not size below 500px, a frame
 // will). No hand-typed classes. Each case asserts the frame's own innerWidth
 // and that the measured cell is visible (non-zero width) before trusting its
 // overflow numbers.
 //
+// Not measured here: the season grid phone cell (an auto-layout <td> grows to
+// fit and the grid scrolls in its own container, so no wrapper class makes a
+// measurement there fail; `bun run mutate` SURVIVED four wrapper variants) and
+// the attendance panel (its buttons are in a closed menu).
+//
 // Browser-backed: skipped without Chrome (macOS: set CHROME_PATH to a
 // Playwright `chrome-headless-shell`); in CI a missing Chrome fails the first
 // test rather than skipping.
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { measureInFrames } from "#/test/iframe-batch";
@@ -20,6 +26,7 @@ import { buildAppCss, candidatesIn } from "#/test/pinned-column-scroll";
 import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
 
+vi.mock("#/db", () => ({ db: {} }));
 vi.mock("#/server/guest-pipeline", () => ({ updateGuest: vi.fn() }));
 vi.mock("#/server/guests", () => ({
 	getGuestProfile: vi.fn().mockResolvedValue(null),
@@ -56,10 +63,9 @@ vi.mock("sonner", () => ({
 	toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 
-import type { SeasonGridData } from "#/server/season-grid";
+import { meetingViewer } from "#/lib/meeting-viewer";
 import { Route as RosterRoute } from "../../routes/_authed/roster";
-import { MeetingAttendancePanel } from "./meeting-attendance-panel";
-import { SeasonGrid } from "./season-grid";
+import { type AgendaSlot, MeetingAgenda } from "../agenda/meeting-agenda";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -83,87 +89,79 @@ describe("SMS link geometry harness availability", () => {
 const LONG = "Bartholomew Featherstonehaugh-Cholmondeley the Third";
 const PHONE = "+14155552671";
 
-async function attendanceHtml(): Promise<string> {
+// The agenda slot card is the surface that really gains a THIRD visible inline
+// button: NudgeButtons' default `layout="inline"` shows SMS + WhatsApp + Email
+// as text buttons (the attendance panel folds them into a menu).
+async function agendaHtml(): Promise<string> {
+	const slots = [
+		{
+			id: "s1",
+			roleName: "Timer",
+			roleDefinitionId: "rd1",
+			category: "functionary",
+			isSpeakerRole: false,
+			slotIndex: 0,
+			status: "claimed",
+			assigneeId: "other",
+			assigneeName: LONG,
+			holderPhone: PHONE,
+			holderEmail: "bartholomew.featherstonehaugh@example.com",
+			holderPreferredContact: null,
+			speechTitle: null,
+			pathwayPath: null,
+			projectName: null,
+			projectLevel: null,
+			minMinutes: null,
+			maxMinutes: null,
+			description: null,
+			evaluates: null,
+		} as unknown as AgendaSlot,
+	];
+	const noop = async () => {};
 	const { container } = render(
-		<MeetingAttendancePanel
-			mode="roll"
-			roster={[
-				{
-					id: "m1",
-					name: LONG,
-					phone: PHONE,
-					email: "bartholomew.featherstonehaugh@example.com",
-				},
-			]}
-			plan={[]}
-			attendance={[]}
-			rungOverride={{}}
-			roleByMemberId={{}}
-			meetingDate="August 20, 2026"
-			shareUrl="https://example.test/m"
-			locked={false}
-			onWriteRung={vi.fn()}
-			onContacted={vi.fn()}
-			onSetAttendance={vi.fn()}
-		/>,
+		<QueryClientProvider client={new QueryClient()}>
+			<MeetingAgenda
+				slots={slots}
+				viewer={meetingViewer({
+					currentMemberId: "me",
+					canManage: true,
+					isTmod: false,
+					isGrammarian: false,
+					isEditableWindow: true,
+				})}
+				actions={{
+					claim: noop,
+					release: noop,
+					addSpeaker: noop,
+					removeSpeaker: noop,
+					confirm: noop,
+					unconfirm: noop,
+					moveSpeaker: noop,
+					removeRole: noop,
+					takeover: noop,
+					onMutated: noop,
+				}}
+				roster={[]}
+				roleRecency={{}}
+				roleByMemberId={{ other: "Timer" }}
+				unavailableMemberIds={[]}
+				shareUrl="https://gavelup.app/club/test/meeting/m1"
+				meetingDate="Jan 1, 2026"
+				meeting={
+					{
+						id: "m1",
+						clubId: "c1",
+						scheduledAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+						status: "scheduled",
+						lengthMinutes: 90,
+					} as unknown as React.ComponentProps<typeof MeetingAgenda>["meeting"]
+				}
+				meetingOver={false}
+				contactedMemberIds={[]}
+			/>
+		</QueryClientProvider>,
 	);
 	const html = container.innerHTML;
-	cleanup();
-	return html;
-}
-
-const gridData: SeasonGridData = {
-	meetings: [
-		{
-			id: "m1",
-			scheduledAt: "2026-07-01T19:00:00Z",
-			timezone: "UTC",
-			urlKey: "2026-07-01",
-			openCount: 1,
-			totalSlots: 1,
-			isPast: false,
-			isAnchor: true,
-			isCompleted: false,
-		},
-	],
-	rows: [
-		{
-			roleDefinitionId: "ti",
-			slotIndex: 0,
-			label: "Timer",
-			shortCode: "Time",
-			sortOrder: 0,
-			isSpeakerRole: false,
-		},
-	],
-	members: [
-		{
-			id: "c1",
-			name: LONG,
-			email: "bartholomew.featherstonehaugh@example.com",
-			phone: PHONE,
-		},
-	],
-	memberNames: [{ id: "c1", name: LONG }],
-	guestNames: [],
-	cells: [],
-	unavailable: [],
-	contacted: [],
-};
-
-async function gridHtml(): Promise<string> {
-	await renderUnderMemoryRouter(
-		<SeasonGrid
-			data={gridData}
-			orientation="members"
-			count="all"
-			currentMemberId="admin-1"
-			canManageOthers
-			showContact
-			clubId="club-1"
-		/>,
-	);
-	const html = document.body.innerHTML;
 	cleanup();
 	return html;
 }
@@ -221,12 +219,14 @@ type Frame = {
 	cellOverflow: number;
 	smsPastCell: number;
 	nSms: number;
+	rowRight: number;
+	rowSms: number;
 };
 
 /**
  * Inside each frame. The case id (URL hash) picks the measured cell: the
- * ancestor of the real `sms-phone` anchor that is a table cell / the roster's
- * `xl:block` div / the attendance row. The cell must have a width and its
+ * ancestor of the real `sms-phone` anchor that is the roster's
+ * `xl:block` div / the agenda's inline contact row. The cell must have a width and its
  * content must fit it.
  */
 const PROBE = `<script>
@@ -235,8 +235,9 @@ addEventListener("load", function () {
 	var id = location.hash.slice(1);
 	var sms = document.querySelector('[data-slot="sms-phone"]');
 	var cell = null;
-	if (id === "attendance") cell = document.querySelector("ul[role=list] > li");
-	else if (id === "grid") cell = sms && sms.closest("td");
+	var hrefSms = document.querySelector('a[href^="sms:"]');
+	var rowEl = hrefSms && hrefSms.parentElement;
+	if (id === "agenda") cell = rowEl;
 	else cell = sms && sms.closest("div.truncate");
 	var cr = cell ? cell.getBoundingClientRect() : { width: 0, right: 0 };
 	parent.postMessage({
@@ -247,7 +248,9 @@ addEventListener("load", function () {
 			cellWidth: cr.width,
 			cellOverflow: cell ? cell.scrollWidth - cell.clientWidth : 999,
 			smsPastCell: sms ? sms.getBoundingClientRect().right - cr.right : 0,
-			nSms: document.querySelectorAll('[data-slot="sms-phone"]').length
+			nSms: document.querySelectorAll('[data-slot="sms-phone"]').length,
+			rowRight: cell ? cr.right : 0,
+			rowSms: id === "agenda" && cell ? cell.querySelectorAll('a[href^="sms:"]').length : 0
 		}
 	}, "*");
 });
@@ -261,8 +264,7 @@ describe.skipIf(!hasChrome)(
 
 		beforeAll(async () => {
 			const html = {
-				attendance: await attendanceHtml(),
-				grid: await gridHtml(),
+				agenda: await agendaHtml(),
 				roster: await rosterHtml(),
 			};
 			const css = await buildAppCss(
@@ -272,8 +274,7 @@ describe.skipIf(!hasChrome)(
 				`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${h}</body></html>`;
 			for (const [id, f] of measureInFrames<Frame>(
 				[
-					{ id: "attendance", html: doc(html.attendance), width: 375 },
-					{ id: "grid", html: doc(html.grid), width: 375 },
+					{ id: "agenda", html: doc(html.agenda), width: 375 },
 					{ id: "roster", html: doc(html.roster), width: 1280 },
 				],
 				{ probe: PROBE, frameHeight: 812 },
@@ -281,23 +282,14 @@ describe.skipIf(!hasChrome)(
 				results.set(id, f);
 		});
 
-		// protects=the attendance panel's roll row, which now holds an SMS draft in its Contact menu, still fits a real 375px viewport; fails_when=the row grows past the viewport or the frame is not 375 wide; no_claim=the menu's open state (the SMS item lives in a closed menu, so this guards the row, not the item)
-		it("attendance panel row fits 375px", () => {
-			const r = results.get("attendance") as Frame;
+		// protects=the agenda slot card's INLINE contact row (SMS + WhatsApp + Email, the third visible button this change adds) stays inside a real 375px viewport; fails_when=the row cannot wrap or shrink and spills past the frame, or the page scrolls sideways; no_claim=the attendance panel (its buttons sit in a closed Contact menu, layout=menu, so the SMS item never reaches a measured row)
+		it("agenda slot inline contact row fits 375px", () => {
+			const r = results.get("agenda") as Frame;
 			expect(r.innerWidth).toBe(375);
 			expect(r.cellWidth).toBeGreaterThan(0);
-			expect(r.docOverflow).toBeLessThanOrEqual(0);
+			expect(r.rowSms).toBe(1);
+			expect(r.rowRight).toBeLessThanOrEqual(r.clientWidth + 0.5);
 			expect(r.cellOverflow).toBeLessThanOrEqual(0.5);
-		});
-
-		// protects=the season grid's phone cell holds the number plus the SMS icon without its content spilling the cell, at 375px; fails_when=the SMS anchor sticks out of the cell or the document scrolls sideways; no_claim=the grid's own scroller clipping (season-grid-geometry.test.ts)
-		it("season grid phone cell fits 375px", () => {
-			const r = results.get("grid") as Frame;
-			expect(r.innerWidth).toBe(375);
-			expect(r.nSms).toBe(1);
-			expect(r.cellWidth).toBeGreaterThan(0);
-			expect(r.cellOverflow).toBeLessThanOrEqual(0.5);
-			expect(r.smsPastCell).toBeLessThanOrEqual(0.5);
 			expect(r.docOverflow).toBeLessThanOrEqual(0);
 		});
 

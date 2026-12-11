@@ -139,6 +139,15 @@ describe("a share that fails", () => {
 	});
 });
 
+describe("the promote sheet's first tab (#1758)", () => {
+	// protects=the first draft tab is labelled "Message" (a text draft for any app) and no tab is still named "WhatsApp"; fails_when=the tab label reverts to WhatsApp or the tab is removed; no_claim=the draft's text or the Email and Flyer tabs
+	it("is labelled 'Message', not 'WhatsApp'", async () => {
+		await renderDrafts();
+		expect(screen.getByRole("tab", { name: "Message" })).toBeTruthy();
+		expect(screen.queryByRole("tab", { name: "WhatsApp" })).toBeNull();
+	});
+});
+
 describe("the email draft", () => {
 	it("Copy subject copies the subject line", async () => {
 		const user = await renderDrafts();
