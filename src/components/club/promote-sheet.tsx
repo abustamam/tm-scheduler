@@ -281,14 +281,14 @@ export function PromoDrafts({
 			) : null}
 			<Tabs defaultValue="whatsapp">
 				<TabsList>
-					<TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
+					<TabsTrigger value="whatsapp">Message</TabsTrigger>
 					<TabsTrigger value="email">Email</TabsTrigger>
 					<TabsTrigger value="flyer">Flyer</TabsTrigger>
 				</TabsList>
 
 				<TabsContent value="whatsapp" className="space-y-2">
 					<Label htmlFor="promo-whatsapp" className="sr-only">
-						WhatsApp message
+						Group message
 					</Label>
 					<Textarea
 						id="promo-whatsapp"

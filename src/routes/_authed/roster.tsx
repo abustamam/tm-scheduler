@@ -21,6 +21,7 @@ import {
 	ROSTER_STATS_GRID_CLASS,
 	ROSTER_TABLE_GRID,
 } from "#/components/route-layout";
+import { SmsPhoneLink } from "#/components/sms-phone-link";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -679,7 +680,18 @@ function Roster() {
 										: "pointer-events-none",
 								)}
 							>
-								<WhatsAppPhoneLink phone={m.phone} name={m.name} fallback="—" />
+								<span className="flex items-center gap-1.5">
+									<span className="min-w-0 truncate">
+										<WhatsAppPhoneLink
+											phone={m.phone}
+											name={m.name}
+											fallback="—"
+										/>
+									</span>
+									{m.preferredContact !== "whatsapp" ? (
+										<SmsPhoneLink phone={m.phone} name={m.name} />
+									) : null}
+								</span>
 							</div>
 
 							{/* Invite control (managers) + chevron */}

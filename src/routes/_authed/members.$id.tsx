@@ -24,6 +24,7 @@ import {
 import { PageContainer } from "#/components/page-container";
 import { PathEnrollmentManager } from "#/components/pathways/path-enrollment-manager";
 import { PathwaysProgress } from "#/components/pathways/pathways-progress";
+import { SmsPhoneLink } from "#/components/sms-phone-link";
 import {
 	firstUndatedPastId,
 	PastSpeechRow,
@@ -807,12 +808,15 @@ function UnscheduledSpeeches({
 
 /**
  * The member page's contact links (#1093): the EFFECTIVE preferred method's
- * link first, with a "Preferred" badge, then email, then WhatsApp, each only
+ * link first, with a "Preferred" badge, then email, SMS, WhatsApp, each only
  * when its data exists and never twice.
  *
- * Call and SMS have no link of their own anywhere else, so a `tel:` or `sms:`
- * link appears ONLY while it is the effective preference, and goes the moment
- * the preference stops being effective (the phone removed after they chose it).
+ * A `tel:` link appears ONLY while Call is the effective preference, and goes
+ * the moment the preference stops being effective (the phone removed after they
+ * chose it). An `sms:` link appears whenever WhatsApp is NOT the preference
+ * (#1758): a phone number with no stated preference must still be textable.
+ * When SMS is not the preference it is the icon-only `SmsPhoneLink`, so the
+ * number is not printed twice.
  * `preferredContact` is already the effective value from the server.
  */
 function MemberContactLinks({
@@ -897,6 +901,9 @@ function MemberContactLinks({
 				</span>
 			) : null}
 			{preferred !== "email" ? emailLink : null}
+			{preferred !== "whatsapp" && preferred !== "sms" ? (
+				<SmsPhoneLink key="sms" phone={member.phone} name={member.name} />
+			) : null}
 			{preferred !== "whatsapp" ? whatsappLink : null}
 		</div>
 	);

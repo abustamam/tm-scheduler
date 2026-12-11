@@ -72,3 +72,23 @@ describe("LineupBlastSheet preview (#1719)", () => {
 		expect(doc.querySelector(".bg-warning-soft")).toBeNull();
 	});
 });
+
+describe("LineupBlastSheet copy button wording (#1758)", () => {
+	// protects=the lineup blast's copy button reads "Copy as text" (it pastes anywhere, WhatsApp is no longer named) and the old "Copy for WhatsApp" is gone; fails_when=the label reverts to naming WhatsApp or the button is renamed or removed; no_claim=what is copied (the builder's tests) or the Share button
+	it("labels the copy button 'Copy as text', not 'Copy for WhatsApp'", async () => {
+		getLineupBlast.mockResolvedValue(DATA);
+		render(
+			<LineupBlastSheet
+				open
+				onOpenChange={() => {}}
+				meetingId={DATA.meeting.id}
+				selfMemberId={null}
+			/>,
+		);
+		await screen.findByTestId("lineup-preview");
+		expect(screen.getByRole("button", { name: "Copy as text" })).toBeTruthy();
+		expect(
+			screen.queryByRole("button", { name: /copy for whatsapp/i }),
+		).toBeNull();
+	});
+});

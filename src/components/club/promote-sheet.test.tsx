@@ -86,7 +86,7 @@ describe("the WhatsApp draft", () => {
 
 	it("a one-time edit is what gets copied", async () => {
 		const user = await renderDrafts();
-		const box = screen.getByLabelText("WhatsApp message");
+		const box = screen.getByLabelText("Group message");
 		await user.clear(box);
 		await user.type(box, "Custom hello");
 		await user.click(screen.getByRole("button", { name: /^copy$/i }));
@@ -136,6 +136,15 @@ describe("a share that fails", () => {
 		await user.click(screen.getByRole("button", { name: /share/i }));
 		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
 		expect(writeText.mock.calls[0]?.[0]).toContain(LINK);
+	});
+});
+
+describe("the promote sheet's first tab (#1758)", () => {
+	// protects=the first draft tab is labelled "Message" (a text draft for any app) and no tab is still named "WhatsApp"; fails_when=the tab label reverts to WhatsApp or the tab is removed; no_claim=the draft's text or the Email and Flyer tabs
+	it("is labelled 'Message', not 'WhatsApp'", async () => {
+		await renderDrafts();
+		expect(screen.getByRole("tab", { name: "Message" })).toBeTruthy();
+		expect(screen.queryByRole("tab", { name: "WhatsApp" })).toBeNull();
 	});
 });
 
@@ -207,7 +216,7 @@ describe("template warnings", () => {
 			"{hots}",
 		);
 		expect(
-			(screen.getByLabelText("WhatsApp message") as HTMLTextAreaElement).value,
+			(screen.getByLabelText("Group message") as HTMLTextAreaElement).value,
 		).toContain("RSVP to {hots}");
 	});
 });
@@ -260,7 +269,7 @@ describe("the sheet's meeting picker (#1537)", () => {
 		await renderUnderMemoryRouter(
 			<PromoteSheet open onOpenChange={() => {}} clubId="c1" />,
 		);
-		await screen.findByLabelText("WhatsApp message");
+		await screen.findByLabelText("Group message");
 		expect(screen.queryByLabelText("Meeting")).toBeNull();
 	});
 });

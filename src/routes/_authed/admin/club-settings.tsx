@@ -895,9 +895,9 @@ function ClubSettings() {
 					/>
 					<p className="text-xs text-muted-foreground">
 						Added to member and guest phone numbers that don't include a country
-						code, so the "Nudge on WhatsApp" links work and the same number
-						typed two ways is recognized as one person. Leave blank to use +1
-						(US/Canada) — set yours if your club is elsewhere.
+						code, so the "Nudge" links work and the same number typed two ways
+						is recognized as one person. Leave blank to use +1 (US/Canada) — set
+						yours if your club is elsewhere.
 					</p>
 				</div>
 				<Button type="submit" disabled={submitting} className="w-full">

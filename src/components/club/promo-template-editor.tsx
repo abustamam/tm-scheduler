@@ -222,11 +222,11 @@ export function PromoTemplateEditor({
 				</Button>
 			</div>
 			<p className="text-sm text-muted-foreground">
-				One template drafts a WhatsApp message, an email and a flyer for any
-				meeting. You copy or share them yourself; nothing is sent from GavelUp.
-				The highlighted words, like Date and Theme, fill in by themselves for
-				each meeting. Type @ to add one. A line with nothing to fill in, such as
-				Theme for a meeting without one, is left out.
+				One template drafts a group-chat or text message, an email and a flyer
+				for any meeting. You copy or share them yourself; nothing is sent from
+				GavelUp. The highlighted words, like Date and Theme, fill in by
+				themselves for each meeting. Type @ to add one. A line with nothing to
+				fill in, such as Theme for a meeting without one, is left out.
 			</p>
 
 			{storedInvalid ? (

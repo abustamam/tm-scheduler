@@ -1,4 +1,5 @@
 import { Mail } from "lucide-react";
+import { SmsPhoneLink } from "#/components/sms-phone-link";
 import { WhatsAppPhoneLink } from "#/components/whatsapp-phone-link";
 import { mailtoHref } from "#/lib/mailto";
 
@@ -33,7 +34,12 @@ export function MemberContactLinks({
 					{email}
 				</a>
 			) : null}
-			{phone ? <WhatsAppPhoneLink phone={phone} name={name} /> : null}
+			{phone ? (
+				<span className="inline-flex items-center gap-1.5">
+					<WhatsAppPhoneLink phone={phone} name={name} />
+					<SmsPhoneLink phone={phone} name={name} />
+				</span>
+			) : null}
 		</>
 	);
 }

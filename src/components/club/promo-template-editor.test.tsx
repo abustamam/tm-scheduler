@@ -77,7 +77,7 @@ describe("PromoTemplateEditor", () => {
 		const why = screen.getByLabelText("Why join");
 		await user.clear(why);
 		await user.type(why, "Speak{enter}{enter}  Lead  ");
-		await user.click(screen.getByLabelText("Why join in WhatsApp"));
+		await user.click(screen.getByLabelText("Why join in Message"));
 		await user.click(screen.getByRole("button", { name: /save template/i }));
 		await waitFor(() => expect(updatePromoTemplate).toHaveBeenCalledTimes(1));
 		const sent = vi.mocked(updatePromoTemplate).mock.calls[0]?.[0] as {
@@ -149,13 +149,13 @@ describe("PromoTemplateEditor wiring (#1536)", () => {
 		const { user } = renderEditor();
 		const headline = screen.getByLabelText("Headline") as HTMLTextAreaElement;
 		await user.type(headline, " more");
-		await user.click(screen.getByLabelText("Why join in WhatsApp"));
+		await user.click(screen.getByLabelText("Why join in Message"));
 		await user.click(screen.getByRole("button", { name: "Discard changes" }));
 		expect(headline.value).toBe(
 			"You're invited to Toastmasters: {Club name}, {Date}",
 		);
 		expect(
-			(screen.getByLabelText("Why join in WhatsApp") as HTMLInputElement)
+			(screen.getByLabelText("Why join in Message") as HTMLInputElement)
 				.checked,
 		).toBe(true);
 		expect(discard()).toBeNull();
@@ -166,7 +166,7 @@ describe("PromoTemplateEditor wiring (#1536)", () => {
 	// no_claim=the toggle's effect on what Save sends.
 	it("a single toggle alone opens Discard", async () => {
 		const { user } = renderEditor();
-		await user.click(screen.getByLabelText("Why join in WhatsApp"));
+		await user.click(screen.getByLabelText("Why join in Message"));
 		expect(discard()).not.toBeNull();
 	});
 
@@ -453,7 +453,7 @@ describe("live preview (#1537)", () => {
 				.length,
 		).toBeGreaterThan(0);
 		expect(screen.getAllByRole("checkbox", { hidden: true })).toHaveLength(9);
-		await user.click(screen.getByLabelText("Intro in WhatsApp"));
+		await user.click(screen.getByLabelText("Intro in Message"));
 		await user.click(screen.getByRole("button", { name: /save template/i }));
 		await waitFor(() => expect(updatePromoTemplate).toHaveBeenCalledTimes(1));
 		expect(
@@ -476,7 +476,7 @@ describe("live preview (#1537)", () => {
 		const { user } = renderEditor();
 		await waitFor(() => expect(whatsapp()).not.toBeNull());
 		expect(within(whatsapp()).getByText("Where: Library")).toBeTruthy();
-		await user.click(screen.getByLabelText("Intro in WhatsApp"));
+		await user.click(screen.getByLabelText("Intro in Message"));
 		expect(within(whatsapp()).queryByText("Where: Library")).toBeNull();
 		await user.click(screen.getByRole("button", { name: /save template/i }));
 		await waitFor(() => expect(updatePromoTemplate).toHaveBeenCalledTimes(1));

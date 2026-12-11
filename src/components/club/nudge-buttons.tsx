@@ -300,7 +300,7 @@ export function NudgeButtons(props: NudgeButtonsProps) {
 
 	const callUrl = preferredContact === "call" ? telHref(phone) : null;
 	const smsUrl =
-		preferredContact === "sms"
+		preferredContact !== "whatsapp"
 			? smsHref(phone, ios ? "ios" : platform, nudge.message)
 			: null;
 
@@ -396,7 +396,8 @@ export function NudgeButtons(props: NudgeButtonsProps) {
 			external: false,
 		},
 	};
-	// Preferred first (Call/SMS only exist when preferred), then today's order.
+	// Preferred first (Call only exists when preferred; SMS whenever WhatsApp is not
+	// preferred), then today's order.
 	const order: ContactMethod[] = ["call", "sms", "whatsapp", "email"];
 	if (preferredContact) {
 		order.splice(order.indexOf(preferredContact), 1);

@@ -744,7 +744,8 @@ describe("tap-to-nudge confirm gate (#37)", () => {
 
 	it("leads with the holder's preferred contact (#1094)", () => {
 		// Wiring: `slot.holderPreferredContact` reaches `NudgeButtons`. Severing it
-		// leaves the classic two buttons and no SMS link.
+		// makes SMS render without the "Preferred" badge (and not first), so the
+		// "SMSPreferred" entry below no longer matches.
 		renderAgenda(manager(), [
 			{
 				...filled(),
