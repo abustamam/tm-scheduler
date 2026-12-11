@@ -12,6 +12,7 @@ import {
 	EARLIEST_CHARTER_DATE,
 	isCalendarDate,
 	latestCharterDate,
+	normalizeClubNumber,
 	optionalClubNumberSchema,
 } from "./club-charter";
 
@@ -103,6 +104,35 @@ describe("optionalClubNumberSchema", () => {
 				optionalClubNumberSchema.safeParse(bad).error?.issues[0]?.message,
 				bad,
 			).toBe(CLUB_NUMBER_FORMAT_MESSAGE);
+		}
+	});
+});
+
+describe("club numbers are never zero-padded (#1751)", () => {
+	// protects=the stored/compared form of a club number is the unpadded digits;
+	// fails_when=a padded number keeps its zeros or an all-zero one normalizes to ""/"0";
+	// no_claim=none beyond protects (pure functions, no fixtures).
+	it("normalizeClubNumber strips leading zeros and refuses all zeros", () => {
+		expect(normalizeClubNumber("00004896")).toBe("4896");
+		expect(normalizeClubNumber("4896")).toBe("4896");
+		expect(normalizeClubNumber("10")).toBe("10");
+		expect(normalizeClubNumber("0")).toBeNull();
+		expect(normalizeClubNumber("00000000")).toBeNull();
+	});
+
+	// protects=every writer sharing optionalClubNumberSchema stores unpadded or null;
+	// fails_when=padded input passes through, blank stops being null, all zeros is accepted;
+	// no_claim=does not prove each writer uses this schema (the integration tests do for the console).
+	it("optionalClubNumberSchema normalizes, keeps blank as null, refuses all zeros", () => {
+		expect(optionalClubNumberSchema.parse("00004896")).toBe("4896");
+		expect(optionalClubNumberSchema.parse("4896")).toBe("4896");
+		for (const blank of ["", "  ", null, undefined]) {
+			expect(optionalClubNumberSchema.parse(blank)).toBeNull();
+		}
+		for (const bad of ["0", "00000000", "12a"]) {
+			const r = optionalClubNumberSchema.safeParse(bad);
+			expect(r.success).toBe(false);
+			expect(r.error?.issues[0]?.message).toBe(CLUB_NUMBER_FORMAT_MESSAGE);
 		}
 	});
 });

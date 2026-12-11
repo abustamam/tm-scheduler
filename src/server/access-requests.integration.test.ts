@@ -266,6 +266,20 @@ describe.skipIf(!hasTestDb)("submitAccessRequestLogic (#866)", () => {
 		});
 	});
 
+	// protects=a padded club number is stored unpadded and an all-zero one is refused before any write;
+	// fails_when=00004896 is stored as typed, or 0000 is accepted;
+	// no_claim=parses with accessRequestSchema like the server fn; no HTTP layer.
+	it("stores a padded club number unpadded and refuses all zeros (#1751)", async () => {
+		await submit({ clubNumber: "00004896" });
+		const [row] = await runRows();
+		expect(row.clubNumber).toBe("4896");
+
+		const bad = accessRequestSchema.safeParse(form({ clubNumber: "0000" }));
+		expect(bad.success).toBe(false);
+		expect(bad.error?.issues[0]?.message).toBe("A club number is digits only.");
+		expect(await runRows()).toHaveLength(1);
+	});
+
 	it("drops the other kind's fields", async () => {
 		await submit({
 			kind: "district",

@@ -75,6 +75,41 @@ describe.skipIf(!hasTestDb)("resolveClubByIdentifier", () => {
 		const club = await resolveClubByIdentifier(collide);
 		expect(club?.id).toBe(seed.clubId);
 	});
+	// protects=a zero-padded club-number URL opens the club stored unpadded, a digit slug still beats a number, and an all-zero segment matches no club;
+	// fails_when=00004896 resolves to nothing, a number match outranks a digit slug, or 0000 matches a null/empty club_number;
+	// no_claim=the digit-slug club is a bare inserted row; the Next route layer is not exercised.
+	it("opens a padded club-number URL; digit slug keeps precedence (#1751)", async () => {
+		const n = String(Math.floor(100_000 + Math.random() * 899_999));
+		await testDb
+			.update(clubs)
+			.set({ clubNumber: n })
+			.where(eq(clubs.id, seed.clubId));
+		expect((await resolveClubByIdentifier(`00${n}`))?.id).toBe(seed.clubId);
+		expect((await resolveClubByIdentifier(n))?.id).toBe(seed.clubId);
+
+		// Another club whose SLUG is the padded digits wins over the number match.
+		const slugOwnerId = randomUUID();
+		extraClubIds.push(slugOwnerId);
+		await testDb.insert(clubs).values({
+			id: slugOwnerId,
+			name: "Digit Slug",
+			slug: `00${n}`,
+			clubNumber: `x-${slugOwnerId}`,
+		});
+		expect((await resolveClubByIdentifier(`00${n}`))?.id).toBe(slugOwnerId);
+		expect((await resolveClubByIdentifier(n))?.id).toBe(seed.clubId);
+
+		// All zeros: no number condition, so a club with an empty number is not matched.
+		const emptyId = randomUUID();
+		extraClubIds.push(emptyId);
+		await testDb.insert(clubs).values({
+			id: emptyId,
+			name: "Empty Number",
+			slug: `empty-${emptyId}`,
+			clubNumber: "",
+		});
+		await expect(resolveClubByIdentifier("0000")).resolves.toBeNull();
+	});
 	it("returns null for an unknown identifier", async () => {
 		await expect(
 			resolveClubByIdentifier("nope-does-not-exist"),

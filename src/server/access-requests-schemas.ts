@@ -10,6 +10,7 @@ import {
 	CHARTER_STATUSES,
 	CLUB_NUMBER_MAX,
 	CLUB_NUMBER_PATTERN,
+	normalizeClubNumber,
 } from "#/lib/club-charter";
 import { isValidRef } from "#/lib/marketing-ref";
 
@@ -97,7 +98,12 @@ export const accessRequestSchema = z
 		clubNumber: optionalPattern(
 			B.clubNumberPattern,
 			"A club number is digits only.",
-		),
+		)
+			.refine(
+				(v) => v === undefined || normalizeClubNumber(v) !== null,
+				"A club number is digits only.",
+			)
+			.transform((v) => (v === undefined ? undefined : normalizeClubNumber(v))),
 		/**
 		 * Whether the club is still forming (#944): a chartering club may ask
 		 * with no club number yet. Optional, and never a reason to reject — a

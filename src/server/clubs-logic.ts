@@ -8,6 +8,7 @@ import { clubs, meetings, roleDefinitions, venues } from "#/db/schema";
 import { AGENDA_LAYOUTS, type AgendaLayout } from "#/lib/agenda-layouts";
 import { GE_LOCKED_MESSAGE } from "#/lib/club-agendas-copy";
 import { isClubArchived } from "#/lib/club-archive";
+import { CLUB_NUMBER_RE, normalizeClubNumber } from "#/lib/club-charter";
 import { normalizeScheduleText } from "#/lib/club-schedule-settings";
 import {
 	CLUB_TIMEZONES,
@@ -105,7 +106,11 @@ export async function resolveClubByIdentifier(
 
 	// Build match conditions. Only compare against `id` when the segment is a
 	// real UUID — otherwise Postgres throws "invalid input syntax for type uuid".
-	const conds: SQL[] = [eq(clubs.slug, lower), eq(clubs.clubNumber, seg)];
+	// A numeric segment matches the number as stored, which has no leading
+	// zeros (#1751). An all-zero segment normalizes to null: no number condition.
+	const numberSeg = CLUB_NUMBER_RE.test(seg) ? normalizeClubNumber(seg) : seg;
+	const conds: SQL[] = [eq(clubs.slug, lower)];
+	if (numberSeg !== null) conds.push(eq(clubs.clubNumber, numberSeg));
 	if (UUID_RE.test(seg)) conds.push(eq(clubs.id, seg));
 
 	const rows = await db
@@ -125,7 +130,9 @@ export async function resolveClubByIdentifier(
 	// Precedence: slug > club number > id.
 	return (
 		rows.find((r) => r.slug === lower) ??
-		rows.find((r) => r.clubNumber === seg) ??
+		(numberSeg === null
+			? undefined
+			: rows.find((r) => r.clubNumber === numberSeg)) ??
 		rows[0]
 	);
 }
