@@ -24,7 +24,8 @@ import { describe, expect, it } from "vitest";
 import { tabsListVariants } from "#/components/ui/tabs";
 import { cn } from "#/lib/utils";
 import { readSource } from "#/test/guard-source";
-import { buildAppCss, renderAndReadTitle } from "#/test/pinned-column-scroll";
+import { measureInFrames } from "#/test/iframe-batch";
+import { buildAppCss } from "#/test/pinned-column-scroll";
 import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -32,6 +33,8 @@ const EDITOR = readSource(resolve(HERE, "guest-invite-template-editor.tsx"));
 const TABS = readSource(resolve(HERE, "../ui/tabs.tsx"));
 
 const hasChrome = findChrome() !== null;
+
+const PHONE_WIDTH = 375;
 
 /** The class string of the editor's tab list and of its triggers, from source. */
 function editorClasses(): { list: string; trigger: string } {
@@ -97,35 +100,55 @@ function fixture(listClass: string, triggerClass: string) {
 
 async function measure(listClass: string, triggerClass: string) {
 	const { html, classes } = fixture(listClass, triggerClass);
-	const title = renderAndReadTitle({
-		bodyHtml: html,
-		css: await buildAppCss(classes),
-		viewport: { width: 375, height: 812 },
-		tmpPrefix: "guest-invite-tabs-",
-		script: `<script>
-			var list = document.getElementById("list");
-			var after = document.getElementById("after").getBoundingClientRect();
-			var tabs = Array.from(list.querySelectorAll("[role=tab]"));
-			var lowest = Math.max.apply(null, tabs.map(function (t) { return t.getBoundingClientRect().bottom; }));
-			document.title = [
-				"listBottom=" + list.getBoundingClientRect().bottom,
-				"lowestTab=" + lowest,
-				"afterTop=" + after.top,
-				"minTab=" + Math.min.apply(null, tabs.map(function (t) { return t.getBoundingClientRect().height; })),
-				"docOverflows=" + (document.documentElement.scrollWidth > window.innerWidth),
-			].join("|");
-		</script>`,
-	});
-	const kv = new Map(
-		title.split("|").map((p) => p.split("=") as [string, string]),
-	);
-	if (!kv.has("afterTop")) throw new Error(`probe returned: ${title}`);
+	const css = await buildAppCss(classes);
+	// Measured in an IFRAME of the phone width: regular headless Chrome (CI)
+	// will not size a WINDOW below 500px, so `--window-size=375` measured 500.
+	// Edges read `clientWidth` (a frame draws a 15px scrollbar a phone does
+	// not), which is stricter than a phone.
+	const probe = `<script>
+addEventListener("load", function () {
+	var d = document.documentElement;
+	var list = document.getElementById("list");
+	var after = document.getElementById("after").getBoundingClientRect();
+	var tabs = Array.from(list.querySelectorAll("[role=tab]"));
+	var lowest = Math.max.apply(null, tabs.map(function (t) { return t.getBoundingClientRect().bottom; }));
+	parent.postMessage({ id: location.hash.slice(1), frame: {
+		innerWidth: innerWidth,
+		listBottom: list.getBoundingClientRect().bottom,
+		lowestTab: lowest,
+		afterTop: after.top,
+		minTab: Math.min.apply(null, tabs.map(function (t) { return t.getBoundingClientRect().height; })),
+		docOverflows: d.scrollWidth > d.clientWidth
+	} }, "*");
+});
+</script>`;
+	const r = measureInFrames<{
+		innerWidth: number;
+		listBottom: number;
+		lowestTab: number;
+		afterTop: number;
+		minTab: number;
+		docOverflows: boolean;
+	}>(
+		[
+			{
+				id: "tabs",
+				width: PHONE_WIDTH,
+				html: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${html}</body></html>`,
+			},
+		],
+		{ probe, frameHeight: 812 },
+	).get("tabs");
+	if (!r) throw new Error("probe returned nothing");
+	// The viewport really is the width under test, or every number below
+	// describes some other layout.
+	expect(r.innerWidth).toBe(PHONE_WIDTH);
 	return {
-		listBottom: Number(kv.get("listBottom")),
-		lowestTab: Number(kv.get("lowestTab")),
-		afterTop: Number(kv.get("afterTop")),
-		minTab: Number(kv.get("minTab")),
-		docOverflows: kv.get("docOverflows") === "true",
+		listBottom: r.listBottom,
+		lowestTab: r.lowestTab,
+		afterTop: r.afterTop,
+		minTab: r.minTab,
+		docOverflows: r.docOverflows,
 	};
 }
 
