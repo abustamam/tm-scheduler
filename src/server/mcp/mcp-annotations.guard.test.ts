@@ -32,6 +32,7 @@ describe("MCP tool annotations", () => {
 		).toEqual([
 			"find_people",
 			"get_agenda",
+			"get_attendance",
 			"get_import_report",
 			"get_lineup_blast",
 			"get_my_feedback",

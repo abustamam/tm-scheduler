@@ -216,6 +216,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"edit_speaker_slots",
 			"find_people",
 			"get_agenda",
+			"get_attendance",
 			"get_import_report",
 			"get_lineup_blast",
 			"get_my_feedback",
@@ -614,6 +615,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			toolsCall("list_meetings", { clubId: seed.clubId }),
 			toolsCall("find_people", { clubId: seed.clubId }),
 			toolsCall("get_agenda", { meetingId: seed.meetingId }),
+			toolsCall("get_attendance", { meetingId: seed.meetingId }),
 			toolsCall("record_guest_book", {
 				clubId: seed.clubId,
 				meetingDate: pastDate,

@@ -35,6 +35,7 @@ import { editRoleSlotsTool } from "./edit-role-slots";
 import { editSpeakerSlotsTool } from "./edit-speaker-slots";
 import { findPeopleTool } from "./find-people";
 import { getAgendaTool } from "./get-agenda";
+import { getAttendanceTool } from "./get-attendance";
 import { getImportReportTool } from "./get-import-report";
 import { getLineupBlastTool } from "./get-lineup-blast";
 import { getMyFeedbackTool } from "./get-my-feedback";
@@ -69,6 +70,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	whoamiTool,
 	listMeetingsTool,
 	getAgendaTool,
+	getAttendanceTool,
 	getLineupBlastTool,
 	getImportReportTool,
 	getMyFeedbackTool,
