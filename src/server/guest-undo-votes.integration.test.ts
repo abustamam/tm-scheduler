@@ -10,16 +10,20 @@
  * source file. `#/db` is mocked to the TEST_DATABASE_URL client; the suite
  * skips when unset.
  */
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	activityLog,
 	guests,
 	meetingAwards,
+	meetingCandidateDisqualifications,
 	meetings,
 	meetingVoteSessions,
 	meetingVotes,
 	members,
 	people,
+	roleDefinitions,
+	roleSlots,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -37,6 +41,7 @@ const {
 	applyUndoGuestConversion,
 	UNDO_OPEN_BALLOT_MESSAGE,
 } = await import("#/server/guest-pipeline-logic");
+const { loadTally } = await import("#/server/voting-logic");
 
 describe.skipIf(!hasTestDb)(
 	"undo guest conversion: ballot votes (#1323)",
@@ -199,6 +204,321 @@ describe.skipIf(!hasTestDb)(
 			});
 			const res = await undo(guestId);
 			expect(res.membershipDeleted).toBe(true);
+		});
+	},
+);
+
+/**
+ * #1735: undoing a conversion that REUSED a membership hands the slots back to
+ * the guest and leaves the member. Award candidates come from slot holders, so
+ * votes and rulings naming the member for a moved slot's candidacy have to move
+ * to the guest, or the tally credits nobody.
+ */
+describe.skipIf(!hasTestDb)(
+	"undo guest conversion: reuse path carries ballot rows (#1735)",
+	() => {
+		let seed: SeededClub;
+		let strayPeople: string[] = [];
+
+		beforeEach(async () => {
+			seed = await seedClub();
+			strayPeople = [];
+		});
+
+		afterEach(async () => {
+			await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
+			if (strayPeople.length > 0) {
+				await testDb.delete(people).where(inArray(people.id, strayPeople));
+			}
+		});
+
+		async function roleDef(category: "speaker" | "evaluator") {
+			const [r] = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: seed.clubId,
+					name: category,
+					category,
+					isSpeakerRole: category === "speaker",
+				})
+				.returning({ id: roleDefinitions.id });
+			if (!r) throw new Error("Failed to seed role definition");
+			return r.id;
+		}
+
+		async function slot(
+			meetingId: string,
+			roleDefinitionId: string,
+			holder: { guestId?: string; memberId?: string },
+			slotIndex = 0,
+		) {
+			const [s] = await testDb
+				.insert(roleSlots)
+				.values({
+					meetingId,
+					roleDefinitionId,
+					slotIndex,
+					assignedGuestId: holder.guestId ?? null,
+					assignedMemberId: holder.memberId ?? null,
+					status: "claimed",
+				})
+				.returning({ id: roleSlots.id });
+			if (!s) throw new Error("Failed to seed slot");
+			return s.id;
+		}
+
+		async function otherMeeting() {
+			const [m] = await testDb
+				.insert(meetings)
+				.values({
+					clubId: seed.clubId,
+					scheduledAt: new Date(Date.now() + 21 * 24 * 60 * 60 * 1000),
+					status: "scheduled",
+				})
+				.returning({ id: meetings.id });
+			if (!m) throw new Error("Failed to seed meeting");
+			return m.id;
+		}
+
+		/** A guest holding `speaker` and `evaluator` slots on the seeded meeting,
+		 *  converted onto an EXISTING membership (the reuse path). */
+		async function reusedConversion() {
+			const email = `carry-${Date.now()}-${Math.random().toString(36).slice(2)}@example.com`;
+			const [person] = await testDb
+				.insert(people)
+				.values({ name: "Carry Cora", email })
+				.returning({ id: people.id });
+			if (!person) throw new Error("Failed to seed person");
+			strayPeople.push(person.id);
+			const [existing] = await testDb
+				.insert(members)
+				.values({
+					clubId: seed.clubId,
+					personId: person.id,
+					name: "Carry Cora",
+				})
+				.returning({ id: members.id });
+			if (!existing) throw new Error("Failed to seed membership");
+			const [g] = await testDb
+				.insert(guests)
+				.values(
+					await withGuestPerson(
+						{ clubId: seed.clubId, name: "Carry Cora" },
+						testDb,
+					),
+				)
+				.returning({ id: guests.id, personId: guests.personId });
+			if (!g) throw new Error("Failed to seed guest");
+			await testDb
+				.update(people)
+				.set({ email })
+				.where(eq(people.id, g.personId));
+			const speaker = await roleDef("speaker");
+			const evaluator = await roleDef("evaluator");
+			await slot(seed.meetingId, speaker, { guestId: g.id });
+			await slot(seed.meetingId, evaluator, { guestId: g.id });
+			const res = await applyConvertGuestToMember({
+				clubId: seed.clubId,
+				guestId: g.id,
+				actorMemberId: seed.adminMemberId,
+			});
+			expect(res.membershipId).toBe(existing.id);
+			return { guestId: g.id, membershipId: existing.id, speaker, evaluator };
+		}
+
+		function undo(guestId: string) {
+			return applyUndoGuestConversion({
+				clubId: seed.clubId,
+				guestId,
+				actorMemberId: seed.adminMemberId,
+			});
+		}
+
+		async function voteFor(
+			meetingId: string,
+			category: "best_speaker" | "best_evaluator" | "best_table_topics",
+			candidateMemberId: string,
+			voterMemberId: string = seed.memberId,
+		) {
+			const [existing] = await testDb
+				.select({ id: meetingVoteSessions.id })
+				.from(meetingVoteSessions)
+				.where(
+					and(
+						eq(meetingVoteSessions.meetingId, meetingId),
+						eq(meetingVoteSessions.category, category),
+					),
+				);
+			let sessionId = existing?.id;
+			if (!sessionId) {
+				const [s] = await testDb
+					.insert(meetingVoteSessions)
+					.values({ meetingId, category })
+					.returning({ id: meetingVoteSessions.id });
+				sessionId = s?.id;
+			}
+			if (!sessionId) throw new Error("Failed to seed session");
+			const [v] = await testDb
+				.insert(meetingVotes)
+				.values({ sessionId, voterMemberId, candidateMemberId })
+				.returning({ id: meetingVotes.id });
+			if (!v) throw new Error("Failed to seed vote");
+			return v.id;
+		}
+
+		async function disqualify(
+			meetingId: string,
+			category: "best_speaker" | "best_evaluator",
+			who: { memberId?: string; guestId?: string },
+		) {
+			await testDb.insert(meetingCandidateDisqualifications).values({
+				meetingId,
+				category,
+				candidateMemberId: who.memberId ?? null,
+				candidateGuestId: who.guestId ?? null,
+				reason: "ruled out",
+			});
+		}
+
+		async function voteRow(id: string) {
+			const [v] = await testDb
+				.select({
+					m: meetingVotes.candidateMemberId,
+					g: meetingVotes.candidateGuestId,
+					voter: meetingVotes.voterMemberId,
+				})
+				.from(meetingVotes)
+				.where(eq(meetingVotes.id, id));
+			return v;
+		}
+
+		it("credits the guest with votes that named the member as Best Speaker, on an undecided ballot", async () => {
+			const { guestId, membershipId } = await reusedConversion();
+			await voteFor(seed.meetingId, "best_speaker", membershipId);
+			await voteFor(
+				seed.meetingId,
+				"best_speaker",
+				membershipId,
+				seed.adminMemberId,
+			);
+			const res = await undo(guestId);
+			expect(res.membershipDeleted).toBe(false);
+			const tally = await loadTally(seed.meetingId);
+			const row = tally.best_speaker.results.find((r) => r.id === guestId);
+			expect(row?.kind).toBe("guest");
+			expect(row?.count).toBe(2);
+			expect(
+				tally.best_speaker.results.find((r) => r.id === membershipId),
+			).toBeUndefined();
+			const [log] = await testDb
+				.select({ detail: activityLog.detail })
+				.from(activityLog)
+				.where(
+					and(
+						eq(activityLog.clubId, seed.clubId),
+						eq(activityLog.action, "member_remove"),
+					),
+				);
+			const detail = log?.detail as { carriedVotes?: unknown[] } | null;
+			expect(detail?.carriedVotes).toHaveLength(2);
+		});
+
+		it("carries Best Evaluator votes too, and leaves votes the member CAST alone", async () => {
+			const { guestId, membershipId } = await reusedConversion();
+			const forMember = await voteFor(
+				seed.meetingId,
+				"best_evaluator",
+				membershipId,
+			);
+			const cast = await voteFor(
+				seed.meetingId,
+				"best_evaluator",
+				seed.memberId,
+				membershipId,
+			);
+			await undo(guestId);
+			expect(await voteRow(forMember)).toMatchObject({ m: null, g: guestId });
+			expect(await voteRow(cast)).toMatchObject({
+				m: seed.memberId,
+				g: null,
+				voter: membershipId,
+			});
+		});
+
+		it("moves the member's disqualification to the guest", async () => {
+			const { guestId, membershipId } = await reusedConversion();
+			await disqualify(seed.meetingId, "best_speaker", {
+				memberId: membershipId,
+			});
+			await undo(guestId);
+			const tally = await loadTally(seed.meetingId);
+			expect(
+				tally.best_speaker.disqualified.find((r) => r.id === guestId),
+			).toBeDefined();
+		});
+
+		it("leaves votes and ruling with the member when an unmoved speaker slot keeps them a candidate", async () => {
+			const { guestId, membershipId, speaker } = await reusedConversion();
+			await slot(seed.meetingId, speaker, { memberId: membershipId }, 1);
+			const v = await voteFor(seed.meetingId, "best_speaker", membershipId);
+			await disqualify(seed.meetingId, "best_speaker", {
+				memberId: membershipId,
+			});
+			const before = await loadTally(seed.meetingId);
+			await undo(guestId);
+			expect(await voteRow(v)).toMatchObject({ m: membershipId, g: null });
+			const [dq] = await testDb
+				.select({ m: meetingCandidateDisqualifications.candidateMemberId })
+				.from(meetingCandidateDisqualifications)
+				.where(eq(meetingCandidateDisqualifications.meetingId, seed.meetingId));
+			expect(dq?.m).toBe(membershipId);
+			const after = await loadTally(seed.meetingId);
+			expect(
+				after.best_speaker.disqualified.find((r) => r.id === membershipId)
+					?.count,
+			).toBe(
+				before.best_speaker.disqualified.find((r) => r.id === membershipId)
+					?.count,
+			);
+		});
+
+		it("never re-points Best Table Topics votes", async () => {
+			const { guestId, membershipId } = await reusedConversion();
+			const v = await voteFor(
+				seed.meetingId,
+				"best_table_topics",
+				membershipId,
+			);
+			await undo(guestId);
+			expect(await voteRow(v)).toMatchObject({ m: membershipId, g: null });
+		});
+
+		it("leaves votes on a meeting none of whose slots moved", async () => {
+			const { guestId, membershipId } = await reusedConversion();
+			const other = await otherMeeting();
+			const v = await voteFor(other, "best_speaker", membershipId);
+			await undo(guestId);
+			expect(await voteRow(v)).toMatchObject({ m: membershipId, g: null });
+		});
+
+		it("does not decide for the guest's own disqualification: the member's ruling stays, nothing throws", async () => {
+			const { guestId, membershipId } = await reusedConversion();
+			await disqualify(seed.meetingId, "best_speaker", {
+				memberId: membershipId,
+			});
+			await disqualify(seed.meetingId, "best_speaker", { guestId });
+			const res = await undo(guestId);
+			expect(res.ok).toBe(true);
+			const rows = await testDb
+				.select({
+					m: meetingCandidateDisqualifications.candidateMemberId,
+					g: meetingCandidateDisqualifications.candidateGuestId,
+				})
+				.from(meetingCandidateDisqualifications)
+				.where(eq(meetingCandidateDisqualifications.meetingId, seed.meetingId));
+			expect(rows).toHaveLength(2);
+			expect(rows.filter((r) => r.m === membershipId)).toHaveLength(1);
+			expect(rows.filter((r) => r.g === guestId)).toHaveLength(1);
 		});
 	},
 );
