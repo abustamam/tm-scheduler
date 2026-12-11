@@ -172,9 +172,14 @@ describe.skipIf(!hasTestDb)("first-time role holders (#1481, #1679)", () => {
 		// protects=only the Toastmaster role counts as "held it before"; fails_when=the role-key condition is dropped (any earlier role disqualifies); no_claim=what that other role is
 		it("still a first-timer when their earlier slot was a different role", async () => {
 			const [timer] = await testDb
-				.select({ id: roleDefinitions.id })
-				.from(roleDefinitions)
-				.where(eq(roleDefinitions.name, "Timer"));
+				.insert(roleDefinitions)
+				.values({
+					clubId: seeded.clubId,
+					name: "Timer",
+					key: "timer",
+					category: "functionary",
+				})
+				.returning({ id: roleDefinitions.id });
 			await holdTm(
 				await addMeeting(-14),
 				{ memberId: seeded.memberId },
