@@ -1082,11 +1082,13 @@ function GuestRowActions({
 		// and the menu sits on a card the admin may have opened for another reason.
 		if (
 			!window.confirm(
-				`Undo ${guest.name}'s conversion? This removes the membership it ` +
-					`created and returns them to Following up, with any roles they hold ` +
-					`going back to the guest. If an admin has changed the member's ` +
-					`status or role since, the member stays as set and keeps their ` +
-					`roles, and only the guest card returns to Following up.`,
+				`Undo ${guest.name}'s conversion? This returns them to Following up, ` +
+					`with any roles the conversion moved going back to the guest. If the ` +
+					`conversion created the membership, it is removed. If it used an ` +
+					`existing member, that member stays on the roster and keeps their ` +
+					`account. If an admin has changed the member's status or role since, ` +
+					`the member stays as set and keeps their roles, and only the guest ` +
+					`card returns to Following up.`,
 			)
 		) {
 			return;

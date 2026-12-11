@@ -4933,7 +4933,16 @@ export async function applyUndoGuestConversion(
 			.from(people)
 			.where(eq(people.id, memberPersonId))
 			.limit(1);
-		if (person?.userId) throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+		// Only where the undo can change the membership: the delete (created) or the
+		// wake-up restore (reactivated / demoted), which the privilege suite pins as
+		// unreachable for anyone who signs in. A PURE reuse (an active member the
+		// convert only moved slots onto, #1748) writes nothing to the membership, so
+		// a sign-in account is no reason to refuse; it is the common case.
+		const touchesMembership =
+			record.createdMembership || record.reactivatedFrom || record.demotedFrom;
+		if (touchesMembership && person?.userId) {
+			throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+		}
 
 		// Slots the member holds that this conversion did NOT move. `notInArray`
 		// is avoided: drizzle compiles an empty list to a constant, and the two
