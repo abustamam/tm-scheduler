@@ -3830,7 +3830,8 @@ export type UndoCascadeCheck = {
 	/** What the refusal says the member has (`UNDO_MEMBER_HAS_HISTORY_MESSAGE`). */
 	label: string;
 	/**
-	 * `always`: refuses on every path (the older dues, terms and requests checks).
+	 * `always`: refuses wherever the undo touches the membership (it deletes it, or
+	 * restores a woken/demoted one); skipped on a pure reuse (#1753).
 	 * `created`: refuses only when the undo will delete a membership the conversion
 	 * created (`record.createdMembership`). On the reuse/reactivate path the undo
 	 * deletes nothing, so a row there is not at risk and refusing would be false.
@@ -5177,6 +5178,11 @@ export async function applyUndoGuestConversion(
 			// `created` scope: on the reuse/reactivate path the undo deletes no
 			// membership, so nothing cascades and the row is not at risk.
 			if (check.scope === "created" && !record.createdMembership) continue;
+			// `always` scope (dues, terms, speech requests): refuse wherever the undo
+			// deletes the membership or restores a woken/demoted one (#805). A PURE
+			// reuse (#1753) deletes and writes nothing on the membership, so those
+			// rows are untouched and refusing would strand the card at Joined.
+			if (check.scope === "always" && !touchesMembership) continue;
 			if (await check.has(tx, membershipId, checkCtx)) {
 				throw new Error(
 					check.kind === "name"
