@@ -23,14 +23,22 @@ vi.mock("#/server/cover", () => ({
 }));
 
 import { CoverSheet, type CoverSlot } from "#/components/club/cover-sheet";
-import {
-	buildAppCss,
-	candidatesIn,
-	renderAndReadTitle,
-} from "#/test/pinned-column-scroll";
+import { measureInFrames } from "#/test/iframe-batch";
+import { buildAppCss, candidatesIn } from "#/test/pinned-column-scroll";
 import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 
 const hasChrome = findChrome() !== null;
+
+const PHONE_WIDTH = 375;
+
+type Frame = {
+	innerWidth: number;
+	clientWidth: number;
+	scrollWidth: number;
+	dlgOver: number;
+	n: number;
+	minH: number;
+};
 
 const slot = (id: string, roleLabel: string): CoverSlot => ({
 	slotId: id,
@@ -60,28 +68,41 @@ describe.skipIf(!hasChrome)(
 			await screen.findByText(/Sam Lee/);
 			const html = document.body.innerHTML;
 			const css = await buildAppCss(candidatesIn(html));
-			const script = `<script>
-				const btns=[...document.querySelectorAll("button")].filter(b=>b.textContent.trim()&&!b.closest("[data-slot=sheet-close]")&&b.getAttribute("data-slot")==="button");
-				const hs=btns.map(b=>Math.round(b.getBoundingClientRect().height));
-				const dlg=document.querySelector("[role=dialog]").getBoundingClientRect();
-				document.title="doc="+(document.documentElement.scrollWidth>innerWidth)
-					+";dlgOver="+(dlg.right-innerWidth)
-					+";n="+btns.length+";minH="+Math.min(...hs);
-			</script>`;
-			const title = renderAndReadTitle({
-				bodyHtml: html,
-				css,
-				script,
-				viewport: { width: 375, height: 812 },
-				tmpPrefix: "cover-sheet-",
-			});
-			const num = (k: string) =>
-				Number(new RegExp(`${k}=([-\\d.]+)`).exec(title)?.[1]);
+			// Measured in an IFRAME: regular headless Chrome (CI) will not size a
+			// WINDOW below 500px, so `--window-size=375` would measure 500.
+			// Edges read `clientWidth` (a frame draws a 15px scrollbar a phone
+			// does not), which is stricter than a phone.
+			const probe = `<script>
+addEventListener("load", function () {
+	var d = document.documentElement;
+	var btns = [...document.querySelectorAll("button")].filter(function (b) {
+		return b.textContent.trim() && !b.closest("[data-slot=sheet-close]") && b.getAttribute("data-slot") === "button";
+	});
+	var hs = btns.map(function (b) { return Math.round(b.getBoundingClientRect().height); });
+	var dlg = document.querySelector("[role=dialog]").getBoundingClientRect();
+	parent.postMessage({ id: location.hash.slice(1), frame: {
+		innerWidth: innerWidth, clientWidth: d.clientWidth, scrollWidth: d.scrollWidth,
+		dlgOver: dlg.right - d.clientWidth, n: btns.length, minH: Math.min.apply(null, hs)
+	} }, "*");
+});
+</script>`;
+			const r = measureInFrames<Frame>(
+				[
+					{
+						id: "sheet",
+						width: PHONE_WIDTH,
+						html: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${html}</body></html>`,
+					},
+				],
+				{ probe, frameHeight: 812 },
+			).get("sheet") as Frame;
+			// The viewport really is the width under test.
+			expect(r.innerWidth).toBe(PHONE_WIDTH);
 			return {
-				scrolls: /doc=true/.test(title),
-				dialogOver: num("dlgOver"),
-				buttons: num("n"),
-				minHeight: num("minH"),
+				scrolls: r.scrollWidth > r.clientWidth,
+				dialogOver: r.dlgOver,
+				buttons: r.n,
+				minHeight: r.minH,
 			};
 		}
 

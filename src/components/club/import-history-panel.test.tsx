@@ -37,11 +37,8 @@ const listings = vi.hoisted(() => ({
 }));
 vi.mock("#/lib/extension-listings", () => listings);
 
-import {
-	buildAppCss,
-	candidatesIn,
-	renderAndReadTitle,
-} from "#/test/pinned-column-scroll";
+import { measureInFrames } from "#/test/iframe-batch";
+import { buildAppCss, candidatesIn } from "#/test/pinned-column-scroll";
 import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 import { ImportHistoryPanel } from "./import-history-panel";
 
@@ -1562,23 +1559,40 @@ describe.skipIf(findChrome() === null)(
 			expect(table).not.toBeNull();
 			const html = document.body.innerHTML;
 			const css = await buildAppCss(candidatesIn(html));
-			const script = `<script>
-				const t=document.querySelector("table");
-				const box=t.parentElement.getBoundingClientRect();
-				document.title="doc="+(document.documentElement.scrollWidth>innerWidth)
-					+";over="+(t.getBoundingClientRect().right-box.right);
-			</script>`;
-			const title = renderAndReadTitle({
-				bodyHtml: html,
-				css,
-				script,
-				viewport: { width: 375, height: 812 },
-				tmpPrefix: "import-report-",
-			});
-			expect(title).toMatch(/doc=false/);
-			expect(Number(/over=([-\d.]+)/.exec(title)?.[1])).toBeLessThanOrEqual(
-				0.5,
-			);
+			// Measured in an IFRAME of the phone width: regular headless Chrome (CI)
+			// will not size a WINDOW below 500px, so `--window-size=375` measured
+			// 500. Edges read `clientWidth` (a frame draws a 15px scrollbar a phone
+			// does not), which is stricter than a phone.
+			const probe = `<script>
+addEventListener("load", function () {
+	var d = document.documentElement;
+	var t = document.querySelector("table");
+	var box = t.parentElement.getBoundingClientRect();
+	parent.postMessage({ id: location.hash.slice(1), frame: {
+		innerWidth: innerWidth, clientWidth: d.clientWidth, scrollWidth: d.scrollWidth,
+		over: t.getBoundingClientRect().right - box.right
+	} }, "*");
+});
+</script>`;
+			const r = measureInFrames<{
+				innerWidth: number;
+				clientWidth: number;
+				scrollWidth: number;
+				over: number;
+			}>(
+				[
+					{
+						id: "report",
+						width: 375,
+						html: `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${html}</body></html>`,
+					},
+				],
+				{ probe, frameHeight: 812 },
+			).get("report");
+			// The viewport really is the width under test.
+			expect(r?.innerWidth).toBe(375);
+			expect(r?.scrollWidth).toBeLessThanOrEqual(r?.clientWidth as number);
+			expect(r?.over).toBeLessThanOrEqual(0.5);
 		});
 	},
 );
