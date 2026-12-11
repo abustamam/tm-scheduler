@@ -142,6 +142,7 @@ function officerInputs(
 			target: { mode: "new", name: "Club template" },
 		},
 		get_agenda: { meetingId: s.meetingId },
+		get_attendance: { meetingId: s.meetingId },
 		get_import_report: { clubId: s.clubId },
 		get_lineup_blast: { meetingId: s.meetingId },
 		record_guest_book: {
@@ -202,7 +203,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(35);
+		expect(OFFICER_TOOLS).toHaveLength(36);
 	});
 
 	it.each(
@@ -390,7 +391,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 			});
 			expect(JSON.stringify(a)).toBe(JSON.stringify(b));
 		}
-		for (const name of ["get_agenda", "cancel_meeting"]) {
+		for (const name of ["get_agenda", "get_attendance", "cancel_meeting"]) {
 			const a = await outcome(call(name, token, { meetingId: own.meetingId }));
 			const b = await outcome(
 				call(name, token, { meetingId: foreign.meetingId }),

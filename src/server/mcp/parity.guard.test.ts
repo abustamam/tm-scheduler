@@ -44,6 +44,7 @@ const UNROWED_TOOLS: Record<string, string> = {
 	whoami: "read-only",
 	list_meetings: "read-only",
 	get_agenda: "read-only",
+	get_attendance: "read-only",
 	get_lineup_blast: "read-only",
 	get_import_report: "read-only",
 	get_my_feedback: "read-only",
