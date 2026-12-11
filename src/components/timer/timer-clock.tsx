@@ -339,7 +339,7 @@ export function SegmentClock({
 	const [entering, setEntering] = useState(false);
 	const elapsed = elapsedMs(state, now);
 	const band = timerSignal(elapsed, segment.marks, segment.kind, limits);
-	const window = qualifyingWindowForMarks(segment.marks);
+	const window = qualifyingWindowForMarks(segment.marks, segment.kind);
 	const running = state.phase === "running";
 
 	const screen = variant === "screen";
