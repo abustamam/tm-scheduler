@@ -531,7 +531,7 @@ describe.skipIf(!hasTestDb)(
 			expect(await voteRow(v)).toMatchObject({ m: membershipId, g: null });
 		});
 
-		it("PROVISIONAL: the guest's existing ruling wins; the member's is left in place, logged as stranded, and the undo succeeds", async () => {
+		it("when the guest already has its own ruling, the guest's ruling wins; the member's is left in place, logged as stranded, and the undo succeeds", async () => {
 			const { guestId, membershipId } = await reusedConversion();
 			await disqualify(seed.meetingId, "best_speaker", {
 				memberId: membershipId,

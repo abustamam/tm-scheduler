@@ -4607,9 +4607,10 @@ interface CarriedBallotRows {
  *
  * If the guest already holds its own disqualification in that category on that
  * meeting, the member's is left where it is (moving it would break the
- * one-per-candidate-per-category index) and reported as stranded. Provisional:
- * the guest's existing ruling wins; the maintainer has not ruled (alternative:
- * refuse the undo).
+ * one-per-candidate-per-category index) and reported as stranded. This is the
+ * decided rule (the maintainer's ruling on #1735): the guest's existing ruling
+ * wins, the member's is left in place and logged as stranded, and the undo
+ * still succeeds.
  *
  * Must run AFTER the undo has settled the member's slots (including the release
  * of a reactivated member's upcoming slots), because candidacy is read from the
