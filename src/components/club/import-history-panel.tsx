@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import {
@@ -1124,15 +1124,22 @@ function ReportCounts({ counts }: { counts: ImportReport["counts"] }) {
 					</thead>
 					<tbody>
 						{differing.map((c) => (
-							<tr key={c.key} className="align-top">
-								<td>{c.label}</td>
-								<td className="tabular-nums">{c.bundle}</td>
-								<td className="tabular-nums">{c.gavelup}</td>
-								<td>
-									{c.missing.length}
-									<IdList ids={c.missing} />
-								</td>
-							</tr>
+							<Fragment key={c.key}>
+								<tr className="align-top">
+									<td>{c.label}</td>
+									<td className="tabular-nums">{c.bundle}</td>
+									<td className="tabular-nums">{c.gavelup}</td>
+									<td>{c.missing.length}</td>
+								</tr>
+								{/* The ids sit in their own full-width row, not in the Missing
+								    cell: a nowrap control there set that column's minimum width
+								    and pushed the table past a 375px container (#1746). */}
+								<tr>
+									<td colSpan={4} className="pb-1">
+										<IdList ids={c.missing} />
+									</td>
+								</tr>
+							</Fragment>
 						))}
 					</tbody>
 				</table>
