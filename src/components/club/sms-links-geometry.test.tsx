@@ -92,7 +92,9 @@ const PHONE = "+14155552671";
 // The agenda slot card is the surface that really gains a THIRD visible inline
 // button: NudgeButtons' default `layout="inline"` shows SMS + WhatsApp + Email
 // as text buttons (the attendance panel folds them into a menu).
-async function agendaHtml(): Promise<string> {
+async function agendaHtml(
+	preferredContact: string | null = null,
+): Promise<string> {
 	const slots = [
 		{
 			id: "s1",
@@ -106,7 +108,7 @@ async function agendaHtml(): Promise<string> {
 			assigneeName: LONG,
 			holderPhone: PHONE,
 			holderEmail: "bartholomew.featherstonehaugh@example.com",
-			holderPreferredContact: null,
+			holderPreferredContact: preferredContact,
 			speechTitle: null,
 			pathwayPath: null,
 			projectName: null,
@@ -221,6 +223,13 @@ type Frame = {
 	nSms: number;
 	rowRight: number;
 	rowSms: number;
+	cardWidth: number;
+	cardOverflow: number;
+	maxButtonRight: number;
+	minButtonLeft: number;
+	cardLeft: number;
+	nButtons: number;
+	hasReassign: boolean;
 };
 
 /**
@@ -237,8 +246,13 @@ addEventListener("load", function () {
 	var cell = null;
 	var hrefSms = document.querySelector('a[href^="sms:"]');
 	var rowEl = hrefSms && hrefSms.parentElement;
-	if (id === "agenda") cell = rowEl;
+	if (id.indexOf("agenda") === 0) cell = rowEl;
 	else cell = sms && sms.closest("div.truncate");
+	var card = document.querySelector('li[id^="slot-"]');
+	var btns = card ? Array.prototype.slice.call(card.querySelectorAll("button, a")) : [];
+	var maxRight = 0, minLeft = 9999;
+	btns.forEach(function (b) { var br = b.getBoundingClientRect(); maxRight = Math.max(maxRight, br.right); minLeft = Math.min(minLeft, br.left); });
+	var hasReassign = btns.some(function (b) { return /Reassign/.test(b.textContent || ""); });
 	var cr = cell ? cell.getBoundingClientRect() : { width: 0, right: 0 };
 	parent.postMessage({
 		id: id,
@@ -250,7 +264,10 @@ addEventListener("load", function () {
 			smsPastCell: sms ? sms.getBoundingClientRect().right - cr.right : 0,
 			nSms: document.querySelectorAll('[data-slot="sms-phone"]').length,
 			rowRight: cell ? cr.right : 0,
-			rowSms: id === "agenda" && cell ? cell.querySelectorAll('a[href^="sms:"]').length : 0
+			cardWidth: card ? card.getBoundingClientRect().width : 0,
+			cardOverflow: card ? card.scrollWidth - card.clientWidth : 999,
+			maxButtonRight: maxRight, minButtonLeft: minLeft, cardLeft: card ? card.getBoundingClientRect().left : 0, nButtons: btns.length, hasReassign: hasReassign,
+			rowSms: id.indexOf("agenda") === 0 && cell ? cell.querySelectorAll('a[href^="sms:"]').length : 0
 		}
 	}, "*");
 });
@@ -265,16 +282,24 @@ describe.skipIf(!hasChrome)(
 		beforeAll(async () => {
 			const html = {
 				agenda: await agendaHtml(),
+				"agenda-email": await agendaHtml("email"),
+				"agenda-call": await agendaHtml("call"),
+				"agenda-sms": await agendaHtml("sms"),
 				roster: await rosterHtml(),
 			};
 			const css = await buildAppCss(
 				Object.values(html).flatMap((h) => candidatesIn(h)),
 			);
-			const doc = (h: string) =>
-				`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>${h}</body></html>`;
+			// The meeting page pads its content (px-4), which is what pushed the
+			// 353px nudge row past x=375 in prod; a bare body would hide it.
+			const doc = (h: string, pad = 0) =>
+				`<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body style="margin:0;padding:0 ${pad}px">${h}</body></html>`;
 			for (const [id, f] of measureInFrames<Frame>(
 				[
 					{ id: "agenda", html: doc(html.agenda), width: 375 },
+					...(["agenda-email", "agenda-call", "agenda-sms"] as const).map(
+						(id) => ({ id, html: doc(html[id], 16), width: 375 }),
+					),
 					{ id: "roster", html: doc(html.roster), width: 1280 },
 				],
 				{ probe: PROBE, frameHeight: 812 },
@@ -290,6 +315,25 @@ describe.skipIf(!hasChrome)(
 			expect(r.rowSms).toBe(1);
 			expect(r.rowRight).toBeLessThanOrEqual(r.clientWidth + 0.5);
 			expect(r.cellOverflow).toBeLessThanOrEqual(0.5);
+			expect(r.docOverflow).toBeLessThanOrEqual(0);
+		});
+
+		// protects=the held agenda slot card at 375px when the holder PREFERS email, call or SMS (the inline row then carries a "Preferred" badge on top of SMS + WhatsApp + Email, 353px wide, #1764); fails_when=the nudge row cannot wrap or the card does not stack the controls column under the info column below sm, so the card scrolls sideways or Reassign/Release/Confirm sit past x=375; no_claim=desktop widths and the no-preference holder (the test above)
+		it.each([
+			"email",
+			"call",
+			"sms",
+		])("agenda slot card with a %s-preferring holder fits 375px", (pref) => {
+			const r = results.get(`agenda-${pref}`) as Frame;
+			expect(r.innerWidth).toBe(375);
+			expect(r.cardWidth).toBeGreaterThan(0);
+			expect(r.hasReassign).toBe(true);
+			expect(r.nButtons).toBeGreaterThan(3);
+			expect(r.cardOverflow).toBeLessThanOrEqual(0.5);
+			expect(r.maxButtonRight).toBeLessThanOrEqual(375);
+			// A bounded column whose row cannot wrap overflows to the LEFT
+			// (items-end), over the info column, so the left edge is checked too.
+			expect(r.minButtonLeft).toBeGreaterThanOrEqual(r.cardLeft);
 			expect(r.docOverflow).toBeLessThanOrEqual(0);
 		});
 

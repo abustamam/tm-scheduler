@@ -451,7 +451,7 @@ export function NudgeButtons(props: NudgeButtonsProps) {
 	}
 
 	return (
-		<div className="flex items-center gap-1.5">
+		<div className="flex flex-wrap items-center gap-1.5">
 			{order.map((m) => {
 				const item = methods[m];
 				if (!item.href) return null;
