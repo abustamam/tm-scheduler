@@ -750,7 +750,7 @@ export function MeetingAgenda({
 												) : null}
 											</div>
 
-											<div className="flex shrink-0 flex-col items-end gap-2">
+											<div className="flex shrink-0 flex-col items-end gap-2 empty:hidden">
 												{/* Accessible names carry the ROW ("Move Speaker 2 up"),
 												    not just the lineup: every card in a lineup renders an
 												    identical-looking pair, so a bare "Move speaker up" is
