@@ -43,11 +43,11 @@ const hasChrome = findChrome() !== null;
  * face pinned by `CHROME_ENV`, 2026-12-12): 0.587. The body is 922px tall
  * against 541px of room, so this slide is mostly a long-list slide: the fit
  * transform is doing the work. CI's new-headless Chrome lays text out wider
- * than the local one (see `next-meeting-slide-geometry.test.tsx`), so the floor
- * sits at 0.50, under the local number with room. A QR at 40cqw (mutation
- * check) falls below it.
+ * than the local one (see `next-meeting-slide-geometry.test.tsx`): CI measured
+ * 0.496 where local measured 0.587, so the floor sits at 0.45, under CI's
+ * number with room. A QR at 40cqw (mutation check) falls below it.
  */
-const MIN_SCALE = 0.5;
+const MIN_SCALE = 0.45;
 
 const slide: Extract<Slide, { kind: "voteSpeaker" }> = {
 	kind: "voteSpeaker",
