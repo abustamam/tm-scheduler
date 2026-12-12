@@ -194,7 +194,6 @@ async function memberRemoveDetail(c: Ctx) {
 		);
 	return (log?.detail ?? {}) as {
 		leftWithMemberSlotIds?: string[];
-		releasedOnRestoreSlotIds?: string[];
 	};
 }
 
@@ -512,24 +511,52 @@ describe.skipIf(!hasTestDb)(
 describe.skipIf(!hasTestDb)(
 	"undo that restores a woken member's lapsed status (#1754)",
 	() => {
-		it("reports a re-claimed slot the status release then emptied as released, not left", async () => {
+		it("refuses, writing nothing, when a recorded slot changed since the convert", async () => {
 			const c = await setup(true, false, { status: "inactive" });
 			try {
 				await releaseAndReclaim(c);
+				const [before] = await testDb
+					.select({ status: members.status })
+					.from(members)
+					.where(eq(members.id, c.membershipId));
+				expect(before?.status).toBe("active");
 
+				await expect(runUndo(c)).rejects.toThrow(
+					UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"),
+				);
+
+				const slot = await slotRow(c);
+				expect(slot.assignedMemberId).toBe(c.membershipId);
+				const [after] = await testDb
+					.select({ status: members.status })
+					.from(members)
+					.where(eq(members.id, c.membershipId));
+				expect(after?.status).toBe("active");
+				const [guest] = await testDb
+					.select({ stage: guests.stage })
+					.from(guests)
+					.where(eq(guests.id, c.guestId));
+				expect(guest?.stage).toBe("joined");
+				expect(await memberRemoveDetail(c)).toEqual({});
+			} finally {
+				await teardown(c);
+			}
+		});
+
+		it("undoes normally when the woken member's recorded slots are untouched", async () => {
+			const c = await setup(true, false, { status: "inactive" });
+			try {
 				const res = await runUndo(c);
 
 				const slot = await slotRow(c);
-				expect(slot.assignedMemberId).toBeNull();
-				expect(slot.assignedGuestId).toBeNull();
-				expect(res.slotIds).toEqual([]);
+				expect(slot.assignedGuestId).toBe(c.guestId);
+				expect(res.slotIds).toEqual([c.seed.slotId]);
 				expect(res.leftWithMember).toEqual([]);
-				expect(res.releasedOnRestore?.map((s) => s.slotId)).toEqual([
-					c.seed.slotId,
-				]);
-				const detail = await memberRemoveDetail(c);
-				expect(detail.leftWithMemberSlotIds).toBeUndefined();
-				expect(detail.releasedOnRestoreSlotIds).toEqual([c.seed.slotId]);
+				const [after] = await testDb
+					.select({ status: members.status })
+					.from(members)
+					.where(eq(members.id, c.membershipId));
+				expect(after?.status).toBe("inactive");
 			} finally {
 				await teardown(c);
 			}

@@ -3852,12 +3852,6 @@ export interface UndoConversionResult {
 	 * when nothing moved back (the left-standing branch).
 	 */
 	leftWithMember?: SlotLeftWithMember[];
-	/**
-	 * Changed slots (as `leftWithMember`) that the status restore then released
-	 * with the rest of the woken member's upcoming roles: open now, with neither
-	 * the member nor the guest (#1754). Absent when nothing moved back.
-	 */
-	releasedOnRestore?: SlotLeftWithMember[];
 	/** False when convert REUSED a membership; that row is left standing. */
 	membershipDeleted: boolean;
 	/**
@@ -5362,7 +5356,13 @@ export async function applyUndoGuestConversion(
 			// type honest, and errs to the side of treating more log rows as later.
 			convertedAt: entry?.createdAt ?? new Date(0),
 		});
-		if (record.createdMembership && leftWithMemberAtRead.length > 0) {
+		// Likewise where the convert WOKE a lapsed membership: the restore-status
+		// release below empties the member's upcoming slots, so a changed slot left
+		// "with the member" would be silently emptied. Refused before any write.
+		if (
+			(record.createdMembership || record.reactivatedFrom) &&
+			leftWithMemberAtRead.length > 0
+		) {
 			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
 		}
 		const leftIds = new Set(leftWithMemberAtRead.map((s) => s.slotId));
@@ -5510,9 +5510,6 @@ export async function applyUndoGuestConversion(
 		// what the undo left alone, and why.
 		let statusLeftAs: (typeof members.$inferSelect)["status"] | undefined;
 		let leftBecause: "not_active" | "other_guest" | "changed_since" | undefined;
-		// Slots the restore-status release below emptied (#1754): any that were in
-		// `leftWithMember` are open now, so they are reported as released instead.
-		const releasedByRestore = new Set<string>();
 		if (record.createdMembership) {
 			blanked = await countBlankedKeys(tx, membershipId);
 			await tx.delete(members).where(eq(members.id, membershipId));
@@ -5659,7 +5656,6 @@ export async function applyUndoGuestConversion(
 							)
 							.returning({ id: roleSlots.id });
 						if (released.length === 0) continue;
-						releasedByRestore.add(s.id);
 						await logActivity(tx, {
 							clubId: input.clubId,
 							actorMemberId: input.actorMemberId,
@@ -5685,14 +5681,7 @@ export async function applyUndoGuestConversion(
 					movedMeetingIds,
 				});
 
-		// What is TRUE of the changed slots now: the restore-status release may have
-		// emptied some of them, and those are open, not "with the member".
-		const leftWithMember = leftWithMemberAtRead.filter(
-			(s) => !releasedByRestore.has(s.slotId),
-		);
-		const releasedOnRestore = leftWithMemberAtRead.filter((s) =>
-			releasedByRestore.has(s.slotId),
-		);
+		const leftWithMember = leftWithMemberAtRead;
 
 		await tx
 			.update(guests)
@@ -5740,9 +5729,6 @@ export async function applyUndoGuestConversion(
 				...(leftWithMember.length > 0
 					? { leftWithMemberSlotIds: leftWithMember.map((s) => s.slotId) }
 					: {}),
-				...(releasedOnRestore.length > 0
-					? { releasedOnRestoreSlotIds: releasedOnRestore.map((s) => s.slotId) }
-					: {}),
 				membershipDeleted: record.createdMembership,
 				...(carried.votes.length > 0 ? { carriedVotes: carried.votes } : {}),
 				...(carried.disqualifications.length > 0
@@ -5774,7 +5760,6 @@ export async function applyUndoGuestConversion(
 			ok: true as const,
 			slotIds: returnIds,
 			leftWithMember,
-			releasedOnRestore,
 			membershipDeleted: record.createdMembership,
 		};
 	});
