@@ -62,8 +62,8 @@ export function useMeetingVotes(args: {
 	// visibility gate is `canEdit || completed`, so it hands back `data: null` —
 	// and this list along with it — to a non-admin Vote Counter on any meeting
 	// that has not been completed yet. `getVoteTally` is already gated to
-	// admin-or-Vote-Counter and now carries the same speaker list (names only), so that is the source for anyone who cannot read the full
-	// minutes. Shares its query key with `VoteCounterPanel`'s own poll — mounting
+	// admin-or-Vote-Counter and now carries the same speaker list (names only),
+	// so that is the source for anyone who cannot read the full minutes. Shares its query key with `VoteCounterPanel`'s own poll — mounting
 	// both costs one request, not two.
 	const { data: voteTally } = useQuery({
 		queryKey: voteTallyKey(meetingId),

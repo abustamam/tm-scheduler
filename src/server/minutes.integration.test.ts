@@ -49,7 +49,7 @@ const {
 	setAward,
 	setMemberPresence,
 } = await import("#/server/minutes-logic");
-const { addSpeakerSchema } = await import("#/server/minutes");
+const { addSpeakerSchema } = await import("#/server/minutes-schemas");
 const { buildAttendanceSection, renderMinutesPdf } = await import(
 	"#/server/minutes-pdf-logic"
 );

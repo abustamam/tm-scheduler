@@ -60,6 +60,8 @@ describe("TableTopicsCapture unavailable members (#1319)", () => {
 		// no_claim: how the ids are computed (server) or passed (route guard).
 		open(["b"]);
 		await userEvent.type(screen.getByPlaceholderText(ADD), "Bo");
+		// Anchor: the list did render (only the create item is left).
+		expect(options()).toEqual(["Add “Bo” as a new guest"]);
 		expect(screen.queryByText("Bo Absent")).toBeNull();
 	});
 
