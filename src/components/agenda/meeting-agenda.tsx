@@ -660,7 +660,7 @@ export function MeetingAgenda({
 										id={`slot-${slot.id}`}
 										className="scroll-mt-28 rounded-xl border bg-card p-4 shadow-sm"
 									>
-										<div className="flex items-start justify-between gap-3">
+										<div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 											{/* The flag sits OUTSIDE (below) the claim button, in a wrapper
 											    that takes over its flex-1: a button's children are
 											    presentational, so a status region inside it is not
@@ -750,7 +750,7 @@ export function MeetingAgenda({
 												) : null}
 											</div>
 
-											<div className="flex shrink-0 flex-col items-end gap-2">
+											<div className="flex shrink-0 flex-col items-end gap-2 empty:hidden">
 												{/* Accessible names carry the ROW ("Move Speaker 2 up"),
 												    not just the lineup: every card in a lineup renders an
 												    identical-looking pair, so a bare "Move speaker up" is
