@@ -667,20 +667,32 @@ function useFitTransform(deps: unknown[]) {
 	return { outer, inner };
 }
 
-/** The presenter view's QR edge, in px: the vote plate and the feedback plate. */
+/** The QR's encode size, in px, for the vote QR and the feedback plate. The
+ *  vote QR's DISPLAY size is `VOTE_QR_CQW`; the feedback plate shows it as is. */
 const PRESENT_QR_PX = 220;
 
 /** The vote slide's QR edge, in container units so it keeps its share of the
  *  frame on a projector as on a laptop — 220px was 27% of an 800px pane and
- *  11% of a 1920px projector. */
-const VOTE_QR_CQW = 18;
+ *  11% of a 1920px projector. 16 leaves the text column the room a long head
+ *  and a long name need. */
+const VOTE_QR_CQW = 16;
+
+/** The ballots-in count's size and its caption's width cap, in container
+ *  units. Tailwind classes cannot take these, so they are style props. The
+ *  count must stay several times the caption (the maintainer: "the count is
+ *  tiny"); `vote-slide-geometry.test.tsx` pins the ratio. */
+const VOTE_COUNT_CQW = 9;
+const VOTE_CAPTION_MAX_CQW = 14;
 
 /** The vote slide's bare participation count (#510), number and words apart. */
 type VoteCount = { count: number; caption: string };
 
+/** What a vote slide renders beside its body: the ballot link and the count. */
+type VotePlate = { ballotUrl: string } & VoteCount;
+
 /**
- * The "leave a note" invitation (#1282): the same white plate as the vote QR,
- * the same 220px code, with the ask above it and the reassurance below. The
+ * The "leave a note" invitation (#1282): a white plate like the vote QR's, at
+ * the code's own 220px, with the ask above it and the reassurance below. The
  * caller renders it only for a non-empty URL.
  */
 function FeedbackInvite({ url }: { url: string }) {
@@ -712,12 +724,12 @@ function VotePanel({
 	vote,
 }: {
 	body: Extract<SlideLayout, { chrome: "content" }>["body"];
-	vote: { ballotUrl: string } & VoteCount;
+	vote: VotePlate;
 }) {
 	return (
 		<div className="flex items-center gap-[4cqw]">
 			<div className="min-w-0 flex-1">
-				<BodyView body={body} align="start" />
+				<BodyView body={body} variant="voteColumn" />
 			</div>
 			<div className="flex shrink-0 items-center gap-[2.4cqw]">
 				{/* White padded — NOT decoration. This chrome's own background
@@ -767,14 +779,14 @@ function VotePanel({
 					    (#510) — see `MeetingPresent`'s own comment on `participation`. */}
 					<p data-testid="vote-count" className="leading-none">
 						<span
-							className="block text-[9cqw] font-bold tabular-nums"
-							style={{ color: NAVY }}
+							className="block font-bold tabular-nums"
+							style={{ color: NAVY, fontSize: cqw(VOTE_COUNT_CQW) }}
 						>
 							{vote.count}
 						</span>{" "}
 						<span
-							className="mt-[0.8cqw] block max-w-[14cqw] text-[2cqw] leading-snug"
-							style={{ color: MUTED }}
+							className="mt-[0.8cqw] block text-[2cqw] leading-snug"
+							style={{ color: MUTED, maxWidth: cqw(VOTE_CAPTION_MAX_CQW) }}
 						>
 							{vote.caption}
 						</span>
@@ -890,7 +902,7 @@ function Splash({
 	);
 }
 
-function ContentSlide({
+export function ContentSlide({
 	layout,
 	clubName,
 	date,
@@ -903,7 +915,7 @@ function ContentSlide({
 	date: string;
 	/** Non-null only on the three vote slides (#510). `null` renders the body
 	 *  exactly as every other content slide always has. */
-	vote: ({ ballotUrl: string } & VoteCount) | null;
+	vote: VotePlate | null;
 	/** Non-null only on the General Evaluation slide (#1282). */
 	feedbackUrl: string | null;
 	/** Non-null only on the awards slide while its drum-roll reveal is active
@@ -1074,13 +1086,14 @@ function AwardReveal({
 
 function BodyView({
 	body,
-	align = "center",
+	variant = "centered",
 }: {
 	body: Extract<SlideLayout, { chrome: "content" }>["body"];
-	/** `"start"` sets a centered body flush left at a step smaller: the vote
-	 *  slide's left column, beside the QR. Other forms ignore it. */
-	align?: "center" | "start";
+	/** `"voteColumn"` sets a centered body flush left at a step smaller: the
+	 *  vote slide's left column, beside the QR. Other forms ignore it. */
+	variant?: LineVariant;
 }) {
+	const column = variant === "voteColumn";
 	// The next meeting's line-up (#932). Its own module so a real browser can lay
 	// out the exact markup — see `NextMeetingBodyView`.
 	if (body.form === "roster") return <NextMeetingBodyView body={body} />;
@@ -1194,42 +1207,47 @@ function BodyView({
 			</div>
 		);
 	}
-	if (align === "start") {
-		return (
-			<div className="flex flex-col items-start gap-[1.6cqw] text-left">
-				{body.lines.map((l, idx) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: centered lines have no stable id and can repeat (e.g. two spacers)
-					<LineView key={idx} line={l} compact />
-				))}
-			</div>
-		);
-	}
 	return (
-		<div className="flex flex-col items-center gap-[2.6cqw] text-center">
+		<div
+			className={
+				column
+					? "flex flex-col items-start gap-[1.6cqw] text-left"
+					: "flex flex-col items-center gap-[2.6cqw] text-center"
+			}
+		>
 			{body.lines.map((l, idx) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: centered lines have no stable id and can repeat (e.g. two spacers)
-				<LineView key={idx} line={l} />
+				// biome-ignore lint/suspicious/noArrayIndexKey: lines have no stable id and can repeat (e.g. two spacers)
+				<LineView key={idx} line={l} variant={variant} />
 			))}
 		</div>
 	);
 }
 
+/** How a centered body's lines lay out: the default, or the vote slide's
+ *  narrower, left-aligned column beside its QR. */
+type LineVariant = "centered" | "voteColumn";
+
 function LineView({
 	line,
 	splash,
-	compact,
+	variant = "centered",
 }: {
 	line: Line;
 	splash?: boolean;
-	/** One step smaller for a head and a name: the vote slide's narrower column. */
-	compact?: boolean;
+	/** `"voteColumn"`: one step smaller for a head and a name, and a name's
+	 *  wrapped lines hang under its bullet. */
+	variant?: LineVariant;
 }) {
+	const compact = variant === "voteColumn";
 	if (line.role === "spacer") return <div className="h-[2.4cqw]" />;
 	if (line.role === "name")
-		return (
-			<div
-				className={`${compact ? "text-[3.4cqw]" : "text-[4.2cqw]"} font-bold leading-tight`}
-			>{`•  ${line.text}`}</div>
+		return compact ? (
+			<div className="flex gap-[1.2cqw] text-[3.4cqw] font-bold leading-tight">
+				<span aria-hidden>•</span>
+				<span className="min-w-0">{line.text}</span>
+			</div>
+		) : (
+			<div className="text-[4.2cqw] font-bold leading-tight">{`•  ${line.text}`}</div>
 		);
 	if (line.role === "muted")
 		return (

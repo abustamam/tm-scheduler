@@ -281,6 +281,30 @@ describe("MeetingPresent", () => {
 		expect(getVoteParticipation).not.toHaveBeenCalled();
 	});
 
+	// protects=a vote slide with a ballot sets its body left-aligned in the narrower column beside the QR, and the same slide without a ballot stays centered;
+	// fails_when=the voteColumn variant is no longer passed to BodyView, or is applied to a slide with no ballot;
+	// no_claim=the geometry (see vote-slide-geometry.test.tsx)
+	it("sets a vote slide's body left-aligned beside its QR, and a ballot-less one centered", () => {
+		const column = () =>
+			screen.getByText("Please Vote for Best Speaker:").parentElement;
+		const withBallot = renderPresent();
+		clickNext(); // -> wordOfDay
+		clickNext(); // -> voteSpeaker
+		expect(column()?.className).toContain("text-left");
+		expect(column()?.className).not.toContain("text-center");
+		withBallot.unmount();
+
+		renderPresent({
+			deck: deck.map((s) =>
+				s.kind === "voteSpeaker" ? { ...s, ballotUrl: null } : s,
+			),
+		});
+		clickNext(); // -> wordOfDay
+		clickNext(); // -> voteSpeaker
+		expect(column()?.className).toContain("text-center");
+		expect(column()?.className).not.toContain("text-left");
+	});
+
 	it("renders no QR plate at all on a non-vote content slide", () => {
 		const { container } = renderPresent();
 		clickNext(); // -> wordOfDay: a content slide, but not a vote slide

@@ -37,6 +37,16 @@ describe("PresentDemo", () => {
 		expect(screen.getByText("3 / 5")).toBeTruthy();
 	});
 
+	it("shows the vote slide as present mode does: a large count with its caption below", () => {
+		render(<PresentDemo />);
+		fireEvent.click(next());
+		fireEvent.click(next());
+		expect(screen.getByText("Scan to vote")).toBeTruthy();
+		const count = screen.getByText("14");
+		expect(count.className).toContain("text-[9cqw]");
+		expect(count.nextElementSibling?.textContent).toBe("votes in");
+	});
+
 	it("walks to the dark Thank You slide and stays there", () => {
 		render(<PresentDemo />);
 		for (let i = 0; i < 8; i++) fireEvent.click(next());
