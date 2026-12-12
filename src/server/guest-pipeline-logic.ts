@@ -3118,23 +3118,7 @@ export async function applyConvertGuestToMember(
 		// released and claimed again, or attached a speech to, is not handed to the
 		// guest as if it were the slot the convert moved.
 		const movedSlotIds = movedSlots.map((s) => s.id);
-		const slotStates: RecordedSlotState[] =
-			movedSlotIds.length === 0
-				? []
-				: (
-						await tx
-							.select({
-								id: roleSlots.id,
-								claimedAt: roleSlots.claimedAt,
-								speechId: roleSlots.speechId,
-							})
-							.from(roleSlots)
-							.where(inArray(roleSlots.id, movedSlotIds))
-					).map((s) => ({
-						id: s.id,
-						claimedAt: s.claimedAt ? s.claimedAt.toISOString() : null,
-						speechId: s.speechId,
-					}));
+		const slotStates = await selectSlotStates(tx, movedSlotIds);
 
 		// 4. Freeze the guest as joined with its membership pointer (never deleted).
 		await tx
@@ -3719,7 +3703,7 @@ async function restoreGuestSpeeches(
  *   `claimed_at`, so an admin reassign away and back leaves the snapshot equal;
  *   every slot write that changes the holder logs one of those three.
  *
- * Reads both, writes nothing. A record without a snapshot (`slotStates` null)
+ * Locks the recorded slots, then reads; writes nothing. A record without a snapshot (`slotStates` null)
  * returns none: it predates this check and keeps the old behaviour. A recorded
  * slot held by someone else is not listed: it is left alone either way.
  */
@@ -3729,17 +3713,26 @@ async function recordedSlotsChangedSince(
 		clubId: string;
 		membershipId: string;
 		record: ConversionRecord;
-		convertedAt: Date | undefined;
+		convertedAt: Date;
 	},
 ): Promise<SlotLeftWithMember[]> {
 	const { record } = args;
-	if (!record.slotStates || !args.convertedAt) return [];
-	if (record.slotIds.length === 0) return [];
+	if (!record.slotStates) return [];
+	// Lock EVERY recorded slot, held by this membership or not, in id order (the
+	// order the restore-status release below takes them in, so no cycle), before
+	// the witnesses read. A slot writer's UPDATE takes the same row lock, so one
+	// that committed is seen by both reads, and one still in flight makes this
+	// wait. The move-back UPDATE then runs against rows nobody can change under it
+	// (#1754 risk review). Held to the end of the transaction.
+	const now = new Map(
+		(await selectSlotStates(tx, record.slotIds, { lock: true })).map((s) => [
+			s.id,
+			s,
+		]),
+	);
 	const held = await tx
 		.select({
 			id: roleSlots.id,
-			claimedAt: roleSlots.claimedAt,
-			speechId: roleSlots.speechId,
 			meetingId: roleSlots.meetingId,
 			scheduledAt: meetings.scheduledAt,
 			roleName: roleDefinitions.name,
@@ -3756,7 +3749,6 @@ async function recordedSlotsChangedSince(
 				eq(roleSlots.assignedMemberId, args.membershipId),
 			),
 		);
-	if (held.length === 0) return [];
 	const touched = new Set(
 		(
 			await tx
@@ -3780,15 +3772,14 @@ async function recordedSlotsChangedSince(
 	return held
 		.filter((s) => {
 			const was = snapshot.get(s.id);
+			const cur = now.get(s.id);
 			// A recorded slot with no snapshot row cannot be proven unchanged.
-			if (!was) return true;
+			if (!was || !cur) return true;
 			if (touched.has(s.id)) return true;
 			// A speech there now that convert did not leave. A link CLEARED since
 			// hands the guest no speech of the member's, so it is not a change.
-			if (s.speechId !== null && s.speechId !== was.speechId) return true;
-			const before = was.claimedAt ? new Date(was.claimedAt).getTime() : null;
-			const now = s.claimedAt ? s.claimedAt.getTime() : null;
-			return before !== now;
+			if (cur.speechId !== null && cur.speechId !== was.speechId) return true;
+			return cur.claimedAt !== was.claimedAt;
 		})
 		.map((s) => ({
 			slotId: s.id,
@@ -3796,6 +3787,34 @@ async function recordedSlotsChangedSince(
 			scheduledAt: s.scheduledAt,
 			roleName: s.roleName,
 		}));
+}
+
+/**
+ * `claimed_at` (as an ISO string, the form the conversion record stores it in)
+ * and `speech_id` of each listed slot. The one place that shapes a slot's state,
+ * for the snapshot convert writes and the read the undo compares it with
+ * (#1754). `lock` takes the rows `FOR UPDATE` in id order.
+ */
+async function selectSlotStates(
+	tx: DbOrTx,
+	slotIds: string[],
+	opts: { lock?: boolean } = {},
+): Promise<RecordedSlotState[]> {
+	const query = tx
+		.select({
+			id: roleSlots.id,
+			claimedAt: roleSlots.claimedAt,
+			speechId: roleSlots.speechId,
+		})
+		.from(roleSlots)
+		.where(inArray(roleSlots.id, slotIds))
+		.orderBy(asc(roleSlots.id));
+	const rows = opts.lock ? await query.for("update") : await query;
+	return rows.map((s) => ({
+		id: s.id,
+		claimedAt: s.claimedAt ? s.claimedAt.toISOString() : null,
+		speechId: s.speechId,
+	}));
 }
 
 export interface UndoConversionInput {
@@ -3833,6 +3852,12 @@ export interface UndoConversionResult {
 	 * when nothing moved back (the left-standing branch).
 	 */
 	leftWithMember?: SlotLeftWithMember[];
+	/**
+	 * Changed slots (as `leftWithMember`) that the status restore then released
+	 * with the rest of the woken member's upcoming roles: open now, with neither
+	 * the member nor the guest (#1754). Absent when nothing moved back.
+	 */
+	releasedOnRestore?: SlotLeftWithMember[];
 	/** False when convert REUSED a membership; that row is left standing. */
 	membershipDeleted: boolean;
 	/**
@@ -5329,16 +5354,18 @@ export async function applyUndoGuestConversion(
 		// (#1754): they stay with the member. Where the undo DELETES the membership
 		// they cannot stay (the FK would blank them to open), so that is the same
 		// refusal as a role the convert did not move.
-		const leftWithMember = await recordedSlotsChangedSince(tx, {
+		const leftWithMemberAtRead = await recordedSlotsChangedSince(tx, {
 			clubId: input.clubId,
 			membershipId,
 			record,
-			convertedAt: entry?.createdAt,
+			// `record` non-null means `entry` exists; the epoch arm only keeps the
+			// type honest, and errs to the side of treating more log rows as later.
+			convertedAt: entry?.createdAt ?? new Date(0),
 		});
-		if (record.createdMembership && leftWithMember.length > 0) {
+		if (record.createdMembership && leftWithMemberAtRead.length > 0) {
 			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
 		}
-		const leftIds = new Set(leftWithMember.map((s) => s.slotId));
+		const leftIds = new Set(leftWithMemberAtRead.map((s) => s.slotId));
 		const returnIds = record.slotIds.filter((id) => !leftIds.has(id));
 
 		// Every table the delete below would take or blank, from the one class
@@ -5483,6 +5510,9 @@ export async function applyUndoGuestConversion(
 		// what the undo left alone, and why.
 		let statusLeftAs: (typeof members.$inferSelect)["status"] | undefined;
 		let leftBecause: "not_active" | "other_guest" | "changed_since" | undefined;
+		// Slots the restore-status release below emptied (#1754): any that were in
+		// `leftWithMember` are open now, so they are reported as released instead.
+		const releasedByRestore = new Set<string>();
 		if (record.createdMembership) {
 			blanked = await countBlankedKeys(tx, membershipId);
 			await tx.delete(members).where(eq(members.id, membershipId));
@@ -5629,6 +5659,7 @@ export async function applyUndoGuestConversion(
 							)
 							.returning({ id: roleSlots.id });
 						if (released.length === 0) continue;
+						releasedByRestore.add(s.id);
 						await logActivity(tx, {
 							clubId: input.clubId,
 							actorMemberId: input.actorMemberId,
@@ -5653,6 +5684,15 @@ export async function applyUndoGuestConversion(
 					guestId: input.guestId,
 					movedMeetingIds,
 				});
+
+		// What is TRUE of the changed slots now: the restore-status release may have
+		// emptied some of them, and those are open, not "with the member".
+		const leftWithMember = leftWithMemberAtRead.filter(
+			(s) => !releasedByRestore.has(s.slotId),
+		);
+		const releasedOnRestore = leftWithMemberAtRead.filter((s) =>
+			releasedByRestore.has(s.slotId),
+		);
 
 		await tx
 			.update(guests)
@@ -5698,7 +5738,10 @@ export async function applyUndoGuestConversion(
 				slotIds: returnIds,
 				// Only when there were some, so absence keeps meaning "none" (#1754).
 				...(leftWithMember.length > 0
-					? { leftWithMemberSlotIds: [...leftIds] }
+					? { leftWithMemberSlotIds: leftWithMember.map((s) => s.slotId) }
+					: {}),
+				...(releasedOnRestore.length > 0
+					? { releasedOnRestoreSlotIds: releasedOnRestore.map((s) => s.slotId) }
 					: {}),
 				membershipDeleted: record.createdMembership,
 				...(carried.votes.length > 0 ? { carriedVotes: carried.votes } : {}),
@@ -5731,6 +5774,7 @@ export async function applyUndoGuestConversion(
 			ok: true as const,
 			slotIds: returnIds,
 			leftWithMember,
+			releasedOnRestore,
 			membershipDeleted: record.createdMembership,
 		};
 	});
