@@ -3113,6 +3113,13 @@ export async function applyConvertGuestToMember(
 			personId,
 		);
 
+		// 3c. What each moved slot looked like the moment it landed on the
+		// membership (#1754). The undo compares against this, so a slot the member
+		// released and claimed again, or attached a speech to, is not handed to the
+		// guest as if it were the slot the convert moved.
+		const movedSlotIds = movedSlots.map((s) => s.id);
+		const slotStates = await selectSlotStates(tx, movedSlotIds);
+
 		// 4. Freeze the guest as joined with its membership pointer (never deleted).
 		await tx
 			.update(guests)
@@ -3162,7 +3169,8 @@ export async function applyConvertGuestToMember(
 				name,
 				fromGuestId: input.guestId,
 				personId,
-				slotIds: movedSlots.map((s) => s.id),
+				slotIds: movedSlotIds,
+				slotStates,
 				speechIds: movedSpeechIds,
 				createdMembership,
 				createdPerson,
@@ -3682,16 +3690,168 @@ async function restoreGuestSpeeches(
 		);
 }
 
+/**
+ * The recorded slots the membership holds that are NOT as convert left them
+ * (#1754). Handing those to the guest would give away a role the member holds in
+ * their own right, so the undo leaves them. Two witnesses, either one enough:
+ *
+ * - the slot's `claimed_at` or `speech_id` differs from the snapshot taken at
+ *   convert. Catches a release and re-claim (release nulls `claimed_at`, the
+ *   claim stamps it anew) and a speech attached since;
+ * - a `claim` / `release` / `reassign` activity row targets the slot after the
+ *   conversion's own row. Needed because `reassignSlotCore` deliberately keeps
+ *   `claimed_at`, so an admin reassign away and back leaves the snapshot equal;
+ *   every slot write that changes the holder logs one of those three.
+ *
+ * Locks the recorded slots, then reads; writes nothing. A record without a snapshot (`slotStates` null)
+ * returns none: it predates this check and keeps the old behaviour. A recorded
+ * slot held by someone else is not listed: it is left alone either way.
+ */
+async function recordedSlotsChangedSince(
+	tx: DbOrTx,
+	args: {
+		clubId: string;
+		membershipId: string;
+		record: ConversionRecord;
+		convertedAt: Date;
+	},
+): Promise<SlotLeftWithMember[]> {
+	const { record } = args;
+	if (!record.slotStates) return [];
+	// Lock EVERY recorded slot, held by this membership or not, in id order (the
+	// order the restore-status release below takes them in, so no cycle), before
+	// the witnesses read. A slot writer's UPDATE takes the same row lock, so one
+	// that committed is seen by both reads, and one still in flight makes this
+	// wait. The move-back UPDATE then runs against rows nobody can change under it
+	// (#1754 risk review). Held to the end of the transaction.
+	const now = new Map(
+		(await selectSlotStates(tx, record.slotIds, { lock: true })).map((s) => [
+			s.id,
+			s,
+		]),
+	);
+	const held = await tx
+		.select({
+			id: roleSlots.id,
+			meetingId: roleSlots.meetingId,
+			scheduledAt: meetings.scheduledAt,
+			roleName: roleDefinitions.name,
+		})
+		.from(roleSlots)
+		.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+		.innerJoin(
+			roleDefinitions,
+			eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+		)
+		.where(
+			and(
+				inArray(roleSlots.id, record.slotIds),
+				eq(roleSlots.assignedMemberId, args.membershipId),
+			),
+		);
+	const touched = new Set(
+		(
+			await tx
+				.select({ id: activityLog.targetId })
+				.from(activityLog)
+				.where(
+					and(
+						eq(activityLog.clubId, args.clubId),
+						eq(activityLog.targetType, "slot"),
+						inArray(
+							activityLog.targetId,
+							held.map((s) => s.id),
+						),
+						inArray(activityLog.action, ["claim", "release", "reassign"]),
+						gt(activityLog.createdAt, args.convertedAt),
+					),
+				)
+		).map((r) => r.id),
+	);
+	const snapshot = new Map(record.slotStates.map((s) => [s.id, s]));
+	return held
+		.filter((s) => {
+			const was = snapshot.get(s.id);
+			const cur = now.get(s.id);
+			// A recorded slot with no snapshot row cannot be proven unchanged.
+			if (!was || !cur) return true;
+			if (touched.has(s.id)) return true;
+			// A speech there now that convert did not leave. A link CLEARED since
+			// hands the guest no speech of the member's, so it is not a change.
+			if (cur.speechId !== null && cur.speechId !== was.speechId) return true;
+			return cur.claimedAt !== was.claimedAt;
+		})
+		.map((s) => ({
+			slotId: s.id,
+			meetingId: s.meetingId,
+			scheduledAt: s.scheduledAt,
+			roleName: s.roleName,
+		}));
+}
+
+/**
+ * `claimed_at` (as an ISO string, the form the conversion record stores it in)
+ * and `speech_id` of each listed slot. The one place that shapes a slot's state,
+ * for the snapshot convert writes and the read the undo compares it with
+ * (#1754). `lock` takes the rows `FOR UPDATE` in id order.
+ */
+async function selectSlotStates(
+	tx: DbOrTx,
+	slotIds: string[],
+	opts: { lock?: boolean } = {},
+): Promise<RecordedSlotState[]> {
+	const query = tx
+		.select({
+			id: roleSlots.id,
+			claimedAt: roleSlots.claimedAt,
+			speechId: roleSlots.speechId,
+		})
+		.from(roleSlots)
+		.where(inArray(roleSlots.id, slotIds))
+		.orderBy(asc(roleSlots.id));
+	const rows = opts.lock ? await query.for("update") : await query;
+	return rows.map((s) => ({
+		id: s.id,
+		claimedAt: s.claimedAt ? s.claimedAt.toISOString() : null,
+		speechId: s.speechId,
+	}));
+}
+
 export interface UndoConversionInput {
 	clubId: string;
 	guestId: string;
 	actorMemberId: string | null;
 }
 
+/** A moved slot's `claimed_at` (ISO) and `speech_id` at convert time (#1754). */
+export type RecordedSlotState = {
+	id: string;
+	claimedAt: string | null;
+	speechId: string | null;
+};
+
+/** A recorded slot the undo left with the member, for the admin's result. */
+export interface SlotLeftWithMember {
+	slotId: string;
+	meetingId: string;
+	scheduledAt: Date;
+	roleName: string;
+}
+
 export interface UndoConversionResult {
 	ok: true;
-	/** Slots returned to the guest — exactly the set the conversion moved. */
+	/**
+	 * Slots returned to the guest: the set the conversion moved, less
+	 * `leftWithMember`.
+	 */
 	slotIds: string[];
+	/**
+	 * Recorded slots the member still holds but that did NOT stay as convert left
+	 * them (released and claimed again, reassigned away and back, or given a
+	 * speech since, #1754). They stay with the member, speech and all. Absent
+	 * when nothing moved back (the left-standing branch).
+	 */
+	leftWithMember?: SlotLeftWithMember[];
 	/** False when convert REUSED a membership; that row is left standing. */
 	membershipDeleted: boolean;
 	/**
@@ -3709,6 +3869,13 @@ type ConversionRecord = {
 	slotIds: string[];
 	/** Speeches the conversion re-owned (#1523). Absent on older records. */
 	speechIds: string[];
+	/**
+	 * Each moved slot's `claimed_at` and `speech_id` as convert left it (#1754).
+	 * `null` = the record predates the snapshot: the undo then moves back every
+	 * recorded slot the membership still holds, as it always did. An empty array
+	 * is a real snapshot of a guest who held no slots.
+	 */
+	slotStates: RecordedSlotState[] | null;
 	createdMembership: boolean;
 	createdPerson: boolean;
 	/**
@@ -3796,6 +3963,20 @@ function readConversionRecord(detail: unknown): ConversionRecord | null {
 		speechIds: Array.isArray(d.speechIds)
 			? d.speechIds.filter((s): s is string => typeof s === "string")
 			: [],
+		slotStates: Array.isArray(d.slotStates)
+			? d.slotStates.flatMap((s): RecordedSlotState[] => {
+					if (!s || typeof s !== "object") return [];
+					const o = s as Record<string, unknown>;
+					if (typeof o.id !== "string") return [];
+					return [
+						{
+							id: o.id,
+							claimedAt: typeof o.claimedAt === "string" ? o.claimedAt : null,
+							speechId: typeof o.speechId === "string" ? o.speechId : null,
+						},
+					];
+				})
+			: null,
 		createdMembership: d.createdMembership,
 		createdPerson: d.createdPerson,
 		reactivatedFrom,
@@ -5163,6 +5344,30 @@ export async function applyUndoGuestConversion(
 			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
 		}
 
+		// Recorded slots the member holds that are no longer as convert left them
+		// (#1754): they stay with the member. Where the undo DELETES the membership
+		// they cannot stay (the FK would blank them to open), so that is the same
+		// refusal as a role the convert did not move.
+		const leftWithMemberAtRead = await recordedSlotsChangedSince(tx, {
+			clubId: input.clubId,
+			membershipId,
+			record,
+			// `record` non-null means `entry` exists; the epoch arm only keeps the
+			// type honest, and errs to the side of treating more log rows as later.
+			convertedAt: entry?.createdAt ?? new Date(0),
+		});
+		// Likewise where the convert WOKE a lapsed membership: the restore-status
+		// release below empties the member's upcoming slots, so a changed slot left
+		// "with the member" would be silently emptied. Refused before any write.
+		if (
+			(record.createdMembership || record.reactivatedFrom) &&
+			leftWithMemberAtRead.length > 0
+		) {
+			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
+		}
+		const leftIds = new Set(leftWithMemberAtRead.map((s) => s.slotId));
+		const returnIds = record.slotIds.filter((id) => !leftIds.has(id));
+
 		// Every table the delete below would take or blank, from the one class
 		// table (`undoKeyPlan`, #1322). `UNDO_CASCADE_CHECKS`: the ON DELETE CASCADE
 		// keys to `members` (#1202), whose rows the delete takes silently.
@@ -5266,7 +5471,7 @@ export async function applyUndoGuestConversion(
 		// guard is still required, because drizzle compiles `inArray(col, [])` to
 		// `false` and the UPDATE would be a no-op that reads exactly like success.
 		let movedMeetingIds: string[] = [];
-		if (record.slotIds.length > 0) {
+		if (returnIds.length > 0) {
 			const movedSlots = await tx
 				.update(roleSlots)
 				.set({ assignedMemberId: null, assignedGuestId: input.guestId })
@@ -5277,7 +5482,7 @@ export async function applyUndoGuestConversion(
 				// EXTRA; it says nothing about a recorded slot having moved away.
 				.where(
 					and(
-						inArray(roleSlots.id, record.slotIds),
+						inArray(roleSlots.id, returnIds),
 						eq(roleSlots.assignedMemberId, membershipId),
 					),
 				)
@@ -5476,6 +5681,8 @@ export async function applyUndoGuestConversion(
 					movedMeetingIds,
 				});
 
+		const leftWithMember = leftWithMemberAtRead;
+
 		await tx
 			.update(guests)
 			.set({
@@ -5517,7 +5724,11 @@ export async function applyUndoGuestConversion(
 			detail: {
 				name: guest.name,
 				undoneGuestId: input.guestId,
-				slotIds: record.slotIds,
+				slotIds: returnIds,
+				// Only when there were some, so absence keeps meaning "none" (#1754).
+				...(leftWithMember.length > 0
+					? { leftWithMemberSlotIds: leftWithMember.map((s) => s.slotId) }
+					: {}),
 				membershipDeleted: record.createdMembership,
 				...(carried.votes.length > 0 ? { carriedVotes: carried.votes } : {}),
 				...(carried.disqualifications.length > 0
@@ -5547,7 +5758,8 @@ export async function applyUndoGuestConversion(
 
 		return {
 			ok: true as const,
-			slotIds: record.slotIds,
+			slotIds: returnIds,
+			leftWithMember,
 			membershipDeleted: record.createdMembership,
 		};
 	});
