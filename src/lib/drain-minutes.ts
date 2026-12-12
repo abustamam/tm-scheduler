@@ -96,7 +96,6 @@ export type MinutesServerFns = {
 			newGuest?: NewGuestPayload;
 			/** Client guest PK for the inline new-guest path (idempotent replay). */
 			newGuestId?: string;
-			topic?: string;
 		};
 	}) => Promise<unknown>;
 	removeTableTopics: (args: {
@@ -293,7 +292,6 @@ export async function dispatchOp(
 					// slice 5). Undefined for member/existing-guest ops (and pre-slice-5
 					// ops), where the server keeps its fresh-id behaviour.
 					newGuestId: op.newGuestId,
-					topic: op.topic,
 				},
 			});
 			return undefined;

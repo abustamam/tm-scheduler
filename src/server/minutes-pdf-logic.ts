@@ -427,10 +427,6 @@ export async function renderMinutesPdf(
 									{ key: s.id, style: styles.listItem },
 									`${i + 1}. ${cap(s.name, MINUTES_RENDER_CAPS.name)}${
 										s.isGuest ? " (Guest)" : ""
-									}${
-										s.topic
-											? ` — ${cap(s.topic, MINUTES_RENDER_CAPS.topic)}`
-											: ""
 									}`,
 								),
 							)

@@ -194,19 +194,23 @@ describe("dispatchOp", () => {
 			name: "Bob",
 			isGuest: false,
 			memberId: "m-bob",
-			topic: "Improv",
+			// An op queued offline before the topic field was removed still carries
+			// one in storage; it must not reach the server fn.
+			...({ topic: "Improv" } as object),
 		};
 		await dispatchOp(op, MEETING, fns);
-		expect(fns.addTableTopics).toHaveBeenCalledWith({
+		const call = vi.mocked(fns.addTableTopics).mock.calls[0]?.[0];
+		expect(call).toEqual({
 			data: {
 				meetingId: MEETING,
 				id: "tt-new",
 				memberId: "m-bob",
 				guestId: undefined,
 				newGuest: undefined,
-				topic: "Improv",
+				newGuestId: undefined,
 			},
 		});
+		expect(Object.keys(call?.data ?? {})).not.toContain("topic");
 	});
 
 	it("maps a new-guest addTableTopics (newGuest, no memberId)", async () => {
@@ -227,7 +231,6 @@ describe("dispatchOp", () => {
 				memberId: undefined,
 				guestId: undefined,
 				newGuest: { name: "Newbie" },
-				topic: undefined,
 			},
 		});
 	});
@@ -252,7 +255,6 @@ describe("dispatchOp", () => {
 				guestId: undefined,
 				newGuest: { name: "Newbie" },
 				newGuestId: "guest-pk",
-				topic: undefined,
 			},
 		});
 	});

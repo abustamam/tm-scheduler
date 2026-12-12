@@ -115,7 +115,6 @@ export function deriveMinutes(
 						guestId: op.guestId ?? op.newGuestId ?? null,
 						name: op.name,
 						isGuest: op.isGuest,
-						topic: op.topic?.trim() ? op.topic.trim() : null,
 						sortOrder: next,
 					});
 				}

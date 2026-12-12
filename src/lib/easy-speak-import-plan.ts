@@ -486,7 +486,6 @@ export interface PlanMeeting {
 	tableTopics: Array<{
 		sourceId: string;
 		personKey: string;
-		topic: string | null;
 		sortOrder: number;
 	}>;
 }
@@ -1674,7 +1673,6 @@ export function buildImportPlan(
 			tableTopics: meeting.tableTopics.map((t, i) => ({
 				sourceId: `${meeting.esMeetingId}:${i}`,
 				personKey: personKeyOf(t.who),
-				topic: t.topic,
 				sortOrder: i,
 			})),
 		});

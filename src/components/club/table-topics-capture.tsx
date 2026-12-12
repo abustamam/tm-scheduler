@@ -41,7 +41,6 @@ export function TableTopicsCapture({
 		id: string;
 		name: string;
 		isGuest: boolean;
-		topic: string | null;
 	}[];
 	canEdit: boolean;
 	busy: boolean;
@@ -62,13 +61,40 @@ export function TableTopicsCapture({
 		memberId?: string;
 		guestId?: string;
 		newGuest?: { name: string };
-		topic?: string;
 	}) => void;
 	onRemove: (id: string) => void;
 	onMove: (id: string, direction: "up" | "down") => void;
 }) {
-	const [topic, setTopic] = useState("");
+	// Re-keying the picker clears its query; `autoFocus` on the fresh mount hands
+	// focus back to the input for the next name. Not on the first mount (0), so a
+	// page load does not steal focus or raise a phone keyboard.
+	const [pickerKey, setPickerKey] = useState(0);
 	const unavailableIds = new Set(unavailableMemberIds);
+	const people: PickerPerson[] = [
+		...roster
+			.filter((m) => !unavailableIds.has(m.memberId))
+			.map(
+				(m): PickerPerson => ({
+					kind: "member",
+					id: m.memberId,
+					name: m.name,
+					preferredName: m.preferredName,
+				}),
+			),
+		...clubGuests.map(
+			(g): PickerPerson => ({
+				kind: "guest",
+				id: g.id,
+				name: g.name,
+				preferredName: g.preferredName,
+				stage: g.stage,
+			}),
+		),
+	];
+	function add(payload: Parameters<typeof onAdd>[0]) {
+		onAdd(payload);
+		setPickerKey((k) => k + 1);
+	}
 	return (
 		<section className="space-y-3">
 			<h3 className="font-semibold text-sm">Table Topics speakers</h3>
@@ -84,9 +110,6 @@ export function TableTopicsCapture({
 								<Badge variant="outline" className="ml-2">
 									Guest
 								</Badge>
-							) : null}
-							{s.topic ? (
-								<span className="text-muted-foreground"> — {s.topic}</span>
 							) : null}
 						</span>
 						{canEdit ? (
@@ -135,23 +158,32 @@ export function TableTopicsCapture({
 				) : null}
 			</ol>
 			{canEdit ? (
-				<div className="flex flex-wrap items-center gap-2">
-					<Input
-						value={topic}
-						onChange={(e) => setTopic(e.target.value)}
-						placeholder="Topic (optional)"
-						aria-label="Table Topics topic"
-						className="max-w-xs"
-					/>
-					<AssigneePicker
-						label="+ Add speaker"
-						roster={roster.filter((m) => !unavailableIds.has(m.memberId))}
-						clubGuests={clubGuests}
-						busy={busy}
-						onPick={(payload) => {
-							onAdd({ ...payload, topic: topic.trim() || undefined });
-							setTopic("");
+				<div className="overflow-hidden rounded-md border">
+					<PersonPicker
+						key={pickerKey}
+						people={people}
+						disabled={busy}
+						autoFocus={pickerKey > 0}
+						placeholder="Add a speaker…"
+						inputLabel="Add a Table Topics speaker"
+						emptyText="No matching people."
+						hideListWhenBlank
+						onPick={(person) =>
+							add(
+								person.kind === "guest"
+									? { guestId: person.id }
+									: { memberId: person.id },
+							)
+						}
+						onCreate={{
+							label: (q) => `Add “${q}” as a new guest`,
+							onSelect: (q) => add({ newGuest: { name: q } }),
 						}}
+						renderMeta={(person) =>
+							person.kind === "guest" ? (
+								<Badge variant="outline">Guest</Badge>
+							) : null
+						}
 					/>
 				</div>
 			) : null}

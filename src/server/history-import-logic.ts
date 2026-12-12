@@ -2369,7 +2369,6 @@ async function applyMeeting(
 				.insert(tableTopicsSpeakers)
 				.values({
 					meetingId,
-					topic: t.topic,
 					sortOrder: t.sortOrder,
 					...("memberId" in owner
 						? { memberId: owner.memberId }

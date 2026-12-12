@@ -46,7 +46,6 @@ type Line = {
 	position: number;
 	kind: string;
 	name: string;
-	topic: string | null;
 };
 type AddRow = {
 	index: number;
@@ -185,13 +184,13 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 		// fails_when=a speaker or guest row exists after a preview, or `after` is not the list an apply gives
 		const p = await preview({
 			add: [
-				{ memberId: seed.memberId, topic: "Favourite food" },
+				{ memberId: seed.memberId },
 				{ newGuest: { name: "Zebediah Quux" } },
 			],
 		});
-		expect(p.plan.after.map((l) => [l.position, l.name, l.topic])).toEqual([
-			[1, "Member User", "Favourite food"],
-			[2, "Zebediah Quux", null],
+		expect(p.plan.after.map((l) => [l.position, l.name])).toEqual([
+			[1, "Member User"],
+			[2, "Zebediah Quux"],
 		]);
 		expect(await stored()).toHaveLength(0);
 		const minted = await testDb
@@ -207,7 +206,7 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 		const a = await addMember("Alice Adams");
 		const b = await addMember("Bob Brown");
 		const first = await apply({
-			add: [{ memberId: a }, { memberId: b, topic: "Travel" }],
+			add: [{ memberId: a }, { memberId: b }],
 		});
 		const [idA, idB] = first.tableTopicsSpeakers.map((r) => r.id) as [
 			string,
@@ -219,7 +218,7 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 		// last. A row added in this call has no id yet, so it cannot be moved.
 		const args = {
 			remove: [idA],
-			add: [{ guestId: gid, topic: "Pets" }, { memberId: seed.memberId }],
+			add: [{ guestId: gid }, { memberId: seed.memberId }],
 			move: [{ id: idB, toIndex: 2 }],
 		};
 		const p = await preview(args);
@@ -239,7 +238,27 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 		);
 		expect(res.tableTopicsSpeakers.map((r) => r.position)).toEqual([1, 2, 3]);
 		expect((await stored()).map((r) => r.sortOrder)).toEqual([0, 1, 2]);
-		expect(res.tableTopicsSpeakers[0]?.topic).toBe("Pets");
+	});
+
+	it("refuses a topic on any entry shape, and an entry without one still works", async () => {
+		// protects=the removed `topic` input is an error for an MCP caller, not silently ignored
+		// fails_when=an entry carrying `topic` passes validation (strict schema loosened) or is stored
+		// no_claim=a preview of the topic-free entry; the apply path is covered by the cases around it
+		const guestId = await addGuest("Gina Guest");
+		for (const entry of [
+			{ memberId: seed.memberId, topic: "x" },
+			{ guestId, topic: "x" },
+			{ newGuest: { name: "Nina New" }, topic: "x" },
+		]) {
+			const r = await outcome(
+				call({ meetingId: seed.meetingId, add: [entry] }),
+			);
+			expect(r.ok).toBe(false);
+			expect(r.err).toBeInstanceOf(ZodError);
+		}
+		expect(await stored()).toHaveLength(0);
+		const p = await preview({ add: [{ memberId: seed.memberId }] });
+		expect(p.blocking).toEqual([]);
 	});
 
 	it("refuses an entry with both memberId and guestId, or with neither, at the schema", async () => {
@@ -247,7 +266,7 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 		// fails_when=an ambiguous entry reaches the planner
 		for (const entry of [
 			{ memberId: seed.memberId, guestId: randomUUID() },
-			{ topic: "only a topic" },
+			{},
 		]) {
 			const r = await outcome(
 				call({ meetingId: seed.meetingId, add: [entry] }),
@@ -459,7 +478,7 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 		// protects=the roll-derived list reaches only a caller who may see the roll (#1259)
 		// fails_when=a plain member's get_agenda carries tableTopicsSpeakers
 		const res = await apply({
-			add: [{ memberId: seed.memberId, topic: "Weather" }],
+			add: [{ memberId: seed.memberId }],
 		});
 		const agenda = (await getAgendaTool.handler(
 			{ meetingId: seed.meetingId },
@@ -472,7 +491,6 @@ describe.skipIf(!hasTestDb)("record_table_topics (#1575)", () => {
 				memberId: seed.memberId,
 				guestId: null,
 				name: "Member User",
-				topic: "Weather",
 			},
 		]);
 

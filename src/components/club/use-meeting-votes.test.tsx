@@ -168,7 +168,6 @@ describe("useMeetingVotes", () => {
 			id: "s1",
 			name: "Sam",
 			isGuest: true,
-			topic: null,
 		});
 		rerender();
 		const full = setup({

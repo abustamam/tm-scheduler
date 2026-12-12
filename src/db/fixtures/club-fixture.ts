@@ -252,15 +252,6 @@ const HELD: {
 	},
 ];
 
-const TABLE_TOPICS = [
-	"A place you would go back to",
-	"A small thing that changed your week",
-	"The best advice you ignored",
-	"What you would teach a class",
-	"An object you cannot throw away",
-	"A time you were wrong, happily",
-];
-
 /** The slots of one meeting by who holds them, read back from the database. */
 async function heldSlots(tx: DbOrTx, meetingId: string) {
 	return tx
@@ -521,7 +512,6 @@ export async function buildFixtureClub(
 				topicSpeakers.map((n, k) => ({
 					meetingId: m.meetingId,
 					memberId: member(n),
-					topic: TABLE_TOPICS[(i + k) % TABLE_TOPICS.length],
 					sortOrder: k,
 				})),
 			);

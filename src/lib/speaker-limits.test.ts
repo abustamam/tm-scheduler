@@ -255,14 +255,7 @@ describe("the caps stay inside an absolute, measured range", () => {
 	 * SYMBOL. They are exported now so the NUMBER is assertable.
 	 */
 	it("keeps the minutes render caps on the flat part of the same curve", () => {
-		for (const key of [
-			"name",
-			"roleName",
-			"club",
-			"theme",
-			"word",
-			"topic",
-		] as const) {
+		for (const key of ["name", "roleName", "club", "theme", "word"] as const) {
 			expect(MINUTES_RENDER_CAPS[key]).toBeLessThanOrEqual(500);
 		}
 		// The attendance roster is bounded by ROW COUNT before it is joined, not

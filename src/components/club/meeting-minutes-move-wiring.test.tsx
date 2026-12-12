@@ -57,7 +57,6 @@ function threeSpeakers(): MinutesData {
 				guestId: null,
 				name: "Alice",
 				isGuest: false,
-				topic: null,
 				sortOrder: 0,
 			},
 			{
@@ -66,7 +65,6 @@ function threeSpeakers(): MinutesData {
 				guestId: null,
 				name: "Bob",
 				isGuest: false,
-				topic: null,
 				sortOrder: 1,
 			},
 			{
@@ -75,7 +73,6 @@ function threeSpeakers(): MinutesData {
 				guestId: null,
 				name: "Carol",
 				isGuest: false,
-				topic: null,
 				sortOrder: 2,
 			},
 		],

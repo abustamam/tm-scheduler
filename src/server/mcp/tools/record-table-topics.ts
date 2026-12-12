@@ -62,15 +62,12 @@ const MAX_MATCHES = 3;
 const PLAN_STALE_MESSAGE =
 	"This meeting's table topics list (or what you confirmed in confirmNew) changed since that preview. Show the user the fresh plan and ask again.";
 
-const topic = z.string().trim().max(500).optional();
-
 const addSchema = z.union([
-	z.object({ memberId: z.string().uuid().toLowerCase(), topic }).strict(),
-	z.object({ guestId: z.string().uuid().toLowerCase(), topic }).strict(),
+	z.object({ memberId: z.string().uuid().toLowerCase() }).strict(),
+	z.object({ guestId: z.string().uuid().toLowerCase() }).strict(),
 	z
 		.object({
 			newGuest: z.object({ name: z.string().trim().min(1).max(200) }).strict(),
-			topic,
 		})
 		.strict(),
 ]);
@@ -94,7 +91,7 @@ const inputSchema = {
 		.optional()
 		.describe(
 			"Speakers to append, in order: each exactly one of {memberId}, " +
-				"{guestId} or {newGuest: {name}}, plus an optional topic. Ids come " +
+				"{guestId} or {newGuest: {name}}. Ids come " +
 				"from get_agenda or find_people.",
 		),
 	remove: z
@@ -144,14 +141,12 @@ type Line = {
 	position: number;
 	kind: "member" | "guest";
 	name: string;
-	topic: string | null;
 };
 
 type AddRow = {
 	index: number;
 	kind: "member" | "guest" | "newGuest";
 	name: string;
-	topic: string | null;
 	verdict: "would_add" | "ambiguous";
 	/** Ambiguous only: the call listed this entry in `confirmNew`. */
 	confirmed: boolean;
@@ -208,12 +203,10 @@ const asLine = (r: {
 	position: number;
 	memberId: string | null;
 	name: string;
-	topic: string | null;
 }): Line => ({
 	position: r.position,
 	kind: r.memberId ? "member" : "guest",
 	name: r.name,
-	topic: r.topic,
 });
 
 /**
@@ -343,7 +336,6 @@ async function runSteps(
 	const confirmed = new Set(request.confirmNew);
 
 	for (const [index, entry] of request.add.entries()) {
-		const entryTopic = entry.topic?.trim() || null;
 		if ("memberId" in entry) {
 			const m = memberById.get(entry.memberId);
 			if (!m) {
@@ -371,14 +363,13 @@ async function runSteps(
 				index,
 				kind: "member",
 				name: m.name,
-				topic: entryTopic,
 				verdict: "would_add",
 				confirmed: false,
 				matchCount: 0,
 				possibleMatches: [],
 			});
 			await addTableTopicsSpeaker(
-				{ meetingId: meeting.id, memberId: entry.memberId, topic: entryTopic },
+				{ meetingId: meeting.id, memberId: entry.memberId },
 				tx,
 			);
 		} else if ("guestId" in entry) {
@@ -397,14 +388,13 @@ async function runSteps(
 				index,
 				kind: "guest",
 				name: g.name,
-				topic: entryTopic,
 				verdict: "would_add",
 				confirmed: false,
 				matchCount: 0,
 				possibleMatches: [],
 			});
 			await addTableTopicsSpeaker(
-				{ meetingId: meeting.id, guestId: entry.guestId, topic: entryTopic },
+				{ meetingId: meeting.id, guestId: entry.guestId },
 				tx,
 			);
 		} else {
@@ -418,7 +408,6 @@ async function runSteps(
 				index,
 				kind: "newGuest",
 				name,
-				topic: entryTopic,
 				verdict: ambiguous ? "ambiguous" : "would_add",
 				confirmed: isConfirmed,
 				matchCount: close.length,
@@ -432,7 +421,7 @@ async function runSteps(
 			});
 			if (ambiguous && !isConfirmed) continue;
 			await addTableTopicsSpeaker(
-				{ meetingId: meeting.id, newGuest: { name }, topic: entryTopic },
+				{ meetingId: meeting.id, newGuest: { name } },
 				tx,
 			);
 			clubGuests.push({ name });
@@ -512,8 +501,8 @@ export const recordTableTopicsTool: McpToolDefinition = {
 		title: "Record table topics speakers",
 		description:
 			"For a meeting's officer, Ballot Counter or Toastmaster. Add, remove " +
-			"and reorder who spoke in table topics, in order, each with an " +
-			"optional topic. add takes {memberId}, {guestId} or {newGuest:{name}} " +
+			"and reorder who spoke in table topics, in order. " +
+			"add takes {memberId}, {guestId} or {newGuest:{name}} " +
 			"entries; remove takes speaker row ids and move takes {id, toIndex}, " +
 			"both from plan.before[].id in a preview (get_agenda is officer-only). Steps run remove, then " +
 			"add, then move. Without planHash this writes nothing: it returns the " +

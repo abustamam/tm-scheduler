@@ -112,7 +112,6 @@ export type MinutesOp =
 			 * and fall back to the old server-side fresh-id behaviour.
 			 */
 			newGuestId?: string;
-			topic?: string;
 	  }
 	| {
 			type: "removeTableTopics";
