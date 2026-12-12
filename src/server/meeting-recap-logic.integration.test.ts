@@ -4,7 +4,7 @@
  * and who may draft one.
  *
  * The `createServerFn` handler in `meeting-recap.ts` cannot run under vitest, so
- * the refusals are proven against `requireMeetingRecapAccess`, the one call it
+ * the refusals are proven against `requirePublicMeetingRecapAccess`, the one call it
  * makes before it reads anything (the wiring is pinned by
  * `public-readers-archive-gate.guard.test.ts`).
  *
@@ -36,9 +36,8 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
-const { loadMeetingRecapData, requireMeetingRecapAccess } = await import(
-	"./meeting-recap-logic"
-);
+const { loadPublicMeetingRecapData, requirePublicMeetingRecapAccess } =
+	await import("./meeting-recap-logic");
 const { MEETING_NOT_COMPLETED_MESSAGE, MEETING_RECAP_REFUSED_MESSAGE } =
 	await import("#/lib/meeting-recap");
 const { MEETING_CANCELLED_MESSAGE } = await import(
@@ -80,7 +79,7 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 	}
 
 	const nextAt = async () =>
-		(await loadMeetingRecapData(seed.meetingId, D))?.next?.scheduledAt;
+		(await loadPublicMeetingRecapData(seed.meetingId, D))?.next?.scheduledAt;
 
 	describe("what the recap is built from", () => {
 		// protects=a guest's surname, email and phone never leave the server, on
@@ -182,7 +181,7 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 				assignedGuestId: hal,
 			});
 
-			const data = await loadMeetingRecapData(seed.meetingId, D);
+			const data = await loadPublicMeetingRecapData(seed.meetingId, D);
 
 			expect(data?.tableTopics).toEqual(["Ana Diaz", "Fay"]);
 			expect(data?.awards).toEqual([
@@ -223,7 +222,7 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 				.set({ status: "cancelled" })
 				.where(eq(meetings.id, seed.meetingId));
 			await expect(
-				loadMeetingRecapData(seed.meetingId, D),
+				loadPublicMeetingRecapData(seed.meetingId, D),
 			).rejects.toMatchObject({
 				code: "LOCKED",
 				message: MEETING_CANCELLED_MESSAGE,
@@ -233,7 +232,7 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 				.set({ status: "scheduled" })
 				.where(eq(meetings.id, seed.meetingId));
 			await expect(
-				loadMeetingRecapData(seed.meetingId, D),
+				loadPublicMeetingRecapData(seed.meetingId, D),
 			).rejects.toMatchObject({
 				code: "VALIDATION",
 				message: MEETING_NOT_COMPLETED_MESSAGE,
@@ -248,9 +247,12 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 				.update(clubs)
 				.set({ archivedAt: new Date() })
 				.where(eq(clubs.id, seed.clubId));
-			expect(await loadMeetingRecapData(seed.meetingId, D)).toBeNull();
+			expect(await loadPublicMeetingRecapData(seed.meetingId, D)).toBeNull();
 			expect(
-				await loadMeetingRecapData("00000000-0000-4000-8000-000000000000", D),
+				await loadPublicMeetingRecapData(
+					"00000000-0000-4000-8000-000000000000",
+					D,
+				),
 			).toBeNull();
 		});
 	});
@@ -293,7 +295,9 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 			await addMeeting(day(-1));
 			await addMeeting(day(3), "cancelled");
 			expect(await nextAt()).toBeUndefined();
-			expect((await loadMeetingRecapData(seed.meetingId, D))?.next).toBeNull();
+			expect(
+				(await loadPublicMeetingRecapData(seed.meetingId, D))?.next,
+			).toBeNull();
 		});
 	});
 
@@ -329,7 +333,7 @@ describe.skipIf(!hasTestDb)("meeting recap (#1759)", () => {
 		}
 
 		const req = (sessionUserId: string | null, selfMemberId: string | null) =>
-			requireMeetingRecapAccess({
+			requirePublicMeetingRecapAccess({
 				meetingId: seed.meetingId,
 				sessionUserId,
 				selfMemberId,

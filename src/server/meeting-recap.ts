@@ -3,8 +3,8 @@ import { z } from "zod";
 import { MEETING_RECAP_REFUSED_MESSAGE } from "#/lib/meeting-recap";
 import { getSessionUser } from "./guards";
 import {
-	loadMeetingRecapData,
-	requireMeetingRecapAccess,
+	loadPublicMeetingRecapData,
+	requirePublicMeetingRecapAccess,
 } from "./meeting-recap-logic";
 
 // Meeting recap (#1759). The db-touching logic lives in
@@ -32,12 +32,12 @@ export const getMeetingRecap = createServerFn({ method: "GET" })
 	.validator((input: unknown) => inputSchema.parse(input))
 	.handler(async ({ data }) => {
 		const user = await getSessionUser();
-		await requireMeetingRecapAccess({
+		await requirePublicMeetingRecapAccess({
 			meetingId: data.meetingId,
 			sessionUserId: user?.id ?? null,
 			selfMemberId: data.selfMemberId ?? null,
 		});
-		const recap = await loadMeetingRecapData(data.meetingId);
+		const recap = await loadPublicMeetingRecapData(data.meetingId);
 		// Archived between the two reads: the same refusal, never a distinct one.
 		if (!recap) throw new Error(MEETING_RECAP_REFUSED_MESSAGE);
 		return recap;

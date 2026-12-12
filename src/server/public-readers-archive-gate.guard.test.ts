@@ -351,11 +351,11 @@ const WIRINGS: Wiring[] = [
 	{
 		// #1759. The recap's access rule DELEGATES to the lineup's
 		// (`requirePublicLineupBlastAccess`), which asks `isReadableClubForMeeting`
-		// before any grant arm; `loadMeetingRecapData` re-asks it.
+		// before any grant arm; `loadPublicMeetingRecapData` re-asks it.
 		// `meeting-recap-logic.integration.test.ts` executes the archived case.
 		file: "server/meeting-recap.ts",
 		fn: "getMeetingRecap",
-		mustCall: "requireMeetingRecapAccess(",
+		mustCall: "requirePublicMeetingRecapAccess(",
 		leaks:
 			"an archived club's meeting recap: role holders, speeches, awards and the next meeting's lineup (#1759)",
 	},

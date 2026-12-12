@@ -68,7 +68,7 @@ const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
  * the recap's own refusal sentence. Delegates rather than re-implements, so the
  * two cannot disagree.
  */
-export async function requireMeetingRecapAccess(
+export async function requirePublicMeetingRecapAccess(
 	input: LineupBlastAccessInput,
 ): Promise<void> {
 	try {
@@ -152,9 +152,9 @@ async function loadNextMeeting(
  * yet completed throws `McpError("VALIDATION", MEETING_NOT_COMPLETED_MESSAGE)`.
  *
  * Not an authorization check: every caller gates first
- * (`requireMeetingRecapAccess`).
+ * (`requirePublicMeetingRecapAccess`).
  */
-export async function loadMeetingRecapData(
+export async function loadPublicMeetingRecapData(
 	meetingId: string,
 	now: Date = new Date(),
 ): Promise<MeetingRecapData | null> {
