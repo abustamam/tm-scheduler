@@ -25,10 +25,6 @@ import { normalizePresentationUrl } from "./presentation-url";
  * costs one line each; leaving three of five unbounded in a file being edited
  * for exactly this is how #522 ended up half-done and needing a second pass.
  *
- * `topic` (Table Topics) is here for the same reason, but note it is
- * ADMIN-ONLY (`addTableTopics` → `gateAdmin`), not no-session. It renders into
- * the same minutes PDF.
- *
  * One asymmetry worth knowing before treating these as uniform:
  * `createMeetingSchema` does not accept `reminders` at all (announcements are
  * set through the edit paths), so `MEETING_FIELDS.reminders` is tested but
@@ -37,7 +33,7 @@ import { normalizePresentationUrl } from "./presentation-url";
  * `example` on the create side.
  *
  * Sized well above anything real. Longest on record: `theme` 20 characters,
- * `location` 30, `reminders` 62, `notes` and `topic` empty.
+ * `location` 30, `reminders` 62, `notes` empty.
  */
 export const MEETING_LIMITS = {
 	/** Meeting theme. Renders into the minutes PDF; writable with no session. */
@@ -56,8 +52,6 @@ export const MEETING_LIMITS = {
 	 * projected on the Table Topics slide. Multi-line like `reminders`.
 	 */
 	tableTopicsNotes: 2_000,
-	/** A Table Topics question. Renders into the minutes PDF. */
-	topic: 200,
 	/**
 	 * The video-call join link (#731). Measured against the NORMALIZED value —
 	 * see `JOIN_URL_FIELD`. Generous: the longest real join link on record is a
@@ -101,7 +95,6 @@ export const MEETING_FIELDS = {
 		MEETING_LIMITS.tableTopicsNotes,
 		"Table Topics notes",
 	),
-	topic: rejecting(MEETING_LIMITS.topic, "topic"),
 } as const;
 
 /**
@@ -120,21 +113,6 @@ export const MEETING_FIELDS = {
  * applies to the Word of the Day via [[wod-limits]] — `updateMeetingSchema`
  * composes `WOD_UPDATE_FIELDS` while `createMeetingSchema` composes
  * `WOD_FIELDS`. These sit directly beside them.
- *
- * `topic` is here too, and the reason is stronger than the others rather than
- * weaker. `addTableTopics` creates one row and prefills nothing, so on the face
- * of it rejecting costs only the field being typed. But that op is QUEUED when
- * minutes are taken offline, and `drainMinutesQueue` stops at the FIRST failing
- * op and returns it plus every successor as still-queued
- * (`drain-minutes.ts:216`), while the auto-drain effect then bails for as long
- * as `syncError` is set. There is no UI to drop the offending op. So a single
- * over-long topic typed offline would freeze attendance, guests, awards and
- * every later minutes write for that meeting, permanently.
- *
- * That is the reject/truncate rule pointing the other way: the failure does not
- * cost the field, it costs the queue. Before this change `topic` had no
- * `.max()` at all, so a ZodError was unreachable from that form — adding one
- * without this would have INTRODUCED the lockout, not closed it.
  */
 export const MEETING_UPDATE_FIELDS = {
 	theme: truncating(MEETING_LIMITS.theme),
@@ -142,7 +120,6 @@ export const MEETING_UPDATE_FIELDS = {
 	notes: truncating(MEETING_LIMITS.notes),
 	reminders: truncating(MEETING_LIMITS.reminders),
 	tableTopicsNotes: truncating(MEETING_LIMITS.tableTopicsNotes),
-	topic: truncating(MEETING_LIMITS.topic),
 } as const;
 
 /**

@@ -148,3 +148,44 @@ describe("PersonPicker (#1332)", () => {
 		expect(onPick).not.toHaveBeenCalled();
 	});
 });
+
+describe("PersonPicker hideListWhenBlank / onCreate (#1774)", () => {
+	const people: PickerPerson[] = [{ kind: "member", id: "m", name: "Ann Lee" }];
+
+	it("renders as before when neither prop is passed", async () => {
+		// protects: the three other callers, a visible list when blank and no create item.
+		// fails_when: either new prop defaults on.
+		// no_claim: callers' own wiring.
+		const { user } = setup(people);
+		expect(optionNames()).toHaveLength(1);
+		await user.type(screen.getByPlaceholderText("Search"), "zzz");
+		expect(optionNames()).toEqual([]);
+		expect(screen.getByText("Nobody")).toBeTruthy();
+	});
+
+	it("hides the list while blank and creates from the trimmed query", async () => {
+		// protects: the list shows from one typed character; the create item is last
+		//   and replaces the empty text.
+		// fails_when: blank shows the roster, the create item needs a match, or the
+		//   empty text shows beside it.
+		// no_claim: cmdk keyboard handling beyond Enter on the first item.
+		const onCreate = { label: (q: string) => `New ${q}`, onSelect: vi.fn() };
+		const user = userEvent.setup();
+		render(
+			<PersonPicker
+				people={people}
+				onPick={vi.fn()}
+				placeholder="Search"
+				emptyText="Nobody"
+				hideListWhenBlank
+				onCreate={onCreate}
+			/>,
+		);
+		expect(optionNames()).toEqual([]);
+		await user.type(screen.getByPlaceholderText("Search"), " zzz ");
+		expect(optionNames()).toEqual(["New zzz"]);
+		expect(screen.queryByText("Nobody")).toBeNull();
+		await user.keyboard("{Enter}");
+		expect(onCreate.onSelect).toHaveBeenCalledWith("zzz");
+	});
+});

@@ -62,8 +62,7 @@ export function useMeetingVotes(args: {
 	// visibility gate is `canEdit || completed`, so it hands back `data: null` —
 	// and this list along with it — to a non-admin Vote Counter on any meeting
 	// that has not been completed yet. `getVoteTally` is already gated to
-	// admin-or-Vote-Counter and now carries the same speaker list (names only,
-	// no topic), so that is the source for anyone who cannot read the full
+	// admin-or-Vote-Counter and now carries the same speaker list (names only), so that is the source for anyone who cannot read the full
 	// minutes. Shares its query key with `VoteCounterPanel`'s own poll — mounting
 	// both costs one request, not two.
 	const { data: voteTally } = useQuery({
@@ -73,8 +72,8 @@ export function useMeetingVotes(args: {
 		refetchInterval: 5000,
 	});
 	// Same predicate `<MeetingMinutes>` uses for its own `canEdit` prop — true
-	// exactly when `minutes.data` is populated and carries the full,
-	// topic-included row (including while an admin is "previewing as member",
+	// exactly when `minutes.data` is populated and carries the full
+	// row (including while an admin is "previewing as member",
 	// so the preview reflects what a non-admin Vote Counter would actually see).
 	const canReadFullMinutesSpeakers = effectiveCanManage && minutes.canEdit;
 	const consoleSpeakers = canReadFullMinutesSpeakers
@@ -83,7 +82,6 @@ export function useMeetingVotes(args: {
 				id: s.id,
 				name: s.name,
 				isGuest: s.kind === "guest",
-				topic: null,
 			}));
 
 	// Ballot Counter console handlers (#510 Task 10). These call the SAME
@@ -100,7 +98,6 @@ export function useMeetingVotes(args: {
 		memberId?: string;
 		guestId?: string;
 		newGuest?: { name: string };
-		topic?: string;
 	}) {
 		setVoteConsoleBusy(true);
 		try {

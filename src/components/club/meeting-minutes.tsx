@@ -322,7 +322,6 @@ function MeetingMinutesView({
 									newGuestId: payload.newGuest
 										? crypto.randomUUID()
 										: undefined,
-									topic: payload.topic,
 								};
 							},
 						)

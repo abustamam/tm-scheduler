@@ -802,7 +802,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			toolsCall("record_table_topics", {
 				meetingId: seed.meetingId,
 				add: [
-					{ memberId: seed.memberId, topic: "Weather" },
+					{ memberId: seed.memberId },
 					{ newGuest: { name: "Quill Passerby" } },
 				],
 			}),

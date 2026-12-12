@@ -147,7 +147,6 @@ export interface MinutesTableTopicsRow {
 	guestId: string | null;
 	name: string;
 	isGuest: boolean;
-	topic: string | null;
 	sortOrder: number;
 }
 
@@ -557,7 +556,6 @@ export async function loadMinutes(meetingId: string): Promise<MinutesData> {
 			memberId: tableTopicsSpeakers.memberId,
 			guestId: tableTopicsSpeakers.guestId,
 			name: sql<string | null>`coalesce(${ttMember.name}, ${ttGuest.name})`,
-			topic: tableTopicsSpeakers.topic,
 			sortOrder: tableTopicsSpeakers.sortOrder,
 			// A guest's kind and home club, read only for the Guests
 			// group's `caption` (#1080); `MinutesTableTopicsRow` does not carry them.
@@ -575,7 +573,6 @@ export async function loadMinutes(meetingId: string): Promise<MinutesData> {
 		guestId: r.guestId,
 		name: r.name ?? "Unknown",
 		isGuest: r.guestId != null,
-		topic: r.topic,
 		sortOrder: r.sortOrder,
 	}));
 	const ttGuestCaptions = new Map<string, string | null>();
@@ -1149,7 +1146,7 @@ export async function removeGuestPresent(
 }
 
 /**
- * Append a Table Topics speaker (member or guest) with an optional topic.
+ * Append a Table Topics speaker (member or guest).
  *
  * `id` (optional, #176 slice 2) is the client-supplied primary key for the new
  * `table_topics_speakers` row — the stable target that later `remove`/`move` ops
@@ -1171,7 +1168,6 @@ export async function addTableTopicsSpeaker(
 		memberId?: string | null;
 		guestId?: string | null;
 		newGuest?: NewGuestInput;
-		topic?: string | null;
 		/**
 		 * Which "cannot take part" check a MEMBER add refuses by. `"roll"` (the
 		 * default) is `isMemberUnavailable`: a Not-coming plan OR an Absent roll
@@ -1245,7 +1241,6 @@ export async function addTableTopicsSpeaker(
 				meetingId: input.meetingId,
 				memberId,
 				guestId,
-				topic: input.topic?.trim() || null,
 				sortOrder: next,
 			})
 			.onConflictDoNothing({ target: tableTopicsSpeakers.id })
@@ -1361,7 +1356,6 @@ export interface TableTopicsListRow {
 	memberId: string | null;
 	guestId: string | null;
 	name: string;
-	topic: string | null;
 }
 
 /** A meeting's Table Topics speakers in speaking order, read through `conn`
@@ -1378,7 +1372,6 @@ export async function loadTableTopicsList(
 			memberId: tableTopicsSpeakers.memberId,
 			guestId: tableTopicsSpeakers.guestId,
 			name: sql<string | null>`coalesce(${ttMember.name}, ${ttGuest.name})`,
-			topic: tableTopicsSpeakers.topic,
 		})
 		.from(tableTopicsSpeakers)
 		.leftJoin(ttMember, eq(ttMember.id, tableTopicsSpeakers.memberId))
@@ -1391,7 +1384,6 @@ export async function loadTableTopicsList(
 		memberId: r.memberId,
 		guestId: r.guestId,
 		name: r.name ?? "Unknown",
-		topic: r.topic,
 	}));
 }
 

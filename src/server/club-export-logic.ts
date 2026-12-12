@@ -603,7 +603,6 @@ export async function loadClubExport(
 					scheduledAt: meetings.scheduledAt,
 					memberName: members.name,
 					guestName: guests.name,
-					topic: tableTopicsSpeakers.topic,
 				})
 				.from(tableTopicsSpeakers)
 				.innerJoin(
@@ -927,13 +926,12 @@ export async function loadClubExport(
 		),
 		file(
 			"table-topics.csv",
-			["meeting_id", "meeting_date", "speaker", "topic"],
+			["meeting_id", "meeting_date", "speaker"],
 			sortedByMeeting(topicRows, (t) => t.memberName ?? t.guestName).map(
 				(t) => ({
 					meeting_id: t.meetingId,
 					meeting_date: localDate(t.scheduledAt, tz),
 					speaker: t.memberName ?? t.guestName,
-					topic: t.topic,
 				}),
 			),
 		),

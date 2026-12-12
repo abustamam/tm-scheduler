@@ -4,7 +4,6 @@ import { z } from "zod";
 import { db } from "#/db";
 import { ATTENDANCE_MODES } from "#/lib/attendance-mode";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
-import { MEETING_UPDATE_FIELDS } from "#/lib/meeting-limits";
 import { parseViewAs, VIEW_AS_COOKIE } from "#/lib/view-as";
 import type { ReleasedSlot } from "./availability-logic";
 import { isReadableClub } from "./club-readable-logic";
@@ -291,7 +290,7 @@ export const removeMinutesGuest = createServerFn({ method: "POST" })
 		return { ok: true as const };
 	});
 
-const addSpeakerSchema = z
+export const addSpeakerSchema = z
 	.object({
 		meetingId: uuid,
 		// Optional client-supplied id for the new Table Topics speaker row (#176
@@ -309,7 +308,6 @@ const addSpeakerSchema = z
 		// than stored. `addGuestSchema` (admin-only) keeps the wider
 		// `newGuestSchema`.
 		newGuest: z.object({ name: z.string().trim().min(1) }).optional(),
-		topic: MEETING_UPDATE_FIELDS.topic.optional(),
 		// Self-asserted Ballot Counter identity (#510) — see
 		// `requireVoteCounterCapability`. Omitted (or ignored) on the admin path.
 		selfMemberId: uuid.nullable().optional(),

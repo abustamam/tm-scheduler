@@ -13,13 +13,7 @@ import {
 import { MINUTES_RENDER_CAPS } from "./minutes-render-caps";
 import { normalizePresentationUrl } from "./presentation-url";
 
-const REJECT_KEYS = [
-	"theme",
-	"location",
-	"notes",
-	"reminders",
-	"topic",
-] as const;
+const REJECT_KEYS = ["theme", "location", "notes", "reminders"] as const;
 const TRUNCATE_KEYS = ["theme", "location", "notes", "reminders"] as const;
 
 const here = () => dirname(fileURLToPath(import.meta.url));
@@ -214,21 +208,18 @@ describe("the caps stay inside an absolute, measured range", () => {
 		}
 	});
 
-	it("keeps the two fields that reach a PDF tightest", () => {
-		// `theme` and `topic` render into the minutes PDF, once per document and
-		// once per Table Topics row respectively.
+	it("keeps the field that reaches a PDF tightest", () => {
+		// `theme` renders into the minutes PDF, once per document.
 		expect(MEETING_LIMITS.theme).toBeLessThanOrEqual(500);
-		expect(MEETING_LIMITS.topic).toBeLessThanOrEqual(500);
 	});
 
 	it("leaves room for everything a club has actually written", () => {
-		// Longest on record: theme 20, location 30, reminders 62; notes and topic
+		// Longest on record: theme 20, location 30, reminders 62; notes
 		// empty. Nothing real should be rejected or shortened by this change.
 		expect(MEETING_LIMITS.theme).toBeGreaterThanOrEqual(60);
 		expect(MEETING_LIMITS.location).toBeGreaterThanOrEqual(60);
 		expect(MEETING_LIMITS.reminders).toBeGreaterThanOrEqual(500);
 		expect(MEETING_LIMITS.notes).toBeGreaterThanOrEqual(500);
-		expect(MEETING_LIMITS.topic).toBeGreaterThanOrEqual(60);
 	});
 
 	/**
@@ -248,10 +239,8 @@ describe("the caps stay inside an absolute, measured range", () => {
 		// `MEETING_LIMITS.theme` would satisfy a raw read just as well.
 		const src = readSource(resolve(here(), "./minutes-render-caps.ts"));
 		expect(src).toMatch(/theme:\s*MEETING_LIMITS\.theme/);
-		expect(src).toMatch(/topic:\s*MEETING_LIMITS\.topic/);
 		// And the numbers still have to sit under the render knee on their own.
 		expect(MINUTES_RENDER_CAPS.theme).toBeLessThanOrEqual(500);
-		expect(MINUTES_RENDER_CAPS.topic).toBeLessThanOrEqual(500);
 	});
 });
 
@@ -273,7 +262,6 @@ describe("the caps stay inside an absolute, measured range", () => {
  */
 describe("the server modules compose the meeting caps (#525)", () => {
 	const meetings = readSource(resolve(here(), "../server/meetings.ts"));
-	const minutes = readSource(resolve(here(), "../server/minutes.ts"));
 
 	// Keyed on the FIELD, so a new schema that adds `theme` with a bare
 	// `z.string()` is caught rather than slipping past a per-name check.
@@ -345,14 +333,6 @@ describe("the server modules compose the meeting caps (#525)", () => {
 		expect(createBlock).not.toMatch(/theme: MEETING_UPDATE_FIELDS/);
 		expect(updateBlock).toMatch(/theme: MEETING_UPDATE_FIELDS\.theme/);
 		expect(updateBlock).not.toMatch(/theme: MEETING_FIELDS\.theme/);
-	});
-
-	// TRUNCATES, and the reason is the offline queue rather than a prefilled
-	// form — see `MEETING_UPDATE_FIELDS`. Rejecting here would let one over-long
-	// topic freeze every later minutes write for that meeting.
-	it("truncates the Table Topics topic rather than rejecting it", () => {
-		expect(minutes).toMatch(/topic: MEETING_UPDATE_FIELDS\.topic/);
-		expect(minutes).not.toMatch(/topic: MEETING_FIELDS\.topic/);
 	});
 
 	/**

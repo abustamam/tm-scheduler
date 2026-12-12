@@ -29,7 +29,6 @@ function makeSnapshot(): MinutesData {
 				guestId: null,
 				name: "Alice",
 				isGuest: false,
-				topic: "Weather",
 				sortOrder: 0,
 			},
 			{
@@ -38,7 +37,6 @@ function makeSnapshot(): MinutesData {
 				guestId: null,
 				name: "Carol",
 				isGuest: false,
-				topic: null,
 				sortOrder: 1,
 			},
 		],
@@ -96,7 +94,6 @@ function fourSpeakers(): MinutesData {
 		guestId: null,
 		name,
 		isGuest: false,
-		topic: null,
 		sortOrder: i,
 	}));
 	return snap;
@@ -265,7 +262,6 @@ describe("deriveMinutes", () => {
 				name: "Bob",
 				isGuest: false,
 				memberId: "m-bob",
-				topic: "Improv",
 			},
 		]);
 		expect(ttOrder(d)).toEqual(["tt-1", "tt-2", "tt-new"]);
@@ -274,7 +270,6 @@ describe("deriveMinutes", () => {
 			memberId: "m-bob",
 			guestId: null,
 			isGuest: false,
-			topic: "Improv",
 			sortOrder: 2,
 		});
 	});
@@ -327,23 +322,6 @@ describe("deriveMinutes", () => {
 		expect(d.awardEligible.best_table_topics.guestIds).toEqual([
 			"g-new-inline",
 		]);
-	});
-
-	it("normalises a blank topic to null", () => {
-		const d = deriveMinutes(makeSnapshot(), [
-			{
-				type: "addTableTopics",
-				...meta(),
-				id: "tt-blank",
-				name: "Bob",
-				isGuest: false,
-				memberId: "m-bob",
-				topic: "   ",
-			},
-		]);
-		expect(
-			d.tableTopicsSpeakers.find((t) => t.id === "tt-blank")?.topic,
-		).toBeNull();
 	});
 
 	it("computes sortOrder 0 when adding to an empty Table Topics list", () => {
@@ -591,7 +569,6 @@ describe("deriveMinutes", () => {
 			guestId: null,
 			name: "Bob",
 			isGuest: false,
-			topic: null,
 			sortOrder: 2,
 		});
 		// A(0) B(1) C(2); move C up → A C B; move C up → C A B.

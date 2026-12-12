@@ -135,7 +135,6 @@ describe("renderMinutesPdf bounds what it lays out (#522)", () => {
 				id: `tt-${i}`,
 				name: long,
 				isGuest: false,
-				topic: long,
 			})),
 			awards: [
 				{ category: "best_speaker" as const, name: long, isGuest: false },
@@ -211,9 +210,7 @@ describe("renderMinutesPdf bounds what it lays out (#522)", () => {
 				],
 				resolved: [],
 			},
-			tableTopicsSpeakers: [
-				{ id: "tt-1", name: "Ann Lee", isGuest: false, topic: "Travel" },
-			],
+			tableTopicsSpeakers: [{ id: "tt-1", name: "Ann Lee", isGuest: false }],
 			awards: [
 				{ category: "best_speaker" as const, name: "Jane Doe", isGuest: false },
 			],
@@ -250,9 +247,8 @@ describe("renderMinutesPdf bounds what it lays out (#522)", () => {
 		// A club name and a role label are short, but not 5 characters short.
 		expect(MINUTES_RENDER_CAPS.club).toBeGreaterThanOrEqual(80);
 		expect(MINUTES_RENDER_CAPS.roleName).toBeGreaterThanOrEqual(60);
-		// A theme and a Table Topics topic are a phrase, not a word.
+		// A theme is a phrase, not a word.
 		expect(MINUTES_RENDER_CAPS.theme).toBeGreaterThanOrEqual(100);
-		expect(MINUTES_RENDER_CAPS.topic).toBeGreaterThanOrEqual(100);
 		// A roster line must fit a real club before it says "+N more".
 		expect(MINUTES_RENDER_CAPS.nameRows).toBeGreaterThanOrEqual(60);
 		expect(MINUTES_RENDER_CAPS.tableTopicsRows).toBeGreaterThanOrEqual(20);

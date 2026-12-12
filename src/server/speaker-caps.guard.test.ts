@@ -128,7 +128,6 @@ describe("minutes-pdf-logic.ts caps the program-list strings", () => {
 			["meeting.theme", "theme"],
 			["meeting.wordOfTheDay", "word"],
 			["s.name", "name"],
-			["s.topic", "topic"],
 			["a.name", "name"],
 		]) {
 			// `,?` because the formatter wraps longer calls across lines and adds a
@@ -166,7 +165,6 @@ describe("minutes-pdf-logic.ts caps the program-list strings", () => {
 			"p\\.assigneeName",
 			"p\\.roleName",
 			"s\\.name",
-			"s\\.topic",
 			"a\\.name",
 			"r\\.names",
 			"meeting\\.theme",

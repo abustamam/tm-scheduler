@@ -39,6 +39,8 @@ export function PersonPicker<T extends PickerPerson>({
 	nameClassName,
 	autoFocus,
 	inputLabel,
+	hideListWhenBlank = false,
+	onCreate,
 }: {
 	people: readonly T[];
 	onPick: (person: T) => void;
@@ -54,6 +56,17 @@ export function PersonPicker<T extends PickerPerson>({
 	autoFocus?: boolean;
 	/** Accessible name for the search input (placeholder is not one). */
 	inputLabel?: string;
+	/** Render no list while the query is blank (it shows from one typed character). */
+	hideListWhenBlank?: boolean;
+	/**
+	 * A last, headingless item shown while the query is non-blank, labelled from
+	 * the trimmed query. Because it is an item, `CommandEmpty` never shows beside
+	 * it. Off by default, so every other caller is unchanged.
+	 */
+	onCreate?: {
+		label: (query: string) => string;
+		onSelect: (query: string) => void;
+	};
 }) {
 	const [query, setQuery] = useState("");
 	const blank = isBlankQuery(query);
@@ -114,11 +127,24 @@ export function PersonPicker<T extends PickerPerson>({
 				onValueChange={setQuery}
 				autoFocus={autoFocus}
 			/>
-			<CommandList>
-				<CommandEmpty>{emptyText}</CommandEmpty>
-				{group("Members", members)}
-				{group("Guests", guests)}
-			</CommandList>
+			{hideListWhenBlank && blank ? null : (
+				<CommandList>
+					{onCreate && !blank ? null : <CommandEmpty>{emptyText}</CommandEmpty>}
+					{group("Members", members)}
+					{group("Guests", guests)}
+					{onCreate && !blank ? (
+						<CommandGroup>
+							<CommandItem
+								value="create:new"
+								disabled={disabled}
+								onSelect={() => onCreate.onSelect(query.trim())}
+							>
+								{onCreate.label(query.trim())}
+							</CommandItem>
+						</CommandGroup>
+					) : null}
+				</CommandList>
+			)}
 		</Command>
 	);
 }

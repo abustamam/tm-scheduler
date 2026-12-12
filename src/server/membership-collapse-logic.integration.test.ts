@@ -676,7 +676,6 @@ describe.skipIf(!hasTestDb)("collapseMemberships", () => {
 		await testDb.insert(tableTopicsSpeakers).values({
 			meetingId: seed.meetingId,
 			memberId: absorbedId,
-			topic: "A tricky question",
 		});
 
 		// activity_log — an actor row with a jsonb detail.memberId ref…

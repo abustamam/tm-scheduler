@@ -64,7 +64,6 @@ describe.skipIf(!hasTestDb)(
 					meetingId: seed.meetingId,
 					id: clientId,
 					memberId: seed.memberId,
-					topic: "Favorite season?",
 				});
 				expect(first.id).toBe(clientId);
 
@@ -74,7 +73,6 @@ describe.skipIf(!hasTestDb)(
 					meetingId: seed.meetingId,
 					id: clientId,
 					memberId: seed.memberId,
-					topic: "Favorite season?",
 				});
 				expect(replay.id).toBe(clientId);
 
@@ -132,7 +130,6 @@ describe.skipIf(!hasTestDb)(
 						meetingId: seed.meetingId,
 						id: randomUUID(),
 						memberId: i % 2 === 0 ? seed.memberId : seed.adminMemberId,
-						topic: `Topic ${i}`,
 					});
 					ids.push(created.id);
 				}
@@ -340,7 +337,6 @@ describe.skipIf(!hasTestDb)(
 					id: speakerRowId,
 					newGuestId,
 					newGuest: { name: "Vera Visitor", email: "vera@example.com" },
-					topic: "First time here?",
 				};
 
 				// (1) First drain: the client speaker-row id and guest PK are honored.

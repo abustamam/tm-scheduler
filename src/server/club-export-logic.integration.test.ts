@@ -923,12 +923,13 @@ describe.skipIf(!hasTestDb)("loadClubExport (#915)", () => {
 
 	it("table-topics.csv", async () => {
 		const f = (await files())["table-topics.csv"];
+		// The stored topic (seeded above) must not surface: the column is gone.
+		expect(f.columns).toEqual(["meeting_id", "meeting_date", "speaker"]);
 		expect(f.rows).toEqual([
 			{
 				meeting_id: a.meetingEarlyId,
 				meeting_date: "2026-03-09",
 				speaker: `MINE${RUN} Guest`,
-				topic: `MINE${RUN} topic`,
 			},
 		]);
 	});

@@ -49,6 +49,7 @@ const {
 	setAward,
 	setMemberPresence,
 } = await import("#/server/minutes-logic");
+const { addSpeakerSchema } = await import("#/server/minutes");
 const { buildAttendanceSection, renderMinutesPdf } = await import(
 	"#/server/minutes-pdf-logic"
 );
@@ -402,11 +403,31 @@ describe.skipIf(!hasTestDb)("meeting minutes (#152)", () => {
 		).rejects.toThrow();
 	});
 
+	// protects=a stale tab or queued offline op that still sends `topic` succeeds
+	// and stores no topic; fails_when=the validator rejects the stray key, or it
+	// survives the parse and reaches the INSERT; no_claim=the server-fn wrapper
+	// (auth gate, HTTP transport) is not run, only its real input validator and
+	// the real logic against the test database.
+	it("strips a stray topic key through the real addTableTopics validator", async () => {
+		const parsed = addSpeakerSchema.parse({
+			meetingId: seed.meetingId,
+			memberId: seed.memberId,
+			topic: "x",
+		});
+		expect(Object.keys(parsed)).not.toContain("topic");
+
+		const created = await addTableTopicsSpeaker(parsed);
+		const [row] = await testDb
+			.select({ topic: tableTopicsSpeakers.topic })
+			.from(tableTopicsSpeakers)
+			.where(eq(tableTopicsSpeakers.id, created.id));
+		expect(row?.topic).toBeNull();
+	});
+
 	it("adds, orders, reorders, and removes Table Topics speakers", async () => {
 		const first = await addTableTopicsSpeaker({
 			meetingId: seed.meetingId,
 			memberId: seed.memberId,
-			topic: "Your favorite season?",
 		});
 		const second = await addTableTopicsSpeaker({
 			meetingId: seed.meetingId,
@@ -421,7 +442,6 @@ describe.skipIf(!hasTestDb)("meeting minutes (#152)", () => {
 		expect(m.tableTopicsSpeakers[0]).toMatchObject({
 			memberId: seed.memberId,
 			isGuest: false,
-			topic: "Your favorite season?",
 		});
 		expect(m.tableTopicsSpeakers[1]).toMatchObject({
 			isGuest: true,
