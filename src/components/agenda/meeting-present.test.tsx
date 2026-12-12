@@ -10,6 +10,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
@@ -275,8 +276,33 @@ describe("MeetingPresent", () => {
 		expect(container.querySelector('[data-testid="vote-qr"]')).toBeNull();
 		expect(screen.queryByText("Scan to vote")).toBeNull();
 		expect(screen.queryByText(/votes? in/)).toBeNull();
+		expect(screen.queryByTestId("vote-count")).toBeNull();
 		// No vote slide carries a ballot, so nothing polls for a count.
 		expect(getVoteParticipation).not.toHaveBeenCalled();
+	});
+
+	// protects=a vote slide with a ballot sets its body left-aligned in the narrower column beside the QR, and the same slide without a ballot stays centered;
+	// fails_when=the voteColumn variant is no longer passed to BodyView, or is applied to a slide with no ballot;
+	// no_claim=the geometry (see vote-slide-geometry.test.tsx)
+	it("sets a vote slide's body left-aligned beside its QR, and a ballot-less one centered", () => {
+		const column = () =>
+			screen.getByText("Please Vote for Best Speaker:").parentElement;
+		const withBallot = renderPresent();
+		clickNext(); // -> wordOfDay
+		clickNext(); // -> voteSpeaker
+		expect(column()?.className).toContain("text-left");
+		expect(column()?.className).not.toContain("text-center");
+		withBallot.unmount();
+
+		renderPresent({
+			deck: deck.map((s) =>
+				s.kind === "voteSpeaker" ? { ...s, ballotUrl: null } : s,
+			),
+		});
+		clickNext(); // -> wordOfDay
+		clickNext(); // -> voteSpeaker
+		expect(column()?.className).toContain("text-center");
+		expect(column()?.className).not.toContain("text-left");
 	});
 
 	it("renders no QR plate at all on a non-vote content slide", () => {
@@ -300,7 +326,9 @@ describe("MeetingPresent", () => {
 			clickNext(); // -> wordOfDay
 			clickNext(); // -> voteSpeaker
 
-			expect(await screen.findByText("1 vote in")).toBeTruthy();
+			await waitFor(() =>
+				expect(screen.getByTestId("vote-count").textContent).toBe("1 vote in"),
+			);
 		});
 
 		it('reads "N votes in" (plural) for zero, never fabricating "0 of 0"', async () => {
@@ -320,7 +348,9 @@ describe("MeetingPresent", () => {
 			clickNext();
 			clickNext();
 
-			expect(await screen.findByText("0 votes in")).toBeTruthy();
+			await waitFor(() =>
+				expect(screen.getByTestId("vote-count").textContent).toBe("0 votes in"),
+			);
 			expect(screen.queryByText(/of 0/)).toBeNull();
 		});
 
@@ -337,9 +367,11 @@ describe("MeetingPresent", () => {
 			clickNext();
 			clickNext();
 
-			expect(
-				await screen.findByText("7 of 12 present have voted"),
-			).toBeTruthy();
+			await waitFor(() =>
+				expect(screen.getByTestId("vote-count").textContent).toBe(
+					"7 of 12 present have voted",
+				),
+			);
 		});
 	});
 

@@ -41,7 +41,7 @@ type Slide = {
 	chrome: "content" | "splash-light" | "splash-dark";
 };
 
-function Qr({ caption, edge }: { caption: string; edge: string }) {
+function Qr({ caption, edge }: { caption?: string; edge: string }) {
 	return (
 		<div className="flex shrink-0 flex-col items-center gap-[1cqw]">
 			<div
@@ -55,7 +55,9 @@ function Qr({ caption, edge }: { caption: string; edge: string }) {
 					style={{ display: "block", width: "100%", height: "100%" }}
 				/>
 			</div>
-			<p className="font-semibold text-[2.2cqw]">{caption}</p>
+			{caption ? (
+				<p className="font-semibold text-[2.2cqw]">{caption}</p>
+			) : null}
 		</div>
 	);
 }
@@ -133,14 +135,39 @@ const SLIDES: readonly Slide[] = [
 		chrome: "content",
 		body: (
 			<div className="flex items-center gap-[4cqw]">
-				<ul className="flex-1 text-[3.2cqw] font-semibold leading-snug">
-					<li>Priya Nair</li>
-					<li>Daniel Osei</li>
-					<li>Mei Tanaka</li>
+				<ul className="min-w-0 flex-1 text-[3.4cqw] font-bold leading-tight">
+					{["Priya Nair", "Daniel Osei", "Mei Tanaka"].map((name) => (
+						<li key={name} className={`${BULLET} mb-[1.6cqw]`}>
+							<span aria-hidden>•</span>
+							<span>{name}</span>
+						</li>
+					))}
 				</ul>
-				<div className="flex flex-col items-center">
-					<Qr caption="Scan to vote" edge="17cqw" />
-					<p className="text-[1.7cqw] opacity-70">14 votes in</p>
+				<div className="flex shrink-0 items-center gap-[2.4cqw]">
+					<Qr edge="16cqw" />
+					<div className="flex flex-col">
+						<p className="whitespace-nowrap font-bold text-[2.6cqw] leading-tight">
+							Scan to vote
+						</p>
+						<div
+							className="mt-[1.4cqw] mb-[1.4cqw] h-[0.4cqw] w-[4cqw] rounded"
+							style={{ background: MAROON }}
+						/>
+						<p className="leading-none">
+							<span
+								className="block font-bold text-[9cqw] tabular-nums"
+								style={{ color: NAVY }}
+							>
+								14
+							</span>
+							<span
+								className="mt-[0.8cqw] block text-[2cqw] leading-snug"
+								style={{ color: MUTED }}
+							>
+								votes in
+							</span>
+						</p>
+					</div>
 				</div>
 			</div>
 		),

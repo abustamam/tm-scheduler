@@ -190,16 +190,21 @@ export function MeetingPresent({
 		// No count to show on a deck with no digital vote (#770), so no poll.
 		enabled: deck.some((s) => isVoteSlide(s) && s.ballotUrl !== null),
 	});
-	/** "7 votes in", or "7 of 12 present have voted" once attendance is marked.
+	/** "7 votes in", or "7 of 12 present have voted" once attendance is marked,
+	 *  split so the slide can set the number large and the words under it.
 	 *  `presentCount` is null until then — the server cannot know who is in the
 	 *  room until someone votes, so the honest denominator is none; rendering
 	 *  it anyway would show "7 of 0". */
-	function participationLabel(kind: VoteSlide["kind"]): string {
+	function voteCount(kind: VoteSlide["kind"]): VoteCount {
 		const p = participation.data;
 		const n = p?.categories[voteCategory(kind)]?.ballotsIn ?? 0;
-		return p?.presentCount != null
-			? `${n} of ${p.presentCount} present have voted`
-			: `${n} ${n === 1 ? "vote" : "votes"} in`;
+		return {
+			count: n,
+			caption:
+				p?.presentCount != null
+					? `of ${p.presentCount} present have voted`
+					: `${n === 1 ? "vote" : "votes"} in`,
+		};
 	}
 	// The band for the call's controls (#1468). Read after mount, never in the
 	// initial state: the server renders "none", and a stored edge read during
@@ -402,7 +407,7 @@ export function MeetingPresent({
 	// nominees are still projected for a paper ballot, with no QR and no count.
 	const vote =
 		isVoteSlide(slide) && slide.ballotUrl !== null
-			? { ballotUrl: slide.ballotUrl, label: participationLabel(slide.kind) }
+			? { ballotUrl: slide.ballotUrl, ...voteCount(slide.kind) }
 			: null;
 
 	// The feedback invitation (#1282): only the General Evaluation slide, or the
@@ -662,12 +667,32 @@ function useFitTransform(deps: unknown[]) {
 	return { outer, inner };
 }
 
-/** The presenter view's QR edge, in px: the vote plate and the feedback plate. */
+/** The QR's encode size, in px, for the vote QR and the feedback plate. The
+ *  vote QR's DISPLAY size is `VOTE_QR_CQW`; the feedback plate shows it as is. */
 const PRESENT_QR_PX = 220;
 
+/** The vote slide's QR edge, in container units so it keeps its share of the
+ *  frame on a projector as on a laptop — 220px was 27% of an 800px pane and
+ *  11% of a 1920px projector. 16 leaves the text column the room a long head
+ *  and a long name need. */
+const VOTE_QR_CQW = 16;
+
+/** The ballots-in count's size and its caption's width cap, in container
+ *  units. Tailwind classes cannot take these, so they are style props. The
+ *  count must stay several times the caption (the maintainer: "the count is
+ *  tiny"); `vote-slide-geometry.test.tsx` pins the ratio. */
+const VOTE_COUNT_CQW = 9;
+const VOTE_CAPTION_MAX_CQW = 14;
+
+/** The vote slide's bare participation count (#510), number and words apart. */
+type VoteCount = { count: number; caption: string };
+
+/** What a vote slide renders beside its body: the ballot link and the count. */
+type VotePlate = { ballotUrl: string } & VoteCount;
+
 /**
- * The "leave a note" invitation (#1282): the same white plate as the vote QR,
- * the same 220px code, with the ask above it and the reassurance below. The
+ * The "leave a note" invitation (#1282): a white plate like the vote QR's, at
+ * the code's own 220px, with the ask above it and the reassurance below. The
  * caller renders it only for a non-empty URL.
  */
 function FeedbackInvite({ url }: { url: string }) {
@@ -683,6 +708,91 @@ function FeedbackInvite({ url }: { url: string }) {
 				<QRCodeSVG value={url} size={PRESENT_QR_PX} marginSize={0} />
 			</div>
 			<p className="text-[1.7cqw] opacity-70">Anonymous · takes 30 seconds</p>
+		</div>
+	);
+}
+
+/**
+ * A vote slide's body (#510): the instructions and nominees on the left, read
+ * left-aligned at a step smaller than a centered slide's so a long head such
+ * as "Please Vote for Best Table Topics Speaker:" holds two lines rather than
+ * four; on the right the QR, and beside it the ballots-in count set large
+ * enough to read from the back of the room.
+ */
+function VotePanel({
+	body,
+	vote,
+}: {
+	body: Extract<SlideLayout, { chrome: "content" }>["body"];
+	vote: VotePlate;
+}) {
+	return (
+		<div className="flex items-center gap-[4cqw]">
+			<div className="min-w-0 flex-1">
+				<BodyView body={body} variant="voteColumn" />
+			</div>
+			<div className="flex shrink-0 items-center gap-[2.4cqw]">
+				{/* White padded — NOT decoration. This chrome's own background
+				    (`GROUND`, off-white) already gives the QR's black modules
+				    contrast, but the room around a projector is dark for
+				    exactly the vote beat this slide is for, and the exported
+				    .pptx or a phone's camera under low ambient light shouldn't
+				    have to rely on a screen calibrating `#f3f4f4` as "light
+				    enough" — pure white is the one background guaranteed to
+				    scan, the same reasoning the guest-book QR (VP Membership)
+				    already pins its own paper to. */}
+				<div
+					className="rounded-[1.4cqw] bg-white p-[1.4cqw] shadow-sm"
+					// Test hook only (#510 review finding 1) — nothing else on a
+					// vote slide identifies the QR's own plate uniquely: the top
+					// chrome cluster already renders an unrelated `<svg>` icon
+					// (the .pptx download button), so a bare `svg` query cannot
+					// tell "the QR rendered" from "some icon rendered".
+					data-testid="vote-qr"
+				>
+					{/* `ballotUrl` is `""` for one render on mount, before the
+					    present route's origin effect fires (#510) — an empty
+					    value QR-encodes without error but scans to nothing, so
+					    it's withheld rather than shown and immediately swapped. */}
+					{vote.ballotUrl ? (
+						<QRCodeSVG
+							value={vote.ballotUrl}
+							size={PRESENT_QR_PX}
+							marginSize={0}
+							style={{ width: cqw(VOTE_QR_CQW), height: cqw(VOTE_QR_CQW) }}
+						/>
+					) : (
+						<div
+							style={{ width: cqw(VOTE_QR_CQW), height: cqw(VOTE_QR_CQW) }}
+						/>
+					)}
+				</div>
+				<div className="flex flex-col">
+					<p className="whitespace-nowrap text-[2.6cqw] font-bold leading-tight">
+						Scan to vote
+					</p>
+					<div
+						className="mt-[1.4cqw] mb-[1.4cqw] h-[0.4cqw] w-[4cqw] rounded"
+						style={{ background: MAROON }}
+					/>
+					{/* A BARE COUNT. Never per-candidate numbers on the projector
+					    (#510) — see `MeetingPresent`'s own comment on `participation`. */}
+					<p data-testid="vote-count" className="leading-none">
+						<span
+							className="block font-bold tabular-nums"
+							style={{ color: NAVY, fontSize: cqw(VOTE_COUNT_CQW) }}
+						>
+							{vote.count}
+						</span>{" "}
+						<span
+							className="mt-[0.8cqw] block text-[2cqw] leading-snug"
+							style={{ color: MUTED, maxWidth: cqw(VOTE_CAPTION_MAX_CQW) }}
+						>
+							{vote.caption}
+						</span>
+					</p>
+				</div>
+			</div>
 		</div>
 	);
 }
@@ -792,7 +902,7 @@ function Splash({
 	);
 }
 
-function ContentSlide({
+export function ContentSlide({
 	layout,
 	clubName,
 	date,
@@ -805,7 +915,7 @@ function ContentSlide({
 	date: string;
 	/** Non-null only on the three vote slides (#510). `null` renders the body
 	 *  exactly as every other content slide always has. */
-	vote: { ballotUrl: string; label: string } | null;
+	vote: VotePlate | null;
 	/** Non-null only on the General Evaluation slide (#1282). */
 	feedbackUrl: string | null;
 	/** Non-null only on the awards slide while its drum-roll reveal is active
@@ -855,51 +965,7 @@ function ContentSlide({
 			>
 				<div ref={inner} className="w-full">
 					{vote ? (
-						<div className="flex items-center gap-[4cqw]">
-							<div className="flex-1">
-								<BodyView body={layout.body} />
-							</div>
-							<div className="flex flex-col items-center gap-[1cqw]">
-								{/* White padded — NOT decoration. This chrome's own background
-								    (`GROUND`, off-white) already gives the QR's black modules
-								    contrast, but the room around a projector is dark for
-								    exactly the vote beat this slide is for, and the exported
-								    .pptx or a phone's camera under low ambient light shouldn't
-								    have to rely on a screen calibrating `#f3f4f4` as "light
-								    enough" — pure white is the one background guaranteed to
-								    scan, the same reasoning the guest-book QR (VP Membership)
-								    already pins its own paper to. */}
-								<div
-									className="rounded-[1.2cqw] bg-white p-[1.2cqw]"
-									// Test hook only (#510 review finding 1) — nothing else on a
-									// vote slide identifies the QR's own plate uniquely: the top
-									// chrome cluster already renders an unrelated `<svg>` icon
-									// (the .pptx download button), so a bare `svg` query cannot
-									// tell "the QR rendered" from "some icon rendered".
-									data-testid="vote-qr"
-								>
-									{/* `ballotUrl` is `""` for one render on mount, before the
-									    present route's origin effect fires (#510) — an empty
-									    value QR-encodes without error but scans to nothing, so
-									    it's withheld rather than shown and immediately swapped. */}
-									{vote.ballotUrl ? (
-										<QRCodeSVG
-											value={vote.ballotUrl}
-											size={PRESENT_QR_PX}
-											marginSize={0}
-										/>
-									) : (
-										<div
-											style={{ width: PRESENT_QR_PX, height: PRESENT_QR_PX }}
-										/>
-									)}
-								</div>
-								<p className="text-[2.2cqw] font-semibold">Scan to vote</p>
-								{/* A BARE COUNT. Never per-candidate numbers on the projector
-								    (#510) — see `MeetingPresent`'s own comment on `participation`. */}
-								<p className="text-[1.7cqw] opacity-70">{vote.label}</p>
-							</div>
-						</div>
+						<VotePanel body={layout.body} vote={vote} />
 					) : feedbackUrl ? (
 						<div className="flex items-center gap-[4cqw]">
 							<div className="flex-1">
@@ -1020,9 +1086,14 @@ function AwardReveal({
 
 function BodyView({
 	body,
+	variant = "centered",
 }: {
 	body: Extract<SlideLayout, { chrome: "content" }>["body"];
+	/** `"voteColumn"` sets a centered body flush left at a step smaller: the
+	 *  vote slide's left column, beside the QR. Other forms ignore it. */
+	variant?: LineVariant;
 }) {
+	const column = variant === "voteColumn";
 	// The next meeting's line-up (#932). Its own module so a real browser can lay
 	// out the exact markup — see `NextMeetingBodyView`.
 	if (body.form === "roster") return <NextMeetingBodyView body={body} />;
@@ -1137,19 +1208,45 @@ function BodyView({
 		);
 	}
 	return (
-		<div className="flex flex-col items-center gap-[2.6cqw] text-center">
+		<div
+			className={
+				column
+					? "flex flex-col items-start gap-[1.6cqw] text-left"
+					: "flex flex-col items-center gap-[2.6cqw] text-center"
+			}
+		>
 			{body.lines.map((l, idx) => (
-				// biome-ignore lint/suspicious/noArrayIndexKey: centered lines have no stable id and can repeat (e.g. two spacers)
-				<LineView key={idx} line={l} />
+				// biome-ignore lint/suspicious/noArrayIndexKey: lines have no stable id and can repeat (e.g. two spacers)
+				<LineView key={idx} line={l} variant={variant} />
 			))}
 		</div>
 	);
 }
 
-function LineView({ line, splash }: { line: Line; splash?: boolean }) {
+/** How a centered body's lines lay out: the default, or the vote slide's
+ *  narrower, left-aligned column beside its QR. */
+type LineVariant = "centered" | "voteColumn";
+
+function LineView({
+	line,
+	splash,
+	variant = "centered",
+}: {
+	line: Line;
+	splash?: boolean;
+	/** `"voteColumn"`: one step smaller for a head and a name, and a name's
+	 *  wrapped lines hang under its bullet. */
+	variant?: LineVariant;
+}) {
+	const compact = variant === "voteColumn";
 	if (line.role === "spacer") return <div className="h-[2.4cqw]" />;
 	if (line.role === "name")
-		return (
+		return compact ? (
+			<div className="flex gap-[1.2cqw] text-[3.4cqw] font-bold leading-tight">
+				<span aria-hidden>•</span>
+				<span className="min-w-0">{line.text}</span>
+			</div>
+		) : (
 			<div className="text-[4.2cqw] font-bold leading-tight">{`•  ${line.text}`}</div>
 		);
 	if (line.role === "muted")
@@ -1168,7 +1265,9 @@ function LineView({ line, splash }: { line: Line; splash?: boolean }) {
 			</div>
 		);
 	return (
-		<div className="text-[5cqw] font-bold leading-tight text-balance">
+		<div
+			className={`${compact ? "text-[3.8cqw]" : "text-[5cqw]"} font-bold leading-tight text-balance`}
+		>
 			{line.text}
 		</div>
 	);
