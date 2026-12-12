@@ -122,7 +122,7 @@ export const CONFIRMED_MARK = "✅";
 export const OPEN_MARK = "🙋";
 /** A readable red, as an inline style: a mail client drops a `<style>` block
  *  on paste, never an inline one. */
-const NEEDED_STYLE = "color:#d00000";
+export const NEEDED_STYLE = "color:#d00000";
 
 /**
  * A slot's state. An assignee is required for anything but open: a `claimed`
@@ -169,7 +169,12 @@ export function openRolesLine(lines: readonly LineupLine[]): string | null {
 
 /** The public meeting page. Guests can open it signed out, and it is where a
  *  role is claimed or confirmed. */
-export function lineupMeetingUrl(data: LineupBlastData): string {
+export function lineupMeetingUrl(
+	data: Pick<LineupBlastData, "origin"> & {
+		club: { slug: string };
+		meeting: { urlKey: string };
+	},
+): string {
 	return `${data.origin}${promoMeetingPath(data.club.slug, data.meeting.urlKey)}`;
 }
 

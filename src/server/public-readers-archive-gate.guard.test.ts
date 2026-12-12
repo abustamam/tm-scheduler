@@ -349,6 +349,17 @@ const WIRINGS: Wiring[] = [
 			"an archived club's full role lineup, with every holder's name (#1024)",
 	},
 	{
+		// #1759. The recap's access rule DELEGATES to the lineup's
+		// (`requirePublicLineupBlastAccess`), which asks `isReadableClubForMeeting`
+		// before any grant arm; `loadPublicMeetingRecapData` re-asks it.
+		// `meeting-recap-logic.integration.test.ts` executes the archived case.
+		file: "server/meeting-recap.ts",
+		fn: "getMeetingRecap",
+		mustCall: "requirePublicMeetingRecapAccess(",
+		leaks:
+			"an archived club's meeting recap: role holders, speeches, awards and the next meeting's lineup (#1759)",
+	},
+	{
 		// #984. The seam resolves the key through `resolvePublicMeetingKey`, so an
 		// archived club, an unknown key and a cancelled meeting all answer null.
 		// `role-feedback.integration.test.ts` executes the archived case.
