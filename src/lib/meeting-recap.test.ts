@@ -185,6 +185,7 @@ describe("buildMeetingRecap (#1759)", () => {
 				speeches: [{ label: evil, name: evil, title: evil, project: evil }],
 				tableTopics: [evil],
 				awards: [{ label: evil, name: evil }],
+				next: { ...fixture().next!, theme: evil },
 			}),
 		);
 		expect(r.html).toContain("&lt;script&gt;");
