@@ -10,6 +10,7 @@ import {
 	fireEvent,
 	render,
 	screen,
+	waitFor,
 	within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
@@ -275,6 +276,7 @@ describe("MeetingPresent", () => {
 		expect(container.querySelector('[data-testid="vote-qr"]')).toBeNull();
 		expect(screen.queryByText("Scan to vote")).toBeNull();
 		expect(screen.queryByText(/votes? in/)).toBeNull();
+		expect(screen.queryByTestId("vote-count")).toBeNull();
 		// No vote slide carries a ballot, so nothing polls for a count.
 		expect(getVoteParticipation).not.toHaveBeenCalled();
 	});
@@ -300,7 +302,9 @@ describe("MeetingPresent", () => {
 			clickNext(); // -> wordOfDay
 			clickNext(); // -> voteSpeaker
 
-			expect(await screen.findByText("1 vote in")).toBeTruthy();
+			await waitFor(() =>
+				expect(screen.getByTestId("vote-count").textContent).toBe("1 vote in"),
+			);
 		});
 
 		it('reads "N votes in" (plural) for zero, never fabricating "0 of 0"', async () => {
@@ -320,7 +324,9 @@ describe("MeetingPresent", () => {
 			clickNext();
 			clickNext();
 
-			expect(await screen.findByText("0 votes in")).toBeTruthy();
+			await waitFor(() =>
+				expect(screen.getByTestId("vote-count").textContent).toBe("0 votes in"),
+			);
 			expect(screen.queryByText(/of 0/)).toBeNull();
 		});
 
@@ -337,9 +343,11 @@ describe("MeetingPresent", () => {
 			clickNext();
 			clickNext();
 
-			expect(
-				await screen.findByText("7 of 12 present have voted"),
-			).toBeTruthy();
+			await waitFor(() =>
+				expect(screen.getByTestId("vote-count").textContent).toBe(
+					"7 of 12 present have voted",
+				),
+			);
 		});
 	});
 
