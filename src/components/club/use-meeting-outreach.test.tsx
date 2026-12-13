@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useMeetingOutreach } from "./use-meeting-outreach";
@@ -49,6 +49,7 @@ const base = {
 	isTmod: false,
 	holdsRole: false,
 	cancelled: false,
+	completed: false,
 	previewAsMember: false,
 	effectiveCanManage: false,
 	needsTmodPlan: false,
@@ -311,5 +312,40 @@ describe("useMeetingOutreach", () => {
 		expect(
 			setup({ effectiveCanManage: true }).result.current.canLineupBlast,
 		).toBe(true);
+	});
+
+	// protects=canMeetingRecap (#1760) is true only on a COMPLETED, uncancelled meeting for an officer/admin or a lineup-access Toastmaster/member who is not previewing (a Toastmaster still counts while previewing); fails_when=it shows on a scheduled meeting (completed dropped), on a cancelled one, to a previewing non-Toastmaster, or to a member the server refused; no_claim=the server fn is mocked to answer allowed, and the toolbar and sheet are not mounted here
+	it.each([
+		// completed, cancelled, manage, preview, tmod, allowed, expected
+		[true, false, true, false, false, false, true],
+		[false, false, true, false, false, false, false],
+		[true, true, true, false, false, false, false],
+		[true, false, true, true, false, false, true],
+		[true, false, false, false, true, true, true],
+		[true, false, false, true, true, true, true],
+		[true, false, false, true, false, true, false],
+		[true, false, false, false, false, false, false],
+		[false, false, false, false, true, true, false],
+	])("canMeetingRecap: completed=%s cancelled=%s manage=%s preview=%s tmod=%s allowed=%s -> %s", async (completed, cancelled, effectiveCanManage, previewAsMember, isTmod, allowed, expected) => {
+		const { getLineupBlastAccess } = await import("#/server/lineup-blast");
+		vi.mocked(getLineupBlastAccess).mockResolvedValue({ allowed } as never);
+		const { result } = setup({
+			completed,
+			cancelled,
+			effectiveCanManage,
+			previewAsMember,
+			isTmod,
+		});
+		// A non-officer's answer arrives asynchronously; wait for the query
+		// to settle before asserting the false cases too.
+		if (!effectiveCanManage && (!previewAsMember || isTmod)) {
+			await waitFor(() =>
+				expect(vi.mocked(getLineupBlastAccess)).toHaveBeenCalled(),
+			);
+			if (expected)
+				await waitFor(() => expect(result.current.canMeetingRecap).toBe(true));
+			else await new Promise((r) => setTimeout(r, 20));
+		}
+		expect(result.current.canMeetingRecap).toBe(expected);
 	});
 });

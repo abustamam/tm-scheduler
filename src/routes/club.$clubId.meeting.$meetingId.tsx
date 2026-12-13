@@ -45,6 +45,7 @@ import {
 	firstTimeSlotIdsForTmod,
 	MeetingReadinessPanel,
 } from "#/components/club/meeting-readiness-panel";
+import { MeetingRecapSheet } from "#/components/club/meeting-recap-sheet";
 import { MeetingRoomStrip } from "#/components/club/meeting-room-strip";
 import { MeetingTabs } from "#/components/club/meeting-tabs";
 import {
@@ -958,6 +959,9 @@ function MeetingView() {
 		setLineupOpen,
 		lineupOpen,
 		canLineupBlast,
+		recapOpen,
+		setRecapOpen,
+		canMeetingRecap,
 		writeRung,
 		markAsked,
 		setMyStatus,
@@ -972,6 +976,7 @@ function MeetingView() {
 		isTmod,
 		holdsRole,
 		cancelled,
+		completed: meeting.status === "completed",
 		previewAsMember,
 		effectiveCanManage,
 		needsTmodPlan,
@@ -1341,6 +1346,8 @@ function MeetingView() {
 					onCancel={() => setCancelConfirmOpen(true)}
 					canLineupBlast={canLineupBlast}
 					onLineupBlast={() => setLineupOpen(true)}
+					canMeetingRecap={canMeetingRecap}
+					onMeetingRecap={() => setRecapOpen(true)}
 					// Each gate is the `viewer` flag as is, not the toolbar's `canEdit`:
 					// `viewer` is built from `effectiveCanManage` and `lockedViewer`
 					// zeroes it on a completed or cancelled meeting, so these entries
@@ -1456,6 +1463,14 @@ function MeetingView() {
 					<LineupBlastSheet
 						open={lineupOpen}
 						onOpenChange={setLineupOpen}
+						meetingId={meeting.id}
+						selfMemberId={myId}
+					/>
+				) : null}
+				{canMeetingRecap && recapOpen ? (
+					<MeetingRecapSheet
+						open={recapOpen}
+						onOpenChange={setRecapOpen}
 						meetingId={meeting.id}
 						selfMemberId={myId}
 					/>
