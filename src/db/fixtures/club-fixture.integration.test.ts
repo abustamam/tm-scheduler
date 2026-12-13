@@ -35,6 +35,7 @@ import {
 	meetings,
 	memberDues,
 	members,
+	officerTrainingRecords,
 	pathEnrollments,
 	pathwaysPaths,
 	pathwaysProjects,
@@ -55,7 +56,7 @@ import {
 	FixtureError,
 	fixtureRosterEmails,
 } from "./club-fixture.ts";
-import { ensureFixtureUser } from "./helpers.ts";
+import { ensureFixtureUser, insertFixtureClub } from "./helpers.ts";
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
@@ -582,6 +583,126 @@ describe.skipIf(!hasTestDb)("Harbor City fixture club", () => {
 		} finally {
 			if (priorTz === undefined) delete process.env.TZ;
 			else process.env.TZ = priorTz;
+		}
+	});
+
+	// protects=the demo's orientation list holds only members who really are new:
+	//   one who joined more than 60 days before the build has no orientation start;
+	// fails_when=any such member keeps the column default (the build time), which
+	//   puts a three-year member on the VP Education's list as "in orientation";
+	// no_claim=says nothing about the orientation page, which reads the column.
+	it("builds no orientation start for a member who joined over 60 days ago", async () => {
+		const { clubId, now } = await build();
+		const cutoff = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+		const rows = await testDb
+			.select({
+				name: members.name,
+				joinedAt: members.joinedAt,
+				orientationStartedAt: members.orientationStartedAt,
+			})
+			.from(members)
+			.where(eq(members.clubId, clubId));
+		const longStanding = rows.filter((m) => m.joinedAt! < cutoff);
+		expect(longStanding.length).toBeGreaterThan(0);
+		expect(longStanding.filter((m) => m.orientationStartedAt !== null)).toEqual(
+			[],
+		);
+	});
+
+	// protects=the orientation list is not empty: the newest members keep it;
+	// fails_when=every member's start is nulled, so the list shows nobody;
+	// no_claim=does not say how many are listed, only that someone is.
+	it("keeps an orientation start for a member who joined within 60 days", async () => {
+		const { clubId, now } = await build();
+		const cutoff = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
+		const rows = await testDb
+			.select({
+				joinedAt: members.joinedAt,
+				orientationStartedAt: members.orientationStartedAt,
+			})
+			.from(members)
+			.where(eq(members.clubId, clubId));
+		const recent = rows.filter((m) => m.joinedAt! >= cutoff);
+		expect(recent.length).toBeGreaterThan(0);
+		expect(recent.every((m) => m.orientationStartedAt !== null)).toBe(true);
+	});
+
+	// protects=the dues period reads "2026 renewal · due Oct 5", the date once;
+	// fails_when=the label carries an ISO date again, which the page repeats;
+	// no_claim=does not render the page.
+	it("labels the dues period by year, without a date", async () => {
+		const { clubId } = await build();
+		const periods = await testDb
+			.select({ label: duesPeriods.label })
+			.from(duesPeriods)
+			.where(eq(duesPeriods.clubId, clubId));
+		expect(periods).toHaveLength(1);
+		expect(periods[0]!.label).toMatch(/^\d{4} renewal$/);
+		expect(periods[0]!.label).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+	});
+
+	// protects=the DCP page does not show goal 9 met above an officer-training
+	//   panel at 0 of 4 (the goal is hand-entered, the panel counts records);
+	// fails_when=goal 9 is seeded above 0 while no training record exists;
+	// no_claim=does not say the two must always agree, only that the demo's do.
+	it("seeds goal 9 at 0 and no officer training records", async () => {
+		const { clubId } = await build();
+		const [board] = await testDb
+			.select({ id: dcpScoreboards.id })
+			.from(dcpScoreboards)
+			.where(eq(dcpScoreboards.clubId, clubId));
+		const [g9] = await testDb
+			.select({ achieved: dcpGoalProgress.achieved })
+			.from(dcpGoalProgress)
+			.where(
+				and(
+					eq(dcpGoalProgress.scoreboardId, board!.id),
+					eq(dcpGoalProgress.goalKey, "g9"),
+				),
+			);
+		expect(g9?.achieved).toBe(0);
+		const [records] = await testDb
+			.select({ n: count() })
+			.from(officerTrainingRecords)
+			.innerJoin(members, eq(members.id, officerTrainingRecords.membershipId))
+			.where(eq(members.clubId, clubId));
+		expect(records?.n).toBe(0);
+	});
+
+	// protects=every other caller of the shared inserter: an entry that omits
+	//   `orientationStartedAt` gets the column default, as before this field;
+	// fails_when=the inserter writes null (or any fixed value) for an omitted field;
+	// no_claim=says nothing about an entry that sets the field.
+	it("leaves orientation_started_at at its default when the entry omits it", async () => {
+		const email = `omits-${RUN}@test.example`;
+		const before = new Date();
+		const fx = await insertFixtureClub(testDb, {
+			name: "Omits orientation",
+			slug: `omits-orientation-${RUN}`,
+			now: new Date("2020-01-01T12:00:00Z"),
+			roster: [
+				{
+					name: "Omits Person",
+					email,
+					userId: null,
+					joinedAt: new Date("2015-01-01T12:00:00Z"),
+				},
+			],
+			meetings: [],
+		});
+		clubIds.push(fx.clubId);
+		try {
+			const [row] = await testDb
+				.select({ at: members.orientationStartedAt })
+				.from(members)
+				.where(eq(members.clubId, fx.clubId));
+			expect(row?.at).not.toBeNull();
+			// The default is the database's now, not the entry's join date.
+			expect(row!.at!.getTime()).toBeGreaterThanOrEqual(
+				before.getTime() - 60_000,
+			);
+		} finally {
+			await testDb.delete(people).where(eq(people.email, email));
 		}
 	});
 
