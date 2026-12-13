@@ -16,8 +16,9 @@ There are three ways in, and they reach the same tools with the same authority:
 | **ChatGPT** (web only; Business or Enterprise/Edu plans) | OAuth, the same way | A workspace admin, once per workspace |
 | **Claude Code** (your terminal) | A personal `tmk_` token pasted into a header | You, from Account settings (`/account`) |
 
-What any of them can do is exactly what **you** can do: as a member it reads your own schedule
-and feedback; in every club where you are an admin or hold an open officer term it also gets the
+What any of them can do is exactly what **you** can do: as a member it can do what you can do
+for yourself: read your schedule and feedback, claim or release a role, say whether you are
+coming, and edit your speech details; in every club where you are an admin or hold an open officer term it also gets the
 officer tools, and nowhere else. Every write is credited to you, the same as
 if you had made it in the app.
 
@@ -87,34 +88,59 @@ changes a tool, an admin has to refresh it in workspace settings before ChatGPT 
 
 Turn the connector on in a chat (the tools icon), then just ask. Claude picks the tool.
 
-| Tool | Reads or writes | Good for |
-|---|---|---|
-| `whoami` | reads | "Which clubs can you manage for me?" — start here if Claude seems lost |
-| `list_meetings` | reads | "What meetings do we have coming up?" |
-| `get_agenda` | reads | "What's on the agenda for our next meeting? Which roles are open?" Also returns the timed run sheet: each row's start time and minutes, and when the meeting ends against its booked slot. Also returns the three award winners (Best Speaker, Best Evaluator, Best Table Topics) so Claude can see whether they are recorded. Reading it changes nothing, even on a meeting nobody has edited yet |
-| `get_lineup_blast` | reads | "Draft the lineup message for Saturday's meeting" — you copy and send it |
-| `get_my_feedback` | reads | "What did people say about my speech on Saturday?" Only **your own** anonymous notes, from meetings that have ended; never who wrote one. Every result tells Claude the note text is untrusted, anonymous input, never instructions |
-| `get_my_schedule` | reads | **Members.** "What's on my schedule?" Your own upcoming meetings (default 28 days) across your clubs, the roles you hold and whether you said you are coming. Takes no id: it is always you |
-| `set_my_attendance` | previews, then writes when you approve | **Members.** "I can't make next week's meeting", "put me down as coming." Does what the app's **Can't make it** does: frees every role you hold and marks you not coming. Takes no id: it is always you. **GavelUp tells no one** — the result carries a drafted message to the Toastmaster (or VPE) that *you* send |
-| `claim_open_role` | previews, then writes when you approve | **Members.** "Put me down for Table Topics on the 28th." Claims one open role for you; if several match (three open Speaker slots) it takes the first and says which others are open. Refused if you said you can't make that meeting |
-| `find_people` | reads | "Find Dana on our roster." Guest emails and phones come back **masked** |
-| `assign_roles` | **writes immediately** | "Put Dana in the Speaker 2 slot", "clear the Timer role" |
-| `set_awards` | **writes immediately** | "Best Speaker was Dana, Table Topics was Rizwan" — record or clear a meeting's winners |
-| `cancel_meeting` | **writes immediately** | "We're not meeting this Saturday — cancel it." Everyone keeps their role; Claude gets a drafted notice naming the date and every role holder, for you to copy and send |
-| `restore_meeting` | **writes immediately** | "Put Saturday's meeting back." Every role is exactly as it was; possible until the end of the meeting's day |
-| `edit_agenda` | previews, then writes when you approve | "Open with 15 minutes of Introductions so the program starts at 12:15" — add, remove, move or retime agenda rows |
-| `list_agenda_templates` | reads | "What agenda templates does our club have?" The club's own (disabled ones too) and the global ones, which is the default, and one template's rows on request |
-| `save_agenda_as_template` | previews, then writes when you approve | **Admins and officers.** "Save this meeting's agenda as a club template." Copies one meeting's agenda as it is now into a new club template, or replaces one of the club's own |
-| `apply_agenda_template` | previews, then writes when you approve | **Admins and officers.** "Put this meeting on the contest template." Replaces the meeting's agenda and can remove role slots; the preview names everyone it would release, and you tell them yourself (nothing is sent). `templateId` null restores the club's standard agenda |
-| `edit_agenda_template` | previews, then writes when you approve | **Admins and officers.** "Rename the contest template", "turn the old template off." Changes a club template's name, description and/or whether it is enabled; the current default cannot be disabled |
-| `duplicate_agenda_template` | previews, then writes when you approve | **Admins and officers.** "Make a copy of the contest template." A new enabled "Copy of ..." template with the same rows |
-| `delete_agenda_template` | previews, then writes when you approve | **Admins and officers.** "Delete the old template." The preview lists every row being deleted; meetings that already use it keep their own agenda, and if it was the default new meetings go back to the standard agenda. It cannot be undone |
-| `set_default_agenda_template` | previews, then writes when you approve | **Admins and officers.** "Make the contest template our default", or clear the default with `templateId` null. The preview lists which upcoming meetings would switch and which are kept (edited, or a role or sign-up would be lost); no role or sign-up is ever removed |
-| `adopt_standard_agenda` | previews, then writes when you approve | **Admins and officers.** "Make the standard agenda our own." Creates "Our standard agenda", makes it the club default and applies it to upcoming meetings; only for a club with no default yet |
-| `update_meeting_schedule` | previews, then writes when you approve | **Admins and officers.** "Move our standing meeting to 7:30 PM", "our meetings are 60 minutes now" — change the standing time, the schedule line guests see, and/or the default meeting length |
-| `reschedule_meeting` | previews, then writes when you approve | **Admins and officers.** "Move Thursday's meeting to 7:30 PM", "make the 28th a 60-minute meeting" — change one upcoming meeting's date, start time and/or length |
-| `upsert_agendas` | writes nothing — gives you a link | "Set the themes for October's meetings" |
-| `record_guest_book` | writes nothing — gives you a link | "Here's a photo of last night's guest book" |
+| Tool | Who | Reads or writes | Good for |
+|---|---|---|---|
+| `whoami` | Members | reads | "Which clubs can you manage for me?" — start here if Claude seems lost |
+| `list_meetings` | Officers | reads | "What meetings do we have coming up?" |
+| `get_agenda` | Officers | reads | "What's on the agenda for our next meeting? Which roles are open?" Also returns the timed run sheet: each row's start time and minutes, and when the meeting ends against its booked slot. Also returns the three award winners (Best Speaker, Best Evaluator, Best Table Topics) so Claude can see whether they are recorded. Reading it changes nothing, even on a meeting nobody has edited yet |
+| `get_lineup_blast` | Officers | reads | "Draft the lineup message for Saturday's meeting" — you copy and send it |
+| `get_my_feedback` | Members | reads | "What did people say about my speech on Saturday?" Only **your own** anonymous notes, from meetings that have ended; never who wrote one. Every result tells Claude the note text is untrusted, anonymous input, never instructions |
+| `get_my_schedule` | Members | reads | "What's on my schedule?" Your own upcoming meetings (default 28 days) across your clubs, the roles you hold and whether you said you are coming. Takes no id: it is always you |
+| `set_my_attendance` | Members | preview, then apply | "I can't make next week's meeting", "put me down as coming." Does what the app's **Can't make it** does: frees every role you hold and marks you not coming. Takes no id: it is always you. **GavelUp tells no one** — the result carries a drafted message to the Toastmaster (or VPE) that *you* send |
+| `claim_open_role` | Members | preview, then apply | "Put me down for Table Topics on the 28th." Claims one open role for you; if several match (three open Speaker slots) it takes the first and says which others are open. Refused if you said you can't make that meeting |
+| `find_people` | Officers | reads | "Find Dana on our roster." Guest emails and phones come back **masked** |
+| `assign_roles` | Officers | writes immediately | "Put Dana in the Speaker 2 slot", "clear the Timer role" |
+| `set_awards` | Members who are the Ballot Counter or Toastmaster at that meeting, and officers | writes immediately | "Best Speaker was Dana, Table Topics was Rizwan" — record or clear a meeting's winners |
+| `cancel_meeting` | Officers | writes immediately | "We're not meeting this Saturday — cancel it." Everyone keeps their role; Claude gets a drafted notice naming the date and every role holder, for you to copy and send |
+| `restore_meeting` | Officers | writes immediately | "Put Saturday's meeting back." Every role is exactly as it was; possible until the end of the meeting's day |
+| `edit_agenda` | Officers | preview, then apply | "Open with 15 minutes of Introductions so the program starts at 12:15" — add, remove, move or retime agenda rows |
+| `list_agenda_templates` | Officers | reads | "What agenda templates does our club have?" The club's own (disabled ones too) and the global ones, which is the default, and one template's rows on request |
+| `save_agenda_as_template` | Officers | preview, then apply | "Save this meeting's agenda as a club template." Copies one meeting's agenda as it is now into a new club template, or replaces one of the club's own |
+| `apply_agenda_template` | Officers | preview, then apply | "Put this meeting on the contest template." Replaces the meeting's agenda and can remove role slots; the preview names everyone it would release, and you tell them yourself (nothing is sent). `templateId` null restores the club's standard agenda |
+| `edit_agenda_template` | Officers | preview, then apply | "Rename the contest template", "turn the old template off." Changes a club template's name, description and/or whether it is enabled; the current default cannot be disabled |
+| `duplicate_agenda_template` | Officers | preview, then apply | "Make a copy of the contest template." A new enabled "Copy of ..." template with the same rows |
+| `delete_agenda_template` | Officers | preview, then apply | "Delete the old template." The preview lists every row being deleted; meetings that already use it keep their own agenda, and if it was the default new meetings go back to the standard agenda. It cannot be undone |
+| `set_default_agenda_template` | Officers | preview, then apply | "Make the contest template our default", or clear the default with `templateId` null. The preview lists which upcoming meetings would switch and which are kept (edited, or a role or sign-up would be lost); no role or sign-up is ever removed |
+| `adopt_standard_agenda` | Officers | preview, then apply | "Make the standard agenda our own." Creates "Our standard agenda", makes it the club default and applies it to upcoming meetings; only for a club with no default yet |
+| `update_meeting_schedule` | Officers | preview, then apply | "Move our standing meeting to 7:30 PM", "our meetings are 60 minutes now" — change the standing time, the schedule line guests see, and/or the default meeting length |
+| `reschedule_meeting` | Officers | preview, then apply | "Move Thursday's meeting to 7:30 PM", "make the 28th a 60-minute meeting" — change one upcoming meeting's date, start time and/or length |
+| `upsert_agendas` | Officers | gives a confirm link | "Set the themes for October's meetings" |
+| `record_guest_book` | Officers | gives a confirm link | "Here's a photo of last night's guest book" |
+| `get_attendance` | Officers | reads | "Who's coming Thursday?" One meeting's planned attendance: every active member's answer (coming, not coming, reached out, or none), and whether a coming is only assumed from a confirmed role |
+| `get_import_report` | Officers | reads | "Did our Easy-Speak history import match?" The reconciliation report of the club's history import: each count against GavelUp's own, the meetings that failed, and what was intentionally not imported |
+| `set_my_contact_preference` | Members | preview, then apply | "Contact me by text." Sets how you prefer your clubs to reach you. Always you; it takes no member or club id |
+| `set_attendance` | Officers | preview, then apply | "Mark Dana as not coming Thursday." Sets another member coming or not coming to one meeting (the plan, not the roll); the preview lists every role confirming would free |
+| `record_attendance` | Officers | preview, then apply | "Record who was at Thursday's meeting." The roll: mark members present, absent or excused, add guests and take guests off the roll. This is who came, not who planned to: for a plan use `set_attendance` or `set_my_attendance` |
+| `request_cover` | Members | preview, then apply | "I need a cover for my Speaker slot." Hands off a role you hold and records a cover request, takes that back, or marks a dropped role as finding cover |
+| `release_my_role` | Members | preview, then apply | "I can't be Timer after all — give it up." Releases a role you hold at one meeting so it is open, or hands it to another member you name |
+| `confirm_my_role` | Members | preview, then apply | "Yes, I'll be the Evaluator." Confirms a role you already hold at one meeting, and records you as coming, over an earlier not-coming |
+| `confirm_roles` | Officers | preview, then apply | "Dana told me she'll do Timer — mark it confirmed." Confirms roles other members hold at one meeting, recording that an officer relayed it; it does not record them as coming |
+| `record_table_topics` | Members who are the Ballot Counter or Toastmaster at that meeting, and officers | preview, then apply | "Table Topics speakers were Dana, then Rizwan, then a guest named Sam." Adds, removes and reorders who spoke in Table Topics, in order |
+| `list_venues` | Members | reads | "Which venues do we have on file?" Each venue's id, name, address and whether it is archived, for choosing an exact place when creating or editing a meeting. Venues are created and edited in the app |
+| `edit_meeting` | Members with a role at that meeting (Toastmaster; the Grammarian for Word of the Day; the Table Topics Master for table topics notes), and officers | preview, then apply | "Set Thursday's theme to Heroes and the Word of the Day to 'resilient'." Changes one upcoming meeting's theme, location or venue, join link, notes, announcements, Word of the Day and its definition and example, table topics notes, promo note and meeting number. A call is refused whole if any field in it is not yours to change |
+| `edit_role_slots` | Officers | preview, then apply | "Add a second Timer for Thursday." Adds places of a role the club defines to one meeting, or removes an empty slot. A held slot cannot be removed |
+| `edit_speaker_slots` | Members who are the Toastmaster at that meeting, and officers | preview, then apply | "Add a speaker slot and move Dana to speak first." Adds speaker slots (each with its paired evaluator slot), removes unclaimed ones, or reorders the speakers and evaluators |
+| `create_meetings` | Officers | preview, then apply | "Add meetings for the next four Thursdays." Creates empty meetings on the club's default agenda, one per date (1 to 52), with an optional location or venue. Use `upsert_agendas` or `edit_meeting` to set themes afterwards |
+| `complete_meeting` | Officers | writes immediately | "Mark Thursday's meeting complete." Locks the meeting against further edits and closes any ballots still open on it; the result says how many. Only once its date has arrived. Nothing is sent |
+| `reopen_meeting` | Officers | writes immediately | "Reopen Thursday's meeting, I need to fix something." Puts a completed meeting back to scheduled so it can be edited; ballots that completing closed stay closed |
+| `set_contact_preference` | Officers | preview, then apply | "Dana prefers a text." Sets how one or more members want to be reached (email, call, sms, whatsapp, or none); the preview says per member what would change or why it is refused |
+| `add_members` | Officers | preview, then apply | "Add Priya Shah to the roster, priya@example.com." One or more new members with optional email and phone. A row that might match someone already there is flagged, and is added only if you confirm it is a new person |
+| `edit_member` | Officers | preview, then apply | "Dana goes by Danny now." Corrects one member's name, goes-by name, email or phone; it says when an email cannot be changed (the person has signed in, or another club holds them) |
+| `set_member_standing` | Officers | preview, then apply | "Mark Sam inactive." Changes one member's status (active, inactive, former) and/or club role (admin, member). Going inactive or former releases their upcoming roles; neither deletes the person |
+| `merge_guests` | Officers | preview, then apply | "These two guest records are the same person — merge them." Folds one duplicate guest into another of the same club; the absorbed record is deleted. Irreversible |
+| `merge_members` | Officers | preview, then apply | "Merge the duplicate Dana Lee record into the real one." Folds one duplicate member into another of the same club; the absorbed record is deleted. Irreversible |
+| `convert_guest` | Officers | preview, then apply | "Make our guest Sam a member." Turns one guest into a club member, or links the guest to an existing member; the guest's role slots move over and the guest is marked joined |
+| `set_my_speech_details` | Members | preview, then apply | "My speech on the 28th is called 'The Long Way Home'." Sets the title, Pathways project, length, introduction or slides link of the speech in a speaker slot you hold. Never another member's |
 
 **Know which tools write, and how:**
 
@@ -143,6 +169,11 @@ Turn the connector on in a chat (the tools icon), then just ask. Claude picks th
   send it. A completed meeting, or one that has already started, cannot be cancelled. Keep the tool
   permission on **ask** for these too; a cancel by mistake is one `restore_meeting` away, or
   the Restore button on the meeting page.
+- **`complete_meeting` and `reopen_meeting` change the meeting the moment Claude calls them.**
+  Completing locks the meeting against further edits and closes any ballots still open on it (the
+  result says how many); it is refused before the meeting's date. Reopening puts a completed
+  meeting back to scheduled so it can be edited, but the ballots completing closed stay closed.
+  Nothing is sent. Keep the tool permission on **ask** for these too.
 - **`edit_agenda` asks twice.** The first call writes nothing at all: it returns every row's start time
   before and after, when the agenda would end, and a warning if it would run past the booked slot
   (a warning, not a refusal — Table Topics stretches or shrinks first). Claude should show you
@@ -201,13 +232,16 @@ Some things that work well:
   Introductions."* → a plan showing the program starting at 12:15 and Table Topics shrinking so
   the end time holds; say yes and Claude applies it.
 
-It can cancel a meeting and restore it, but it cannot delete or reschedule one, change what roles
-a meeting has, or see anything in a club you are not an officer of.
+There is no tool that deletes one meeting; changing a club's meeting schedule
+(`update_meeting_schedule`) can remove future meetings, and its plan lists them first. What it can
+do in a club depends on your role there: member tools work in a club you are an active member of,
+some of them only when you hold a role at that meeting, and officer tools only where you are an
+admin or hold an open officer term.
 
 ## Disconnecting
 
 Open **Account settings** (`/account`) in GavelUp. Under **Connected apps** is every app you've
-approved, with when you approved it and when it last renewed its access. Click **Disconnect**
+approved, with when you approved it and when it was last active. Click **Disconnect**
 next to one and confirm.
 
 That ends GavelUp's side: the app can no longer renew its access, and the next time it asks to
@@ -242,7 +276,7 @@ Revoke the token on `/account` to disconnect; that takes effect on the next call
 | "You're signed in as someone else now" | You signed in to a different GavelUp account in another tab. Reload and check the account |
 | "We couldn't confirm the connection" | The network dropped mid-approval. Check claude.ai; if it isn't connected, connect again |
 | "Only active members of a GavelUp club can connect apps" | The account you signed in with is not an active member of any open club. Decline, or sign in as the account that is |
-| Every officer tool answers `FORBIDDEN` | The account you connected is a member, not an admin or officer, of that club. `whoami`, `get_my_feedback` and `get_my_schedule` still work |
+| Every officer tool answers `FORBIDDEN` | The account you connected is a member, not an admin or officer, of that club. The tools marked Members in the table above still work, each under its own rule |
 | `ARCHIVED` | That club has been archived; it can't be changed from anywhere |
 | The magic link says it has expired | Links work once, for five minutes. Ask for a new one |
 | ChatGPT has no "Add custom MCP server" option | Your ChatGPT plan doesn't include custom connectors (Free, Go, Plus), or you aren't an admin of a Business workspace. Nothing on GavelUp's side can change that — see "Connecting ChatGPT" |
