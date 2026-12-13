@@ -158,9 +158,9 @@ describe("member profile status controls (#1326)", () => {
 	});
 
 	// protects=an officer can Mark inactive / End a signed-in member from the page, Remove stays hidden;
-	// fails_when=either button is hidden again for a linked account, or Remove appears;
+	// fails_when=either button is hidden again for ANOTHER member's linked account (the viewer is "viewer-user", the member "user-1"), or Remove appears;
 	// no_claim=server authorization (members-former / member-status integration tests).
-	it("offers Mark inactive and End membership, not Remove, for an active linked account", async () => {
+	it("offers Mark inactive and End membership, not Remove, for another member's linked account", async () => {
 		await renderRoute({ status: "active", userId: "user-1" });
 		expect(screen.getByRole("button", { name: "Mark inactive" })).toBeTruthy();
 		expect(screen.getByRole("button", { name: "End membership" })).toBeTruthy();
@@ -168,7 +168,7 @@ describe("member profile status controls (#1326)", () => {
 	});
 
 	// protects=an inactive linked member can be reactivated or ended;
-	// fails_when=Reactivate or End is hidden for a linked inactive member;
+	// fails_when=Reactivate or End is hidden for another member's linked inactive row (viewer "viewer-user", member "user-1");
 	// no_claim=the status change itself.
 	it("offers Reactivate and End membership for an inactive linked account", async () => {
 		await renderRoute({ status: "inactive", userId: "user-1" });
@@ -177,8 +177,8 @@ describe("member profile status controls (#1326)", () => {
 	});
 
 	// protects=a former linked member offers Reactivate and no End;
-	// fails_when=End appears for a former member, or Reactivate is hidden;
-	// no_claim=reactivation behaviour.
+	// fails_when=the End gate is widened to a former member (a former row offers End again), or Reactivate is hidden for the linked row;
+	// no_claim=reactivation behaviour; not a revert guard, main also hid End here.
 	it("offers Reactivate but not End membership for a former linked account", async () => {
 		await renderRoute({ status: "former", userId: "user-1" });
 		expect(screen.getByRole("button", { name: "Reactivate" })).toBeTruthy();
@@ -200,7 +200,7 @@ describe("member profile status controls (#1326)", () => {
 	});
 
 	// protects=confirming End for a linked member sends "former" and the dialog says they keep their account;
-	// fails_when=the sentence is dropped or the status differs;
+	// fails_when=the sentence is dropped for a linked member or the status differs;
 	// no_claim=the server accepting it (mocked).
 	it("End for a linked account says they keep their account and sends former", async () => {
 		vi.mocked(setMemberStatus).mockResolvedValue(undefined as never);
@@ -218,6 +218,35 @@ describe("member profile status controls (#1326)", () => {
 			data: Record<string, unknown>;
 		};
 		expect(arg.data.status).toBe("former");
+	});
+
+	// protects=an officer viewing their OWN member row is not offered Mark inactive or End membership (leaving the club is out of scope, #1806), and Remove stays hidden;
+	// fails_when=the self check is false or constant, or compares the wrong ids (the member's userId equals the viewer's authUser.id here);
+	// no_claim=the server's last-admin refusal.
+	it("hides Mark inactive and End membership on the viewer's own active row", async () => {
+		await renderRoute({ status: "active", userId: "viewer-user" });
+		expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Mark inactive" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+	});
+
+	// protects=the viewer's own INACTIVE row offers nothing main did not (no Reactivate, no End);
+	// fails_when=the self check is false or constant, or the own-row gate is dropped from the status button;
+	// no_claim=reactivation of someone else.
+	it("offers nothing to change status on the viewer's own inactive row", async () => {
+		await renderRoute({ status: "inactive", userId: "viewer-user" });
+		expect(screen.queryByRole("button", { name: "Reactivate" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
+	});
+
+	// protects=the viewer's own FORMER row keeps Reactivate, as main offered it;
+	// fails_when=the own-row gate hides Reactivate for a former row, or End appears;
+	// no_claim=reactivation behaviour.
+	it("keeps Reactivate, not End, on the viewer's own former row", async () => {
+		await renderRoute({ status: "former", userId: "viewer-user" });
+		expect(screen.getByRole("button", { name: "Reactivate" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
 	});
 
 	async function saveEdit() {

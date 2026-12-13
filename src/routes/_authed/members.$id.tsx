@@ -396,7 +396,11 @@ function MemberDetail() {
 						<Link to="/next">Assign a role</Link>
 					</Button>
 					{clubId && viewerIsAdmin ? (
-						<MemberActions member={member} clubId={clubId} />
+						<MemberActions
+							member={member}
+							clubId={clubId}
+							isSelf={member.userId === authUser.id}
+						/>
 					) : null}
 				</div>
 			</div>
@@ -946,9 +950,11 @@ type ProfileMember = {
 function MemberActions({
 	member,
 	clubId,
+	isSelf,
 }: {
 	member: ProfileMember;
 	clubId: string;
+	isSelf: boolean;
 }) {
 	const router = useRouter();
 	const navigate = useNavigate();
@@ -1107,18 +1113,21 @@ function MemberActions({
 			<Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
 				Edit
 			</Button>
-			<Button
-				ref={reactivateRef}
-				variant="outline"
-				size="sm"
-				disabled={busy}
-				onClick={() => onSetStatus(isActive ? "inactive" : "active")}
-			>
-				{isActive ? "Mark inactive" : "Reactivate"}
-			</Button>
 			{/* A membership belongs to the club; the account stays the person's
-			    (ADR-0029, ADR-0030). */}
-			{!isFormer ? (
+			    (ADR-0029, ADR-0030). Not on the viewer's own row: that is leaving
+			    the club (out of scope, #1806); only Reactivate of a former row stays. */}
+			{!isSelf || isFormer ? (
+				<Button
+					ref={reactivateRef}
+					variant="outline"
+					size="sm"
+					disabled={busy}
+					onClick={() => onSetStatus(isActive ? "inactive" : "active")}
+				>
+					{isActive ? "Mark inactive" : "Reactivate"}
+				</Button>
+			) : null}
+			{!isFormer && !isSelf ? (
 				<Button
 					variant="outline"
 					size="sm"

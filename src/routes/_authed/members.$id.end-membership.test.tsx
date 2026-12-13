@@ -165,7 +165,7 @@ describe("End membership confirm (#1329)", () => {
 
 	// protects=the dialog for a member WITHOUT an account does not claim they keep one;
 	// fails_when=the sentence is shown unconditionally;
-	// no_claim=the linked-account copy (status-controls test).
+	// no_claim=the linked-account copy (status-controls test); not a revert guard, the sentence is new in this PR and guards over-correction.
 	it("omits the keeps-their-account sentence without an account", async () => {
 		await renderRoute({ status: "active" }, { userId: null });
 		await openEnd();
