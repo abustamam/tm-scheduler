@@ -21,7 +21,7 @@ import {
 	screen,
 	within,
 } from "@testing-library/react";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgendaRow, AgendaSlot } from "#/lib/agenda-runsheet";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
@@ -1103,5 +1103,243 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		expect(screen.queryByLabelText("Table Topics speakers")).toBeNull();
 		expect(screen.queryByRole("button", { name: "Add speaker" })).toBeNull();
 		expect(listTableTopicsSpeakersForTimerFn).not.toHaveBeenCalled();
+	});
+});
+
+// #1791: a failed save can be sent again, and a late response cannot land on a
+// card that has moved on.
+describe("retrying a failed save, and late responses (#1791)", () => {
+	const REFUSED = "Couldn't reach the server.";
+
+	/** A save the test settles by hand. */
+	function deferred<T>() {
+		let resolve: (v: T) => void = () => {};
+		let reject: (e: unknown) => void = () => {};
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		return { promise, resolve, reject };
+	}
+
+	async function mountRecordable() {
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+	}
+
+	async function runAndStop(ms = 61_000) {
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(ms);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+	}
+
+	async function typeAndSave(text: string) {
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await act(async () => {
+			fireEvent.change(screen.getByRole("textbox", { name: /Time/ }), {
+				target: { value: text },
+			});
+		});
+		await tap(screen.getByRole("button", { name: "Save" }));
+	}
+
+	it("offers Try again after a failed save", async () => {
+		// protects=a failed Stop save shows its message and a Try again button; fails_when=the button is missing or the message is dropped; no_claim=the stored row
+		vi.mocked(recordTiming).mockRejectedValue(new Error(REFUSED));
+		await mountRecordable();
+		await runAndStop();
+		await act(async () => {});
+		expect(screen.getByText(REFUSED)).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+	});
+
+	it("resends the same time, subject and marks, even after the marks changed", async () => {
+		// protects=a retry carries the first request's elapsedSeconds, subject and marks; fails_when=the retry reads the segment's current marks, re-measures, or omits the subject; no_claim=the server's overwrite rules
+		vi.mocked(recordTiming).mockRejectedValueOnce(new Error(REFUSED));
+		let setRows: (r: AgendaRow[]) => void = () => {};
+		function Harness() {
+			const [rows, set] = useState([row()]);
+			setRows = set;
+			return (
+				<MeetingTimer
+					when="Tuesday, September 15, 2026"
+					backHref="/club/harbor-city/meeting/2026-09-15/me"
+					rows={rows}
+					tableTopicsLimits={LIMITS}
+					slots={[slot()]}
+					recording={RECORDING}
+				/>
+			);
+		}
+		await renderUnderMemoryRouter(<Harness />);
+		vi.useFakeTimers({ shouldAdvanceTime: false });
+		clock = T0;
+		vi.setSystemTime(new Date(T0));
+		await runAndStop();
+		await act(async () => {});
+		await act(async () => {
+			setRows([row({ marks: { green: 1, yellow: 2, red: 3 } })]);
+		});
+		await tap(screen.getByRole("button", { name: "Try again" }));
+		await act(async () => {});
+		expect(recordTiming).toHaveBeenCalledTimes(2);
+		const [first, second] = vi.mocked(recordTiming).mock.calls;
+		expect(second?.[0]).toEqual(first?.[0]);
+		expect(second?.[0]?.data).toMatchObject({
+			slotId: "slot-1",
+			elapsedSeconds: 61,
+			marks: { green: 5, yellow: 6, red: 7 },
+		});
+	});
+
+	it("shows Saving while the retry is in flight, then the receipt with no button", async () => {
+		// protects=a resolved retry replaces the error with the saved line; fails_when=the error or button survives, or no Saving shows during the retry; no_claim=the stored row
+		vi.mocked(recordTiming).mockRejectedValueOnce(new Error(REFUSED));
+		await mountRecordable();
+		await runAndStop();
+		await act(async () => {});
+		const retry = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming).mockReturnValueOnce(retry.promise);
+		await tap(screen.getByRole("button", { name: "Try again" }));
+		expect(screen.getByText("Saving…")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+		await act(async () => {
+			retry.resolve(saved({ elapsedSeconds: 61 }));
+		});
+		expect(screen.getByText(/^Recorded 1:01/)).toBeTruthy();
+		expect(screen.queryByText(REFUSED)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+	});
+
+	it("shows the error and the button again when the retry also fails", async () => {
+		// protects=a second failure is retryable too; fails_when=the card sticks on Saving or loses the button after a failed retry; no_claim=backoff
+		vi.mocked(recordTiming).mockRejectedValue(new Error(REFUSED));
+		await mountRecordable();
+		await runAndStop();
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Try again" }));
+		await act(async () => {});
+		expect(recordTiming).toHaveBeenCalledTimes(2);
+		expect(screen.getByText(REFUSED)).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+	});
+
+	it("retries a Table Topics speaker against that speaker's subject", async () => {
+		// protects=a speaker's failed save is retryable and resends the speaker id; fails_when=no button on the speaker's card or the retry posts a slotId; no_claim=the server's time window
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+			speakers: [{ id: "speaker-ann", name: "Ann Speaker", timing: null }],
+			candidates: { members: [], guests: [] },
+		});
+		vi.mocked(recordTiming).mockRejectedValueOnce(new Error(REFUSED));
+		await mount(
+			[
+				row({
+					roleKey: "table_topics_master",
+					slotId: "ttm-slot",
+					marks: { green: 1, yellow: 1.5, red: 2 },
+				}),
+			],
+			LIMITS,
+			{
+				slots: [
+					slot({
+						id: "ttm-slot",
+						isSpeakerRole: false,
+						category: "leadership",
+					}),
+				],
+				recording: RECORDING,
+			},
+		);
+		await act(async () => {});
+		const panel = screen.getByLabelText("Table Topics speakers");
+		await tap(within(panel).getByRole("button", { name: "Start" }));
+		await advance(90_000);
+		await tap(within(panel).getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		await tap(within(panel).getByRole("button", { name: "Try again" }));
+		await act(async () => {});
+		expect(recordTiming).toHaveBeenCalledTimes(2);
+		const [first, second] = vi.mocked(recordTiming).mock.calls;
+		expect(second?.[0]).toEqual(first?.[0]);
+		expect(second?.[0]?.data).toMatchObject({
+			tableTopicsSpeakerId: "speaker-ann",
+			elapsedSeconds: 90,
+		});
+		expect(second?.[0]?.data).not.toHaveProperty("slotId");
+	});
+
+	it("shows a refused typed time in the editor with no Try again button", async () => {
+		// protects=a typed refusal stays in the editor and adds no retry; fails_when=the refusal reaches the card as an error with a button; no_claim=the saved-receipt case (covered in the Enter time block)
+		vi.mocked(recordTiming).mockRejectedValue(new Error(REFUSED));
+		await mountRecordable();
+		await typeAndSave("5:30");
+		await act(async () => {});
+		expect(screen.getByText(REFUSED)).toBeTruthy();
+		expect(screen.getByRole("textbox", { name: /Time/ })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+	});
+
+	it("ignores a save that resolves after Reset", async () => {
+		// protects=a response for a reset card lands nowhere; fails_when=the saved line appears after Reset; no_claim=the stored row
+		await mountRecordable();
+		const pending = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming).mockReturnValueOnce(pending.promise);
+		await runAndStop();
+		await tap(screen.getByRole("button", { name: "Reset" }));
+		await act(async () => {
+			pending.resolve(saved({ elapsedSeconds: 61 }));
+		});
+		expect(screen.queryByText(/^Recorded /)).toBeNull();
+		expect(screen.queryByText("Saving…")).toBeNull();
+	});
+
+	it("ignores a first save's failure once the card was re-measured", async () => {
+		// protects=an old rejection cannot put an error on a newer measurement; fails_when=the first request's error (or its retry) shows while the second save is pending; no_claim=which of the two saves the server keeps
+		await mountRecordable();
+		const first = deferred<ReturnType<typeof saved>>();
+		const second = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		await runAndStop();
+		await tap(screen.getByRole("button", { name: "Reset" }));
+		await runAndStop();
+		await act(async () => {
+			first.reject(new Error(REFUSED));
+		});
+		expect(screen.queryByText(REFUSED)).toBeNull();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+		expect(screen.getByText("Saving…")).toBeTruthy();
+	});
+
+	it("does not apply a typed save that resolves after Start", async () => {
+		// protects=a typed time cannot reset a running clock or paint a receipt once the card moved on; fails_when=the clock stops running or the typed receipt appears; no_claim=whether the typed row was stored
+		await mountRecordable();
+		const pending = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming).mockReturnValueOnce(pending.promise);
+		await typeAndSave("5:30");
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {
+			pending.resolve(saved({ elapsedSeconds: 330 }));
+		});
+		expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+		expect(screen.queryByText(/^Recorded /)).toBeNull();
+	});
+
+	it("lets a Stop's save land after a typed time was refused", async () => {
+		// protects=a refused typed time does not strand the Stop's pending save; fails_when=the card stays on Saving… or drops the Stop's receipt; no_claim=the typed refusal copy
+		await mountRecordable();
+		const stop = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming).mockReturnValueOnce(stop.promise);
+		await runAndStop();
+		vi.mocked(recordTiming).mockRejectedValueOnce(new Error(REFUSED));
+		await typeAndSave("5:30");
+		await act(async () => {});
+		expect(screen.getByText(REFUSED)).toBeTruthy();
+		await act(async () => {
+			stop.resolve(saved({ elapsedSeconds: 61 }));
+		});
+		expect(screen.getByText(/^Recorded 1:01/)).toBeTruthy();
+		expect(screen.queryByText("Saving…")).toBeNull();
 	});
 });

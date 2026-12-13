@@ -3,8 +3,8 @@
 // #1270: the `screen` variant's full-viewport height belongs to a started clock
 // only. Idle, it is as tall as its contents so Start sits on a phone's first
 // screen. The `card` variant is the meeting page's and does not change.
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	resolveTableTopicsMarks,
 	type TableTopicsLimits,
@@ -119,5 +119,46 @@ describe("card variant", () => {
 		expect(bandClassName("card", STATES[phase])).toBe(
 			"space-y-3 rounded-lg border border-border p-3",
 		);
+	});
+});
+
+// #1791: the Try again button needs both the outcome's retry and a handler.
+describe("Try again button", () => {
+	const RETRY = { elapsedSeconds: 61, marks: { green: 5, yellow: 6, red: 7 } };
+	function renderError(
+		retry: typeof RETRY | undefined,
+		onRetry: (() => void) | undefined,
+	) {
+		render(
+			<SegmentClock
+				segment={SEGMENT}
+				state={STATES.stopped}
+				now={3000}
+				limits={null}
+				outcome={{ status: "error", message: "Nope.", retry }}
+				canRecord
+				onAction={() => {}}
+				onRetry={onRetry}
+			/>,
+		);
+	}
+
+	it("renders and calls onRetry when both retry and onRetry are present", () => {
+		// protects=the button appears for a retryable error and fires onRetry once; fails_when=it is missing, or a click does not call the handler; no_claim=what the handler resends
+		const onRetry = vi.fn();
+		renderError(RETRY, onRetry);
+		expect(screen.getByText("Nope.")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		expect(onRetry).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["no retry", undefined, () => {}],
+		["no onRetry", RETRY, undefined],
+	])("renders no button with %s", (_label, retry, onRetry) => {
+		// protects=the button needs both halves; fails_when=either alone renders it; no_claim=styling
+		renderError(retry, onRetry);
+		expect(screen.getByText("Nope.")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 	});
 });
