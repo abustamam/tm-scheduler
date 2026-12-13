@@ -1107,20 +1107,18 @@ function MemberActions({
 			<Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
 				Edit
 			</Button>
-			{!isLinkedAccount || isFormer ? (
-				<Button
-					ref={reactivateRef}
-					variant="outline"
-					size="sm"
-					disabled={busy}
-					onClick={() => onSetStatus(isActive ? "inactive" : "active")}
-				>
-					{isActive ? "Mark inactive" : "Reactivate"}
-				</Button>
-			) : null}
-			{/* The same linked-account rule as Mark inactive (#1326): a member with a
-			    sign-in account is not taken off the roster from here. */}
-			{!isFormer && !isLinkedAccount ? (
+			<Button
+				ref={reactivateRef}
+				variant="outline"
+				size="sm"
+				disabled={busy}
+				onClick={() => onSetStatus(isActive ? "inactive" : "active")}
+			>
+				{isActive ? "Mark inactive" : "Reactivate"}
+			</Button>
+			{/* A membership belongs to the club; the account stays the person's
+			    (ADR-0029, ADR-0030). */}
+			{!isFormer ? (
 				<Button
 					variant="outline"
 					size="sm"
@@ -1331,6 +1329,9 @@ function MemberActions({
 							They leave the roster and their upcoming roles are released. Any
 							office they hold is closed and any admin access they have ends.
 							Reactivating them restores neither. Their history stays.
+							{isLinkedAccount
+								? " They keep their GavelUp account and can still sign in."
+								: null}
 						</DialogDescription>
 					</DialogHeader>
 					{endError ? (
