@@ -921,3 +921,129 @@ describe("buildTemplateSlideDeck Word of the Day slide (#1677)", () => {
 		expect(kinds(deck)).not.toContain("wordOfDay");
 	});
 });
+
+describe("the awards reveal slide on a templated deck", () => {
+	const slot = (
+		id: string,
+		roleName: string,
+		roleKey: string,
+		over: Partial<AgendaSlot> = {},
+	): AgendaSlot => ({
+		...contestant(0, "Ann"),
+		id,
+		roleName,
+		roleKey,
+		category: "functionary",
+		isSpeakerRole: false,
+		...over,
+	});
+	const toastmaster = slot("tm", "Toastmaster of the Day", "toastmaster");
+	const ttMaster = slot("tt", "Table Topics Master", "table_topics_master");
+	const speaker = slot("sp", "Speaker", "speaker", {
+		category: "speaker",
+		isSpeakerRole: true,
+		assigneeName: "Sam",
+	});
+	const evaluator = slot("ev", "Evaluator", "evaluator", {
+		category: "evaluator",
+		evaluatesSlotId: "sp",
+	});
+
+	// The real materialised run sheet (what a "stored" meeting renders), with
+	// vote markers cleared so the only awards-related beat is the Awards row.
+	function deckWith(slots: AgendaSlot[]) {
+		const seeds = materialiseRunOfShow(false, null).map((s) => ({
+			...s,
+			awardCategory: null,
+		}));
+		const rows = resolveAgendaRows({
+			geIntroducesFunctionaries: false,
+			tableTopicsLimits: null,
+			template: {
+				beats: withBeatIds(seeds),
+				roles: [
+					...new Set(
+						seeds.map((s) => s.roleKey).filter((k): k is string => !!k),
+					),
+				].map(
+					(key): TemplateRoleRow => ({
+						key,
+						name: key,
+						isSpeakerRole: key === "speaker",
+					}),
+				),
+			},
+			slots,
+		});
+		return {
+			rows,
+			deck: buildTemplateSlideDeck({ meeting, club, rows, slots }),
+		};
+	}
+	const awardsOf = (deck: Slide[]) =>
+		deck.filter(
+			(s): s is Extract<Slide, { kind: "awards" }> => s.kind === "awards",
+		);
+
+	it("marks the row whose raw detail carries {awards}", () => {
+		const { rows } = deckWith([toastmaster, ttMaster, speaker, evaluator]);
+		const marked = rows.filter((r) => r.awardsReveal);
+		expect(marked).toHaveLength(1);
+		expect(marked[0]?.detail).toContain("Awards ·");
+	});
+
+	it("projects one awards slide, in the row's place, with gated categories in order", () => {
+		const { deck } = deckWith([toastmaster, ttMaster, speaker, evaluator]);
+		const awards = awardsOf(deck);
+		expect(awards).toHaveLength(1);
+		expect(awards[0]?.categories).toEqual([
+			{ key: "best_table_topics", label: "Best Table Topics" },
+			{ key: "best_evaluator", label: "Best Evaluator" },
+			{ key: "best_speaker", label: "Best Speaker" },
+		]);
+		expect(
+			deck.some(
+				(s) => s.kind === "templateBeat" && /^Awards/.test(s.detail ?? ""),
+			),
+		).toBe(false);
+	});
+
+	it("omits Best Table Topics when no Table Topics Master holds the role", () => {
+		const { deck } = deckWith([toastmaster, speaker, evaluator]);
+		expect(awardsOf(deck)[0]?.categories.map((c) => c.key)).toEqual([
+			"best_evaluator",
+			"best_speaker",
+		]);
+	});
+
+	it("falls back to the plain beat when every category is gated out", () => {
+		const { deck } = deckWith([toastmaster]);
+		expect(awardsOf(deck)).toHaveLength(0);
+		expect(
+			deck.some(
+				(s) =>
+					s.kind === "templateBeat" && (s.detail ?? "").startsWith("Awards"),
+			),
+		).toBe(true);
+	});
+
+	it("leaves a row without the token as a templateBeat", () => {
+		const rows: AgendaRow[] = [
+			{
+				who: "Toastmaster of the Day · Tom",
+				roleKey: "toastmaster",
+				detail: "Awards are announced later",
+				minutes: 2,
+				marks: null,
+			},
+		];
+		const deck = buildTemplateSlideDeck({
+			meeting,
+			club,
+			rows,
+			slots: [toastmaster, ttMaster, speaker, evaluator],
+		});
+		expect(awardsOf(deck)).toHaveLength(0);
+		expect(kinds(deck)).toContain("templateBeat");
+	});
+});

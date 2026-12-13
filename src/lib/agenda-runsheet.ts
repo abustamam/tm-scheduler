@@ -271,6 +271,13 @@ export type AgendaRow = {
 	 * set, so an ordinary row is unchanged and a contest row never carries one.
 	 */
 	awardCategory?: BeatAwardCategory;
+	/**
+	 * True when the beat's RAW detail carries `AWARDS_TOKEN`: this is the row where
+	 * the winners are announced, so `buildTemplateSlideDeck` projects the awards
+	 * reveal slide in its place. Derived at row build time from the unresolved
+	 * detail (no column); TEMPLATE path only, absent unless set.
+	 */
+	awardsReveal?: true;
 };
 
 /** A functionary/uncovered role shown in the header legend. */
