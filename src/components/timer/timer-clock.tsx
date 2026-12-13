@@ -223,7 +223,13 @@ export function MarkDot({
 export type RecordOutcome =
 	| { status: "saving" }
 	| { status: "saved"; elapsedSeconds: number; verdict: string }
-	| { status: "error"; message: string };
+	| {
+			status: "error";
+			message: string;
+			/** What the failed request sent, so "Try again" resends the same
+			 *  measurement against the same marks (#1791). */
+			retry?: { elapsedSeconds: number; marks: TimingMarks };
+	  };
 
 const ENTER_TIME_HINT = "Type a time like 5:30";
 
@@ -308,6 +314,7 @@ export function SegmentClock({
 	canRecord,
 	onAction,
 	onEnterTime,
+	onRetry,
 	variant = "card",
 	showClock = true,
 	startDisabled = false,
@@ -335,6 +342,9 @@ export function SegmentClock({
 	 *  server's refusal, or null once stored. Offered only where Stop's own
 	 *  record would be: `canRecord` and `segment.recordable`. */
 	onEnterTime?: (seconds: number) => Promise<string | null>;
+	/** Send a failed save again (#1791). The button needs this AND
+	 *  `outcome.retry`. */
+	onRetry?: () => void;
 }) {
 	const [entering, setEntering] = useState(false);
 	const elapsed = elapsedMs(state, now);
@@ -588,7 +598,19 @@ export function SegmentClock({
 				// The clock keeps its reading, and the copy says so: the measurement
 				// is not lost just because the write was refused, and a Timer who
 				// thinks it is will stop trusting the surface mid-meeting.
-				<p className="text-xs text-destructive">{outcome.message}</p>
+				<div className="space-y-2">
+					<p className="text-xs text-destructive">{outcome.message}</p>
+					{outcome.retry && onRetry ? (
+						<Button
+							type="button"
+							variant="outline"
+							className="min-h-11"
+							onClick={onRetry}
+						>
+							Try again
+						</Button>
+					) : null}
+				</div>
 			) : null}
 		</div>
 	);

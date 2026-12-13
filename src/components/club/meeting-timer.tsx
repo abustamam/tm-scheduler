@@ -38,7 +38,7 @@ import {
 } from "#/components/timer/timer-clock";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
-import type { AgendaRow, AgendaSlot } from "#/lib/agenda-runsheet";
+import type { AgendaRow, AgendaSlot, TimingMarks } from "#/lib/agenda-runsheet";
 import {
 	hasTableTopicsLimits,
 	TABLE_TOPICS_ROLE_KEY,
@@ -211,6 +211,18 @@ export function MeetingTimer({
 	 */
 	const statesRef = useRef<Record<string, TimerState>>({});
 	const [outcomes, setOutcomes] = useState<Record<string, RecordOutcome>>({});
+	/**
+	 * Per-segment generation (#1791): which measurement a save belongs to.
+	 *
+	 * It increments on every `dispatch` for the segment and when a typed time's
+	 * save is applied; starting a save does not. `record` captures it and applies
+	 * its result only while it is unchanged, so a response for a card that has
+	 * since been reset, restarted or re-measured lands nowhere.
+	 */
+	const generationsRef = useRef<Record<string, number>>({});
+	const bumpGeneration = useCallback((key: string) => {
+		generationsRef.current[key] = (generationsRef.current[key] ?? 0) + 1;
+	}, []);
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
@@ -249,17 +261,28 @@ export function MeetingTimer({
 			segment: SpeakerAwareSegment,
 			elapsedSeconds: number,
 			// A typed time (#1694) shows a refusal in its own editor, so the card's
-			// outcome line must not repeat it. Returns the refusal, or null.
+			// outcome line must not repeat it.
 			typed = false,
-		): Promise<string | null> => {
+			// The marks to send in place of the segment's: a retry (#1791) is judged
+			// against the marks in force when the clock stopped.
+			marksToSend: TimingMarks = segment.marks,
+		): Promise<{ refusal: string | null; applied: boolean }> => {
 			const subject = segment.tableTopicsSpeakerId
 				? { tableTopicsSpeakerId: segment.tableTopicsSpeakerId }
 				: segment.slotId
 					? { slotId: segment.slotId }
 					: null;
 			if (!recording?.canRecord || !segment.recordable || !subject) {
-				return null;
+				return { refusal: null, applied: true };
 			}
+			const generation = generationsRef.current[segment.key] ?? 0;
+			const current = () =>
+				(generationsRef.current[segment.key] ?? 0) === generation;
+			const sentMarks = {
+				green: marksToSend.green,
+				yellow: marksToSend.yellow,
+				red: marksToSend.red,
+			};
 			// A typed time keeps the receipt it is about to replace until the server
 			// answers, so a refusal leaves the card as it was.
 			if (!typed) {
@@ -278,14 +301,14 @@ export function MeetingTimer({
 						// The marks the clock was JUDGED against travel with the
 						// measurement, so the row records the window in force at the time
 						// and a later agenda edit cannot re-decide it.
-						marks: {
-							green: segment.marks.green,
-							yellow: segment.marks.yellow,
-							red: segment.marks.red,
-						},
+						marks: sentMarks,
 						actorMemberId: recording.actorMemberId,
 					},
 				});
+				// A response for a measurement the card has moved on from changes
+				// nothing (#1791).
+				if (!current()) return { refusal: null, applied: false };
+				if (typed) bumpGeneration(segment.key);
 				setOutcomes((prev) => ({
 					...prev,
 					[segment.key]: {
@@ -309,20 +332,27 @@ export function MeetingTimer({
 						: typed
 							? "Couldn't save that time. Try again."
 							: "Couldn't save that time. The clock still shows it.";
-				if (typed) return message;
+				if (typed) return { refusal: message, applied: false };
+				if (!current()) return { refusal: null, applied: false };
 				setOutcomes((prev) => ({
 					...prev,
-					[segment.key]: { status: "error", message },
+					[segment.key]: {
+						status: "error",
+						message,
+						// What this request sent, so "Try again" resends the same thing.
+						retry: { elapsedSeconds, marks: sentMarks },
+					},
 				}));
 			}
-			return null;
+			return { refusal: null, applied: true };
 		},
-		[recording],
+		[recording, bumpGeneration],
 	);
 
 	const dispatch = useCallback(
 		(segment: SpeakerAwareSegment, action: TimerAction) => {
 			const key = segment.key;
+			bumpGeneration(key);
 			// The reducer runs OUTSIDE the state updater, against the ref.
 			//
 			// It used to run inside `setStates((prev) => …)` with the record fired
@@ -366,15 +396,17 @@ export function MeetingTimer({
 			// tap that did not land, and the Timer taps again.
 			setNow(Date.now());
 		},
-		[record],
+		[record, bumpGeneration],
 	);
 
 	// A typed time goes through the same `record` as Stop. On success the clock
 	// returns to idle WITHOUT clearing the receipt (`dispatch`'s reset would).
 	const enterTime = useCallback(
 		async (segment: SpeakerAwareSegment, seconds: number) => {
-			const refusal = await record(segment, seconds, true);
-			if (refusal === null) {
+			const { refusal, applied } = await record(segment, seconds, true);
+			// Not applied and not refused: the card moved on while this was in
+			// flight (#1791), so it neither shows the receipt nor resets the clock.
+			if (refusal === null && applied) {
 				statesRef.current = {
 					...statesRef.current,
 					[segment.key]: timerReducer(
@@ -387,6 +419,22 @@ export function MeetingTimer({
 			return refusal;
 		},
 		[record],
+	);
+
+	// "Try again" on a failed save (#1791): the same elapsed time and the marks
+	// that request sent, whatever the agenda says now.
+	const retrySave = useCallback(
+		(segment: SpeakerAwareSegment) => {
+			const outcome = outcomes[segment.key];
+			if (outcome?.status !== "error" || !outcome.retry) return;
+			void record(
+				segment,
+				outcome.retry.elapsedSeconds,
+				false,
+				outcome.retry.marks,
+			);
+		},
+		[outcomes, record],
 	);
 
 	const limits = hasTableTopicsLimits(tableTopicsLimits)
@@ -430,6 +478,7 @@ export function MeetingTimer({
 								canRecord={canRecord}
 								onAction={(action) => dispatch(segment, action)}
 								onEnterTime={(seconds) => enterTime(segment, seconds)}
+								onRetry={() => retrySave(segment)}
 							/>
 							{canRecord && segment === ttSegment && recording ? (
 								<TableTopicsSpeakersPanel
@@ -443,6 +492,7 @@ export function MeetingTimer({
 									actorMemberId={recording.actorMemberId}
 									onAction={dispatch}
 									onEnterTime={enterTime}
+									onRetry={retrySave}
 								/>
 							) : null}
 						</li>
@@ -528,6 +578,7 @@ function TableTopicsSpeakersPanel({
 	actorMemberId,
 	onAction,
 	onEnterTime,
+	onRetry,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	segments: SpeakerAwareSegment[];
@@ -542,6 +593,7 @@ function TableTopicsSpeakersPanel({
 		segment: SpeakerAwareSegment,
 		seconds: number,
 	) => Promise<string | null>;
+	onRetry: (segment: SpeakerAwareSegment) => void;
 }) {
 	const [adding, setAdding] = useState(false);
 	return (
@@ -574,6 +626,7 @@ function TableTopicsSpeakersPanel({
 								canRecord
 								onAction={(action) => onAction(segment, action)}
 								onEnterTime={(seconds) => onEnterTime(segment, seconds)}
+								onRetry={() => onRetry(segment)}
 							/>
 							{stored && !outcomes[segment.key] ? (
 								<p className="text-muted-foreground text-xs">
