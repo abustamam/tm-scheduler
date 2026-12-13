@@ -28,9 +28,6 @@ const SPEECH_LOG_DEFAULT_LIMIT = 6;
 /**
  * A club's roster members (from the `members` table — the no-auth roster) with
  * a "speeches given" count keyed directly to the member row.
- *
- * Pathways progress (path / level / % / project) and member status have NO
- * model — those stay mocked in the view (see docs/persistence-todo.md).
  */
 export const listClubMembers = createServerFn({ method: "GET" })
 	.validator((clubId: unknown) => uuid.parse(clubId))
