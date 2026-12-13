@@ -46,8 +46,9 @@ export async function lockClub(tx: Tx, clubId: string): Promise<void> {
 	// holding its pooled connection, and `src/db/index.ts` takes node-postgres'
 	// default pool of 10 shared by the whole app — so a handful of applies queued
 	// behind one slow holder can starve every other request in the process, not
-	// just this endpoint. The app sets no `statement_timeout` anywhere, so
-	// nothing else would cut the wait short.
+	// just this endpoint. The pool caps a statement at 30 seconds
+	// (`statement_timeout`), but 30 seconds of ten held connections is still too
+	// long, so this shorter `lock_timeout` stays.
 	//
 	// `SET LOCAL` scopes it to this transaction, so the setting cannot leak back
 	// into the pool and shorten an unrelated query's patience later.

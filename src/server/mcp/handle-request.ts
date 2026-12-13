@@ -227,9 +227,10 @@ async function serveMcp(
 	// `record_guest_book` apply opens a transaction and blocks on
 	// `pg_advisory_xact_lock`, which waits indefinitely while holding its pooled
 	// connection. `src/db/index.ts` takes node-postgres' default pool of 10 and
-	// the app sets no `statement_timeout`, so ten queued applies from ONE valid
-	// token starve the connection pool for the whole web app — not just this
-	// endpoint.
+	// the pool caps a statement at 30 seconds (`statement_timeout`), which is
+	// still too long to hold ten connections, so ten queued applies from ONE
+	// valid token starve the connection pool for the whole web app — not just
+	// this endpoint.
 	//
 	// The endpoint has no use for batching: every tool here is one
 	// request/response, and MCP clients send one call at a time. Refusing the

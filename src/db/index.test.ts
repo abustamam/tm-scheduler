@@ -54,4 +54,12 @@ describe("src/db/index.ts pool", () => {
 		expect(db.$client).toBe(pool);
 		await pool.end();
 	});
+
+	it("caps statements at 30 seconds", async () => {
+		// protects=the pool sends a 30 s statement_timeout on every connection; fails_when=the option is removed or the constant changes; no_claim=Postgres enforces it (see the integration test)
+		const { pool, STATEMENT_TIMEOUT_MS } = await loadDb();
+		expect(STATEMENT_TIMEOUT_MS).toBe(30000);
+		expect(pool.options.statement_timeout).toBe(30000);
+		await pool.end();
+	});
 });
