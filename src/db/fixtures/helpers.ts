@@ -159,6 +159,10 @@ export interface RosterEntry {
 	phone?: string | null;
 	officerPosition?: OfficerPosition;
 	joinedAt?: Date;
+	/** When orientation began. Omitted ⇒ the column default (now), so a caller
+	 *  that does not say keeps today's behaviour; `null` ⇒ never in orientation,
+	 *  which is what a real import writes for a long-standing member. */
+	orientationStartedAt?: Date | null;
 	status?: "active" | "inactive";
 	/** How officers should reach this person, and who chose it (#1093, #1110):
 	 *  ONE field so the method and its provenance cannot be seeded apart. The
@@ -312,6 +316,8 @@ export async function insertFixtureClub(
 				// listed on Find a mentor (#945); the DB refuses a listing without it.
 				mentorListedAt: r.willingToMentor ? opts.now : null,
 				joinedAt: r.joinedAt ?? joinedAgo(opts.now, 2),
+				// `undefined` is dropped by the insert, so the column default applies.
+				orientationStartedAt: r.orientationStartedAt,
 				clubRole: defaultClubRoleForOffices(
 					r.officerPosition ? [r.officerPosition] : [],
 				),

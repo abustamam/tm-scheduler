@@ -112,7 +112,7 @@ function harborRoster(
 	opts: Pick<FixtureClubOptions, "now" | "timeZone" | "admin">,
 ): RosterEntry[] {
 	const { now, timeZone, admin } = opts;
-	return [
+	return withOrientationFromJoinDate(now, [
 		{
 			name: admin.name,
 			email: admin.email,
@@ -168,7 +168,25 @@ function harborRoster(
 			email: "camille@example.com",
 			joinedAt: joinedThisYear(now, timeZone, 4),
 		},
-	];
+	]);
+}
+
+/** A member who joined this long ago is no longer in orientation. */
+const ORIENTATION_DAYS = 60;
+
+/** Long-standing members were never in orientation (a real import writes NULL
+ *  for them), so only the newest keep the column default and show up on the
+ *  VP Education's orientation list. */
+function withOrientationFromJoinDate(
+	now: Date,
+	roster: RosterEntry[],
+): RosterEntry[] {
+	const cutoff = now.getTime() - ORIENTATION_DAYS * 24 * 60 * 60 * 1000;
+	return roster.map((r) =>
+		r.joinedAt && r.joinedAt.getTime() < cutoff
+			? { ...r, orientationStartedAt: null }
+			: r,
+	);
 }
 
 /**
@@ -735,7 +753,7 @@ export async function buildFixtureClub(
 			.insert(duesPeriods)
 			.values({
 				clubId: harbor.clubId,
-				label: `Renewal due ${utcToZonedWallTime(dueDate, timeZone).slice(0, 10)}`,
+				label: `${utcToZonedWallTime(dueDate, timeZone).slice(0, 4)} renewal`,
 				dueDate,
 				defaultAmountCents: 4500,
 			})
@@ -768,7 +786,7 @@ export async function buildFixtureClub(
 			g6: 0,
 			g7: 3,
 			g8: 1,
-			g9: 1,
+			g9: 0,
 			g10: 0,
 		};
 		await conn.insert(dcpGoalProgress).values(
