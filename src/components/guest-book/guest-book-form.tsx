@@ -196,7 +196,7 @@ export function GuestBookForm({
 				)}
 			</Button>
 			<p className="text-center text-xs text-muted-foreground">
-				We only use this to welcome you back — never shared.
+				The club's officers see what you enter, so they can welcome you back.
 			</p>
 		</form>
 	);

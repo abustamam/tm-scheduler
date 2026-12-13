@@ -73,6 +73,20 @@ describe("the guest-book form (#1137)", () => {
 		expect(await screen.findByText("Welcome, Jamie!")).toBeTruthy();
 	});
 
+	it("the form tells the guest who sees what they enter", async () => {
+		// protects=the sentence a guest reads under the guest book form
+		// fails_when=the sentence is missing or the words "never shared" return
+		// no_claim=that the sentence is a complete privacy notice, or that any other page's wording is true
+		await openForm();
+		await screen.findByLabelText("Your name");
+		expect(
+			screen.getByText(
+				"The club's officers see what you enter, so they can welcome you back.",
+			),
+		).toBeTruthy();
+		expect(screen.queryByText(/never shared/i)).toBeNull();
+	});
+
 	it("a visit refused for a cancelled meeting shows the sentence, keeps the form, and shows no welcome", async () => {
 		vi.mocked(submitGuestBook).mockRejectedValue(
 			new Error(MEETING_CANCELLED_MESSAGE),
