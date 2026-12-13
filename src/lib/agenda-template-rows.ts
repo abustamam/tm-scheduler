@@ -25,6 +25,7 @@ import { slotAssigneeDisplay } from "./agenda";
 import {
 	type AgendaRow,
 	type AgendaSlot,
+	AWARDS_TOKEN,
 	assigneeDisplay,
 	detailTokenSlots,
 	evaluatedSpeakerLabel,
@@ -460,6 +461,11 @@ function toRow(
 		...(row.clubGoverned ? { clubGoverned: true as const } : {}),
 		// Same only-when-set rule, for the same fixture-comparison reason (#1635).
 		...(row.awardCategory ? { awardCategory: row.awardCategory } : {}),
+		// The raw detail, before the token is expanded into label text: the
+		// marker the awards reveal slide is projected from.
+		...(rawDetail.includes(AWARDS_TOKEN)
+			? { awardsReveal: true as const }
+			: {}),
 	};
 
 	if (row.kind === "section") {

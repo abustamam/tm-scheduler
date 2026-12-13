@@ -50,11 +50,15 @@
  * projecting a club ballot QR during one would invite the room to vote in a
  * contest they are not the judges of.
  *
- * No awards, guest-comments or Table Topics slides. Those are beats of the
- * standard run of show; a template that wants them declares them as beats and
- * gets them through the generic path below. Announcements are the one exception
- * — they are meeting-level text the club typed, not a beat, so they would
- * otherwise be silently dropped from a contest.
+ * No guest-comments or Table Topics slides. Those are beats of the standard
+ * run of show; a template that wants them declares them as beats and gets them
+ * through the generic path below.
+ *
+ * Two things are projected for a template anyway. The awards slide (the winners
+ * reveal) comes from the row whose detail carries `{awards}`, gated by the
+ * shared `awardsSlide`; with no category surviving the gate that row stays a
+ * plain beat. Announcements are meeting-level text the club typed, not a beat,
+ * so they would otherwise be silently dropped from a contest.
  */
 import {
 	type AgendaRow,
@@ -66,6 +70,7 @@ import {
 import {
 	assignedNames,
 	assignSlideKeys,
+	awardsSlide,
 	byRole,
 	type ClubForDeck,
 	holder,
@@ -293,6 +298,22 @@ export function buildTemplateSlideDeck({
 			const vote = voteSlide(row.awardCategory, row, slots, ballotUrl);
 			if (vote) deck.push(vote);
 			continue;
+		}
+		// The row that announces the winners (its raw detail carries `{awards}`)
+		// projects the drum-roll reveal slide, gated exactly as the standard deck
+		// gates it. One per deck: a second such row, or a row with no category
+		// surviving the gate, stays an ordinary beat rather than vanishing.
+		if (row.awardsReveal && !deck.some((s) => s.kind === "awards")) {
+			const { liveSlots } = openSpeechView(slots, "omit");
+			const awards = awardsSlide({
+				hasTableTopics: holder(slots, ROLE.tableTopicsMaster) != null,
+				hasEvaluators: byRole(liveSlots, ROLE.evaluator).length > 0,
+				hasSpeakers: byRole(liveSlots, ROLE.speaker).length > 0,
+			});
+			if (awards) {
+				deck.push(awards);
+				continue;
+			}
 		}
 		// The functionary-intro beat: its Word of the Day clause moves off this
 		// slide onto a slide of the Grammarian's own, right after it (#1677). The

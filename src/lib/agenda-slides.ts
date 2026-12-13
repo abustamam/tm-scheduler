@@ -579,6 +579,44 @@ export type SlideDeckInput = Omit<RunOfShowConfig, "tableTopicsLimits"> & {
 };
 
 /**
+ * The awards slide, shared by the standard and the templated deck so the two
+ * cannot disagree on which categories are announced. The label is what the room
+ * reads; the key is what the reveal (#1654) matches a winner by. The table is
+ * typed over the label union, so a label with no key is a compile error, never
+ * `key: undefined`. (`award-wording.guard.test.ts` pins the
+ * `awardCategories.push("<label>")` literals, so the labels are pushed as
+ * strings and the table pairs each with its key.) Null when no category
+ * survives the gate.
+ */
+export function awardsSlide({
+	hasTableTopics,
+	hasEvaluators,
+	hasSpeakers,
+}: {
+	hasTableTopics: boolean;
+	hasEvaluators: boolean;
+	hasSpeakers: boolean;
+}): Extract<Slide, { kind: "awards" }> | null {
+	const AWARD_TABLE = [
+		{ key: "best_table_topics", label: "Best Table Topics" },
+		{ key: "best_evaluator", label: "Best Evaluator" },
+		{ key: "best_speaker", label: "Best Speaker" },
+	] as const satisfies readonly { key: AwardCategory; label: string }[];
+	type AwardLabel = (typeof AWARD_TABLE)[number]["label"];
+	const awardCategories: AwardLabel[] = [];
+	if (hasTableTopics) awardCategories.push("Best Table Topics");
+	if (hasEvaluators) awardCategories.push("Best Evaluator");
+	if (hasSpeakers) awardCategories.push("Best Speaker");
+	if (awardCategories.length === 0) return null;
+	return {
+		kind: "awards",
+		categories: AWARD_TABLE.filter((a) =>
+			awardCategories.includes(a.label),
+		).map(({ key, label }) => ({ key, label })),
+	};
+}
+
+/**
  * The Word of the Day in full: word, definition, example. `null` when the
  * meeting has no word on file.
  *
@@ -1007,29 +1045,12 @@ export function buildSlideDeck({
 		});
 	}
 
-	// The label is what the room reads; the key is what the reveal (#1654) matches
-	// a winner by. The table is typed over the label union, so a label with no key
-	// is a compile error, never `key: undefined`. (`award-wording.guard.test.ts`
-	// pins the `awardCategories.push("<label>")` literals, so the labels are
-	// pushed as strings and the table pairs each with its key.)
-	const AWARD_TABLE = [
-		{ key: "best_table_topics", label: "Best Table Topics" },
-		{ key: "best_evaluator", label: "Best Evaluator" },
-		{ key: "best_speaker", label: "Best Speaker" },
-	] as const satisfies readonly { key: AwardCategory; label: string }[];
-	type AwardLabel = (typeof AWARD_TABLE)[number]["label"];
-	const awardCategories: AwardLabel[] = [];
-	if (ttOwner) awardCategories.push("Best Table Topics");
-	if (evaluators.length > 0) awardCategories.push("Best Evaluator");
-	if (speakers.length > 0) awardCategories.push("Best Speaker");
-	if (awardCategories.length > 0) {
-		deck.push({
-			kind: "awards",
-			categories: AWARD_TABLE.filter((a) =>
-				awardCategories.includes(a.label),
-			).map(({ key, label }) => ({ key, label })),
-		});
-	}
+	const awards = awardsSlide({
+		hasTableTopics: ttOwner != null,
+		hasEvaluators: evaluators.length > 0,
+		hasSpeakers: speakers.length > 0,
+	});
+	if (awards) deck.push(awards);
 
 	// Announcements before guest comments (#442), matching the run sheet's
 	// closing order: the club finishes its own business, then hands the floor to
