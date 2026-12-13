@@ -234,7 +234,7 @@ describe.skipIf(!hasChrome)(
 							<div class="${header}">
 								<div class="${titleBlock}">
 									<h1 id="heading" class="font-display text-3xl font-semibold tracking-[-0.02em]">Club roster</h1>
-									<p class="mt-1 text-sm">Every member of your club at a glance · Spring 2026 term</p>
+									<p class="mt-1 text-sm">Every member of your club at a glance</p>
 								</div>
 								<div class="${actionsClass}" id="actions">
 									<a href="#" class="${outline}">${icon}Export club data</a>

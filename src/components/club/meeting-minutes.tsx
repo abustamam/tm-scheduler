@@ -24,6 +24,7 @@ import {
 	minutesModeSplit,
 } from "#/lib/attendance-mode";
 import { formatCalendarDay } from "#/lib/format";
+import { plural } from "#/lib/plural";
 import { projectMinutes } from "#/lib/project-minutes";
 import { formatElapsedSeconds, parseStopwatch } from "#/lib/timer-state";
 import {
@@ -437,7 +438,7 @@ function AttendanceRecord({ minutes }: { minutes: MinutesData }) {
 				) : null}
 				<Badge variant="outline">{absent} absent</Badge>
 				<Badge variant="outline">{unmarked} unmarked</Badge>
-				<Badge variant="secondary">{guests} guests</Badge>
+				<Badge variant="secondary">{plural(guests, "guest")}</Badge>
 				{split ? (
 					<Badge variant="outline">
 						{ATTENDING_INCL_GUESTS_LABEL}: {split}

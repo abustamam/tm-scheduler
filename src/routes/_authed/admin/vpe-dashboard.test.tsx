@@ -449,3 +449,28 @@ describe("VPE dashboard — level nudge on Close to a level rows (#900)", () => 
 		expect(router.state.location.pathname).toBe("/");
 	});
 });
+
+describe("VPE dashboard — days since a member's last role (#1790)", () => {
+	// protects=an overdue row reads "1 day ago" for one day and "2 days ago" for two;
+	// fails_when=the noun stops following the count;
+	// no_claim=which members the loader lists (a low threshold makes 1 reachable).
+	it.each([
+		[1, "1 day ago"],
+		[2, "2 days ago"],
+	])("reads %i day(s) as %s", async (days, text) => {
+		await renderRoute([], {
+			overdue: [
+				{
+					memberId: "55555555-5555-4555-8555-555555555555",
+					name: "Ori Overdue",
+					clubRole: "member",
+					joinedAt: null,
+					lastAnyRoleAt: new Date("2026-09-10T00:00:00Z"),
+					daysSinceLastRole: days,
+					isOverdue: true,
+				},
+			],
+		});
+		expect(screen.getByText(text)).toBeTruthy();
+	});
+});

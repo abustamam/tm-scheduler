@@ -251,7 +251,11 @@ describe("MeetingMinutes attendance moved to the panel", () => {
 	// visible. Five badges reading the same 0 would agree with each other however
 	// they were crossed. They deliberately do not add up to the member list; this
 	// component renders the counts it is handed and derives nothing.
-	function renderCard(opts: { meetingDayReached: boolean; canEdit: boolean }) {
+	function renderCard(opts: {
+		meetingDayReached: boolean;
+		canEdit: boolean;
+		guestCount?: number;
+	}) {
 		return render(
 			<MeetingMinutes
 				meetingId="m1"
@@ -277,7 +281,7 @@ describe("MeetingMinutes attendance moved to the panel", () => {
 						absent: 4,
 						excused: 1,
 						unmarked: 2,
-						guests: 5,
+						guests: opts.guestCount ?? 5,
 					},
 				}}
 				program={[]}
@@ -292,6 +296,21 @@ describe("MeetingMinutes attendance moved to the panel", () => {
 
 	const renderOnDay = (meetingDayReached: boolean) =>
 		renderCard({ meetingDayReached, canEdit: true });
+
+	// protects=the guests badge counts its noun: "1 guest", "2 guests";
+	// fails_when=the noun stops following the count;
+	// no_claim=the other badges or the guest list.
+	it.each([
+		[1, "1 guest"],
+		[2, "2 guests"],
+	])("reads %i guest(s) as %s", (guestCount, text) => {
+		const { getByText } = renderCard({
+			meetingDayReached: true,
+			canEdit: false,
+			guestCount,
+		});
+		expect(getByText(text)).toBeTruthy();
+	});
 
 	it("says why there is nothing to see before the meeting day", () => {
 		const { getByText, queryByText } = renderOnDay(false);

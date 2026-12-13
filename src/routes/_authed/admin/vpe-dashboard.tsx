@@ -40,6 +40,7 @@ import {
 	orientationDayLabel,
 } from "#/lib/orientation-roster";
 import { navPageTitle } from "#/lib/page-title";
+import { plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
 import {
 	getAttendanceLapse,
@@ -619,7 +620,7 @@ function OverdueRow({
 	const wait =
 		member.daysSinceLastRole === null
 			? "Never held a role"
-			: `${member.daysSinceLastRole} days ago`;
+			: `${plural(member.daysSinceLastRole, "day")} ago`;
 	return (
 		<Link
 			to="/members/$id"

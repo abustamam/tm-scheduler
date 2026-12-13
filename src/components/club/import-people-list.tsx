@@ -1,5 +1,6 @@
 import { Button } from "#/components/ui/button";
 import { GUEST_KIND_LABELS, type GuestKind } from "#/lib/guest-profile";
+import { plural } from "#/lib/plural";
 import type { previewEasySpeakImport } from "#/server/history-import";
 
 /**
@@ -187,7 +188,8 @@ function PersonRow({
 						{group === "active" || group === "former" ? (
 							<span className="text-muted-foreground">
 								{" "}
-								· {a.roles} roles, {p.speeches ?? 0} speeches, {a.attendance}{" "}
+								· {plural(a.roles, "role")},{" "}
+								{plural(p.speeches ?? 0, "speech", "speeches")}, {a.attendance}{" "}
 								attended
 							</span>
 						) : null}

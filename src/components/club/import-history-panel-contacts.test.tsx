@@ -136,7 +136,7 @@ async function openImport() {
 			<ImportHistoryPanel clubId={CLUB} clubName="Test Club" />
 		</QueryClientProvider>,
 	);
-	fireEvent.click(await screen.findByText(/Fixture Speakers, 1 meetings/));
+	fireEvent.click(await screen.findByText(/Fixture Speakers, 1 meeting/));
 }
 
 describe("ImportHistoryPanel one-upload preview (#1240)", () => {

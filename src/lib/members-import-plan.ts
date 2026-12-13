@@ -19,12 +19,14 @@
  * created by an earlier row is visible to a later one) so the preview counts
  * match what the commit will do — a property locked by an integration test.
  */
+
 import {
 	batchSharedEmails,
 	fillOnly,
 	type MappedMember,
 	resolvePerson,
 } from "#/lib/members-csv";
+import { plural } from "#/lib/plural";
 
 const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 const isBlank = (s: string | null | undefined) => norm(s) === "";
@@ -551,7 +553,7 @@ export const FOREIGN_SKIP_NOTE: Record<"customerId" | "email", string> = {
 /** The preview's one-line summary of every `foreign` row, from the same
  *  phrase as {@link FOREIGN_SKIP_NOTE} so the two cannot drift apart. */
 export function foreignSkipSummary(count: number): string {
-	return `${count} row(s) skipped: their member number or email ${NOT_ON_THIS_ROSTER}.`;
+	return `${plural(count, "row")} skipped: their member number or email ${NOT_ON_THIS_ROSTER}.`;
 }
 
 /** Added to a row's note when the address it writes is shared (#759). */

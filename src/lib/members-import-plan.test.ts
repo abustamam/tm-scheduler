@@ -11,6 +11,7 @@ import {
 	type ExistingPersonRow,
 	emailDecision,
 	FOREIGN_SKIP_NOTE,
+	foreignSkipSummary,
 	normalizeAddress,
 	planImport,
 	resolvePersonDecision,
@@ -784,5 +785,19 @@ describe("normalizeAddress", () => {
 		for (const v of [" A@B.io\t", "", null, undefined, "x"]) {
 			expect(normalizeAddress(v)).toBe(v?.trim().toLowerCase() || null);
 		}
+	});
+});
+
+describe("foreignSkipSummary (#1790)", () => {
+	// protects=the preview's skipped-rows line counts its noun;
+	// fails_when=the "(s)" form returns or the noun stops following the count;
+	// no_claim=the phrase after the colon (shared with the row note).
+	it.each([
+		[1, "1 row skipped:"],
+		[2, "2 rows skipped:"],
+	])("reads %i as %s", (count, start) => {
+		const line = foreignSkipSummary(count);
+		expect(line.startsWith(start)).toBe(true);
+		expect(line).not.toContain("(s)");
 	});
 });
