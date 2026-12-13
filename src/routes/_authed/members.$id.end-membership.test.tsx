@@ -83,7 +83,7 @@ let force: (() => void) | null = null;
 /** `state` is read on every render, so a test can flip the status mid-flight. */
 async function renderRoute(
 	state: { status: "active" | "inactive" | "former"; endedAt?: string | null },
-	opts: { clubRole?: "admin" | "member" } = {},
+	opts: { clubRole?: "admin" | "member"; userId?: string | null } = {},
 ) {
 	vi.spyOn(Route, "useRouteContext").mockReturnValue({
 		clubs: [
@@ -111,7 +111,7 @@ async function renderRoute(
 					phoneRaw: null,
 					email: null,
 					officerPositions: [] as string[],
-					userId: null,
+					userId: opts.userId ?? null,
 					status: state.status,
 					clubRole: "member" as const,
 					createdAt: new Date("2024-01-15T00:00:00Z"),
@@ -161,6 +161,17 @@ describe("End membership confirm (#1329)", () => {
 			/office they hold is closed and any admin access they have ends/,
 		);
 		expect(body).toMatch(/Reactivating them restores neither/);
+	});
+
+	// protects=the dialog for a member WITHOUT an account does not claim they keep one;
+	// fails_when=the sentence is shown unconditionally;
+	// no_claim=the linked-account copy (status-controls test); not a revert guard, the sentence is new in this PR and guards over-correction.
+	it("omits the keeps-their-account sentence without an account", async () => {
+		await renderRoute({ status: "active" }, { userId: null });
+		await openEnd();
+		expect(screen.getByRole("dialog").textContent ?? "").not.toMatch(
+			/keep their GavelUp account/,
+		);
 	});
 
 	// protects=the dialog stays open and says "Ending…" until the request settles;
