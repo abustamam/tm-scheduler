@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { isReservedRecipient, sendEmail } from "./email";
+import {
+	consoleFallbackAllowed,
+	EMAIL_PROVIDER_TIMEOUT_MS,
+	isReservedRecipient,
+	sendEmail,
+} from "./email";
 
 afterEach(() => {
 	vi.unstubAllEnvs();
@@ -7,6 +12,67 @@ afterEach(() => {
 });
 
 describe("sendEmail", () => {
+	it("in production with no RESEND_API_KEY, throws and logs nothing from the message", async () => {
+		vi.stubEnv("NODE_ENV", "production");
+		vi.stubEnv("RESEND_API_KEY", "");
+		const fetchSpy = vi.spyOn(globalThis, "fetch");
+		const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await expect(
+			sendEmail({
+				to: "member@club.org",
+				subject: "Sign in to GavelUp",
+				html: "<p>x</p>",
+				text: "open this: https://gavelup.app/api/auth/magic-link/verify?token=SECRET",
+			}),
+		).rejects.toThrow("Email is not configured.");
+
+		expect(fetchSpy).not.toHaveBeenCalled();
+		const everything = [...logSpy.mock.calls, ...errorSpy.mock.calls]
+			.flat()
+			.map(String)
+			.join(" ");
+		expect(everything).not.toContain("SECRET");
+		expect(everything).not.toContain("member@club.org");
+		expect(everything).not.toContain("Sign in to GavelUp");
+		expect(everything).toContain("RESEND_API_KEY is not set in production");
+	});
+
+	it("outside production the console fallback is allowed", () => {
+		expect(consoleFallbackAllowed({ NODE_ENV: "development" })).toBe(true);
+		expect(consoleFallbackAllowed({ NODE_ENV: "test" })).toBe(true);
+		expect(consoleFallbackAllowed({})).toBe(true);
+		expect(consoleFallbackAllowed({ NODE_ENV: "production" })).toBe(false);
+	});
+
+	it("bounds the provider request with an absolute timeout", async () => {
+		expect(EMAIL_PROVIDER_TIMEOUT_MS).toBe(10_000);
+		vi.stubEnv("RESEND_API_KEY", "re_test");
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(
+				new Response(JSON.stringify({ id: "1" }), { status: 200 }),
+			);
+		await sendEmail({ to: "a@club.org", subject: "s", html: "h", text: "t" });
+		const init = fetchSpy.mock.calls[0]?.[1];
+		expect(init?.signal).toBeInstanceOf(AbortSignal);
+	});
+
+	it("a timed-out provider request surfaces as the generic send failure", async () => {
+		vi.stubEnv("RESEND_API_KEY", "re_test");
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(globalThis, "fetch").mockRejectedValue(
+			new DOMException(
+				"The operation was aborted due to timeout",
+				"TimeoutError",
+			),
+		);
+		await expect(
+			sendEmail({ to: "a@club.org", subject: "s", html: "h", text: "t" }),
+		).rejects.toThrow("Failed to send email.");
+	});
+
 	it("uses the dev fallback (no fetch) when RESEND_API_KEY is unset", async () => {
 		vi.stubEnv("RESEND_API_KEY", "");
 		const fetchSpy = vi.spyOn(globalThis, "fetch");
