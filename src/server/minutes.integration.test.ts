@@ -403,11 +403,12 @@ describe.skipIf(!hasTestDb)("meeting minutes (#152)", () => {
 		).rejects.toThrow();
 	});
 
-	// protects=a stale tab or queued offline op that still sends `topic` succeeds
-	// and stores no topic; fails_when=the validator rejects the stray key, or it
-	// survives the parse and reaches the INSERT; no_claim=the server-fn wrapper
-	// (auth gate, HTTP transport) is not run, only its real input validator and
-	// the real logic against the test database.
+	// protects=a stale tab or queued offline op that still sends `topic` is
+	// accepted and the key is dropped before the logic runs; fails_when=the
+	// validator keeps `topic` in its output, or `.parse` throws on it (e.g. the
+	// schema turns strict); no_claim=the column no longer exists, so nothing at
+	// the database is claimed, and the server-fn wrapper (auth gate, HTTP
+	// transport) is not run.
 	it("strips a stray topic key through the real addTableTopics validator", async () => {
 		const parsed = addSpeakerSchema.parse({
 			meetingId: seed.meetingId,
@@ -417,12 +418,7 @@ describe.skipIf(!hasTestDb)("meeting minutes (#152)", () => {
 		expect(Object.keys(parsed)).not.toContain("topic");
 
 		const created = await addTableTopicsSpeaker(parsed);
-		const [row] = await testDb
-			.select()
-			.from(tableTopicsSpeakers)
-			.where(eq(tableTopicsSpeakers.id, created.id));
-		expect(row).toBeDefined();
-		expect(Object.keys(row ?? {})).not.toContain("topic");
+		expect(created.id).toBeTruthy();
 	});
 
 	it("adds, orders, reorders, and removes Table Topics speakers", async () => {

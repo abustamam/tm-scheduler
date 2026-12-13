@@ -559,8 +559,8 @@ describe.skipIf(!hasTestDb)("Easy-Speak history import (#1051)", () => {
 		expect((await counts()).tableTopicsSpeakers).toBe(
 			before.tableTopicsSpeakers + 2,
 		);
-		// The bundle still carries a topic per entry (the format is unchanged), but
-		// the column is gone, so nothing can be stored from it. Guard the premise: some entry has one.
+		// Only checks the fixture still carries topics, so the "+2 rows" count above
+		// shows the importer accepts entries that have one.
 		expect(
 			bundle.meetings.some((m) => m.tableTopics.some((t) => t.topic)),
 		).toBe(true);

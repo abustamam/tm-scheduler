@@ -922,7 +922,7 @@ describe.skipIf(!hasTestDb)("loadClubExport (#915)", () => {
 
 	it("table-topics.csv", async () => {
 		const f = (await files())["table-topics.csv"];
-		// The stored topic (seeded above) must not surface: the column is gone.
+		// The export carries only meeting, date and speaker: no topic column.
 		expect(f.columns).toEqual(["meeting_id", "meeting_date", "speaker"]);
 		expect(f.rows).toEqual([
 			{
