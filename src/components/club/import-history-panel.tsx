@@ -18,6 +18,7 @@ import { EXTENSION_LISTINGS } from "#/lib/extension-listings";
 import { GUEST_KIND_LABELS, GUEST_KINDS } from "#/lib/guest-profile";
 import { MAX_BUNDLE_BYTES } from "#/lib/import-bundle-limit";
 import { monthLabel } from "#/lib/month-label";
+import { plural } from "#/lib/plural";
 import {
 	applyEasySpeakImport,
 	importEasySpeakMentors,
@@ -459,7 +460,7 @@ export function ImportHistoryPanel({
 									setSkipChoices({});
 								}}
 							>
-								{row.clubName ?? "Bundle"}, {row.meetings} meetings
+								{row.clubName ?? "Bundle"}, {plural(row.meetings, "meeting")}
 							</Button>
 							<span className="self-center text-muted-foreground">
 								uploaded {isoDay(row.createdAt)}
@@ -525,9 +526,9 @@ export function ImportHistoryPanel({
 							data-testid="import-roster-notice"
 						>
 							Only {data.officialRoster.official} of your{" "}
-							{data.officialRoster.active} members came from the Toastmasters
-							roster, so this import may create people who are already members.
-							Load the roster from Club Central first.
+							{plural(data.officialRoster.active, "member")} came from the
+							Toastmasters roster, so this import may create people who are
+							already members. Load the roster from Club Central first.
 							{isSuperadmin ? null : (
 								<>
 									{" "}
@@ -653,7 +654,8 @@ export function ImportHistoryPanel({
 					{confirming ? (
 						<div className="flex flex-wrap items-center gap-2">
 							<span className="text-sm">
-								Write {data.counts.meetings} meetings into {data.club.name}?
+								Write {plural(data.counts.meetings, "meeting")} into{" "}
+								{data.club.name}?
 							</span>
 							<Button
 								type="button"
@@ -918,8 +920,8 @@ function PeopleToResolve({
 										: p.status === "possible_match"
 											? "may be a member already"
 											: "is not on the roster"}
-									; {a.roles} roles, {a.attendance} attendance, {a.awards}{" "}
-									awards, {a.tableTopics} Table Topics
+									; {plural(a.roles, "role")}, {a.attendance} attendance,{" "}
+									{plural(a.awards, "award")}, {a.tableTopics} Table Topics
 									{fromLists.length > 0 ? `, ${fromLists.join(", ")}` : ""}
 									{p.listOnly && p.status !== "possible_match"
 										? ". Named by no meeting: it can only be matched to a member or skipped"
@@ -1218,8 +1220,9 @@ function ReportView({ report }: { report: ImportReport }) {
 			{report.meetings.failed.length > 0 ? (
 				<div className="text-sm" role="alert">
 					<p className="font-semibold text-destructive">
-						{report.meetings.failed.length} meeting(s) failed and were left out
-						whole:
+						{report.meetings.failed.length === 1
+							? "1 meeting failed and was left out whole:"
+							: `${report.meetings.failed.length} meetings failed and were left out whole:`}
 					</p>
 					<ul className="list-disc pl-5">
 						{report.meetings.failed.map((f) => (
@@ -1257,7 +1260,7 @@ function ReportView({ report }: { report: ImportReport }) {
 				<CreatedPeople people={report.created.people} />
 			) : null}
 			<p className="text-sm text-muted-foreground">
-				Created {report.created.guests} guests
+				Created {plural(report.created.guests, "guest")}
 				{report.created.members
 					? `, ${report.created.members.active} active members (${report.created.members.officers} officers) and ${report.created.members.former} former members`
 					: ""}

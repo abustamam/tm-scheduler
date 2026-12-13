@@ -1358,7 +1358,7 @@ describe("everyone the import touches (#1589)", () => {
 		expect((group("active") as HTMLDetailsElement).open).toBe(true);
 		expect((group("linked") as HTMLDetailsElement).open).toBe(false);
 		expect(group("active").textContent).toContain(
-			"Tish Roe, officer: Vice President Education · 1 roles, 2 speeches, 1 attended",
+			"Tish Roe, officer: Vice President Education · 1 role, 2 speeches, 1 attended",
 		);
 		expect(group("linked").textContent).toContain(
 			"Ada Linked → Ada Linked (same name)",
@@ -1493,7 +1493,7 @@ describe("the report names who was created (#1589)", () => {
 		expect(inline).toHaveLength(10);
 		expect(created.querySelector("summary")?.textContent).toBe("and 2 more");
 		expect(created.querySelectorAll("details li")).toHaveLength(2);
-		expect(screen.getByText(/Created 1 guests, 1 active members/)).toBeTruthy();
+		expect(screen.getByText(/Created 1 guest, 1 active members/)).toBeTruthy();
 	});
 
 	// protects=a report written before #1589 renders its count line as before and no name list;
@@ -1509,11 +1509,183 @@ describe("the report names who was created (#1589)", () => {
 		await openImport();
 		expect(
 			await screen.findByText(
-				"Created 1 guests, 2 active members (0 officers) and 0 former members.",
+				"Created 1 guest, 2 active members (0 officers) and 0 former members.",
 			),
 		).toBeTruthy();
 		expect(screen.queryByTestId("report-created-people")).toBeNull();
 	});
+});
+
+describe("counts agree with their noun (#1790)", () => {
+	const cases = [
+		{ n: 1, noun: "meeting" },
+		{ n: 2, noun: "meetings" },
+	] as const;
+	const reportOf = (over: Record<string, unknown>) => ({
+		reconciled: true,
+		counts: [],
+		meetings: { applied: 1, failed: [] },
+		notImported: [],
+		skippedPeople: [],
+		created: { guests: 1, roleDefinitions: [] },
+		...over,
+	});
+
+	for (const { n, noun } of cases) {
+		// protects=the import list row says "1 meeting" for one and "2 meetings" for two;
+		// fails_when=the noun stops following the count;
+		// no_claim=the rest of the row.
+		it(`list row: ${n} ${noun}`, async () => {
+			fns.listEasySpeakImports.mockResolvedValue([
+				{
+					importId: IMPORT,
+					createdAt: new Date("2026-10-12T00:00:00Z"),
+					appliedAt: null,
+					clubName: "Fixture Speakers",
+					meetings: n,
+					reconciled: null,
+				},
+			]);
+			renderPanel();
+			expect(
+				await screen.findByText(`Fixture Speakers, ${n} ${noun}`),
+			).toBeTruthy();
+		});
+
+		// protects=the confirm sentence counts the meetings it will write;
+		// fails_when=the noun stops following the count;
+		// no_claim=what Apply sends.
+		it(`confirm: Write ${n} ${noun}`, async () => {
+			fns.previewEasySpeakImport.mockResolvedValue({
+				...previewFor(true),
+				counts: { ...counts, meetings: n },
+			});
+			await openImport();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Apply import" }),
+			);
+			expect(
+				await screen.findByText(`Write ${n} ${noun} into Test Club?`),
+			).toBeTruthy();
+		});
+
+		// protects=a failed-meeting alert keeps its verb in agreement with the count;
+		// fails_when=the "(s)" form returns or "was" and "were" swap;
+		// no_claim=the failed list below it.
+		it(`report: ${n} failed ${noun}`, async () => {
+			const failed = Array.from({ length: n }, (_, i) => ({
+				esMeetingId: `64${i}`,
+				message: "boom",
+			}));
+			fns.previewEasySpeakImport.mockResolvedValue(
+				previewFor(true, reportOf({ meetings: { applied: 1, failed } })),
+			);
+			await openImport();
+			const alert = await screen.findByRole("alert");
+			expect(alert.textContent).toContain(
+				n === 1
+					? "1 meeting failed and was left out whole:"
+					: "2 meetings failed and were left out whole:",
+			);
+			expect(alert.textContent).not.toContain("(s)");
+		});
+	}
+
+	for (const { n, noun } of [
+		{ n: 1, noun: "guest" },
+		{ n: 2, noun: "guests" },
+	]) {
+		// protects=the report's created line counts guests;
+		// fails_when=the noun stops following the count;
+		// no_claim=the member counts after it.
+		it(`report: Created ${n} ${noun}`, async () => {
+			fns.previewEasySpeakImport.mockResolvedValue(
+				previewFor(
+					true,
+					reportOf({ created: { guests: n, roleDefinitions: [] } }),
+				),
+			);
+			await openImport();
+			expect(await screen.findByText(`Created ${n} ${noun}.`)).toBeTruthy();
+		});
+	}
+
+	for (const { n, noun } of [
+		{ n: 1, noun: "member" },
+		{ n: 2, noun: "members" },
+	]) {
+		// protects=the thin-roster notice counts the club's members;
+		// fails_when=the noun stops following the count;
+		// no_claim=the roster link.
+		it(`roster notice: ${n} ${noun} came from`, async () => {
+			fns.nextEasySpeakExport.mockResolvedValue({ fromMonth: null });
+			fns.previewEasySpeakImport.mockResolvedValue({
+				...previewFor(true),
+				officialRoster: { official: 0, active: n, complete: false },
+			});
+			await openImport();
+			const notice = await screen.findByTestId("import-roster-notice");
+			expect(notice.textContent).toContain(
+				`Only 0 of your ${n} ${noun} came from`,
+			);
+		});
+	}
+
+	for (const { n, role, award } of [
+		{ n: 1, role: "role", award: "award" },
+		{ n: 2, role: "roles", award: "awards" },
+	]) {
+		// protects=a person awaiting a decision shows roles and awards counted, attendance as a bare number;
+		// fails_when=roles or awards stop following the count, or attendance gains an "s";
+		// no_claim=the status text before it.
+		it(`person to decide: ${n} ${role}, ${n} ${award}`, async () => {
+			fns.previewEasySpeakImport.mockResolvedValue({
+				...previewFor(false),
+				people: [
+					{
+						...person,
+						appearances: { ...person.appearances, roles: n, awards: n },
+					},
+				],
+			});
+			await openImport();
+			expect(
+				await screen.findByText(
+					new RegExp(`; ${n} ${role}, 1 attendance, ${n} ${award}, 0 Table`),
+				),
+			).toBeTruthy();
+		});
+
+		// protects=an active new member's line counts roles and speeches;
+		// fails_when=either noun stops following the count;
+		// no_claim=the attendance wording.
+		it(`people list: ${n} ${role}, ${n} ${n === 1 ? "speech" : "speeches"}`, async () => {
+			fns.previewEasySpeakImport.mockResolvedValue({
+				...previewFor(true),
+				people: [
+					{
+						...person,
+						key: "es:801",
+						name: "Tish Roe",
+						status: "create",
+						candidates: [],
+						needsDecision: false,
+						suggestions: [],
+						membership: "active",
+						officer: null,
+						speeches: n,
+						createAllowed: true,
+						appearances: { ...person.appearances, roles: n },
+					},
+				],
+			});
+			await openImport();
+			const row = await screen.findByTestId("person-es:801");
+			expect(row.textContent).toContain(
+				`${n} ${role}, ${n} ${n === 1 ? "speech" : "speeches"}, 1 attended`,
+			);
+		});
+	}
 });
 
 describe("the import report 375px harness availability", () => {

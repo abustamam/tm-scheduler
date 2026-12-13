@@ -409,7 +409,7 @@ function Roster() {
 						Club roster
 					</h1>
 					<p className="mt-1 text-sm text-muted-foreground">
-						Every member of your club at a glance · Spring 2026 term
+						Every member of your club at a glance
 					</p>
 				</div>
 				{/* `flex-wrap` (#999): an officer sees up to six actions here, about
@@ -1144,7 +1144,9 @@ function CsvUploadDialog({
 							) : null}
 							{preview.summary.addressConflicts > 0 ? (
 								<p className="text-xs text-warning-strong">
-									{`${preview.summary.addressConflicts} row(s) will be imported with an email another member already has on their roster entry — neither can sign in until each has their own address.`}
+									{preview.summary.addressConflicts === 1
+										? "1 row will be imported with an email another member already has on their roster entry — neither can sign in until each has their own address."
+										: `${preview.summary.addressConflicts} rows will be imported with an email another member already has on their roster entry — neither can sign in until each has their own address.`}
 								</p>
 							) : null}
 
@@ -1152,10 +1154,14 @@ function CsvUploadDialog({
 							preview.summary.unparseablePositions > 0 ? (
 								<p className="text-xs text-warning-strong">
 									{preview.summary.ambiguous > 0
-										? `${preview.summary.ambiguous} row(s) share an email and were added as separate members. `
+										? preview.summary.ambiguous === 1
+											? "1 row shares an email and was added as a separate member. "
+											: `${preview.summary.ambiguous} rows share an email and were added as separate members. `
 										: ""}
 									{preview.summary.unparseablePositions > 0
-										? `${preview.summary.unparseablePositions} office title(s) couldn't be recognized and were left blank.`
+										? preview.summary.unparseablePositions === 1
+											? "1 office title couldn't be recognized and was left blank."
+											: `${preview.summary.unparseablePositions} office titles couldn't be recognized and were left blank.`
 										: ""}
 								</p>
 							) : null}

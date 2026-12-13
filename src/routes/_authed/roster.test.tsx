@@ -542,6 +542,8 @@ describe("CSV import preview — cross-club counts (#759)", () => {
 		toSkip: number;
 		foreignSkipped: number;
 		addressConflicts: number;
+		ambiguous?: number;
+		unparseablePositions?: number;
 	}) {
 		const { fireEvent } = await import("@testing-library/react");
 		const { previewMemberUpload } = await import("#/server/upload-members");
@@ -576,15 +578,49 @@ describe("CSV import preview — cross-club counts (#759)", () => {
 		await preview({ toSkip: 1, foreignSkipped: 2, addressConflicts: 3 });
 
 		expect(
-			screen.getByText(/^2 row\(s\) skipped: .*not on this club's roster/),
+			screen.getByText(/^2 rows skipped: .*not on this club's roster/),
 		).toBeTruthy();
 		expect(
-			screen.getByText(/^3 row\(s\) will be imported with an email/),
+			screen.getByText(/^3 rows will be imported with an email/),
 		).toBeTruthy();
 		// The blank-name count keeps its own number, unmerged.
 		const counts = screen.getByText(/to update$/).parentElement;
 		expect(counts?.textContent).toContain("1 skipped");
 		expect(counts?.textContent).not.toContain("3 skipped");
+	});
+
+	// protects=each import-preview line states its count with an agreeing noun and verb, for 1 and for 2;
+	// fails_when=the "(s)" form returns, a verb keeps its plural form at 1, or a line is dropped;
+	// no_claim=the server counts (mocked).
+	it.each([
+		[
+			1,
+			"1 row skipped: ",
+			"1 row will be imported with an email another member already has",
+			"1 row shares an email and was added as a separate member.",
+			"1 office title couldn't be recognized and was left blank.",
+		],
+		[
+			2,
+			"2 rows skipped: ",
+			"2 rows will be imported with an email another member already has",
+			"2 rows share an email and were added as separate members.",
+			"2 office titles couldn't be recognized and were left blank.",
+		],
+	])("agrees with a count of %i", async (n, skipped, conflict, shared, titles) => {
+		await preview({
+			toSkip: 0,
+			foreignSkipped: n,
+			addressConflicts: n,
+			ambiguous: n,
+			unparseablePositions: n,
+		});
+		const text = document.body.textContent ?? "";
+		expect(text).toContain(skipped);
+		expect(text).toContain(conflict);
+		expect(text).toContain(shared);
+		expect(text).toContain(titles);
+		expect(text).not.toContain("(s)");
 	});
 
 	it("says nothing about either when both are zero", async () => {
@@ -710,5 +746,16 @@ describe("roster Pathway column — former members", () => {
 		});
 		expect(validate({})).toEqual({});
 		expect(validate({ formerPathways: "1" })).toEqual({});
+	});
+});
+
+describe("roster page header (#1790)", () => {
+	// protects=the header subtitle is exactly the sentence, with no hard-coded term;
+	// fails_when=a term or any other suffix is added back;
+	// no_claim=the rest of the header.
+	it("says only that it shows every member at a glance", async () => {
+		await renderRoute([]);
+		const subtitle = screen.getByText(/^Every member of your club/);
+		expect(subtitle.textContent).toBe("Every member of your club at a glance");
 	});
 });
