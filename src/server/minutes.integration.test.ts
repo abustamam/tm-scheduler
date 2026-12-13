@@ -418,10 +418,11 @@ describe.skipIf(!hasTestDb)("meeting minutes (#152)", () => {
 
 		const created = await addTableTopicsSpeaker(parsed);
 		const [row] = await testDb
-			.select({ topic: tableTopicsSpeakers.topic })
+			.select()
 			.from(tableTopicsSpeakers)
 			.where(eq(tableTopicsSpeakers.id, created.id));
-		expect(row?.topic).toBeNull();
+		expect(row).toBeDefined();
+		expect(Object.keys(row ?? {})).not.toContain("topic");
 	});
 
 	it("adds, orders, reorders, and removes Table Topics speakers", async () => {

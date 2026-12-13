@@ -285,7 +285,6 @@ async function seedExportClub(tag: string): Promise<Seeded> {
 	await testDb.insert(tableTopicsSpeakers).values({
 		meetingId: early.id,
 		guestId: guest.id,
-		topic: `${tag} topic`,
 	});
 
 	return {
@@ -848,7 +847,7 @@ describe.skipIf(!hasTestDb)("loadClubExport (#915)", () => {
 		]);
 		await testDb
 			.insert(tableTopicsSpeakers)
-			.values({ meetingId: spoke.id, guestId: guest.id, topic: "t" });
+			.values({ meetingId: spoke.id, guestId: guest.id });
 
 		const out = await loadClubExport(own.clubId);
 		const row = out?.files

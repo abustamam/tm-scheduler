@@ -2647,8 +2647,6 @@ export const tableTopicsSpeakers = pgTable(
 		guestId: uuid("guest_id").references(() => guests.id, {
 			onDelete: "cascade",
 		}),
-		// The impromptu prompt/topic the speaker answered. Optional.
-		topic: text("topic"),
 		// Display order within a meeting (0-based). Reordered by the admin.
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: timestamp("created_at").defaultNow().notNull(),
