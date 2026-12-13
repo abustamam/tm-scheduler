@@ -257,7 +257,7 @@ batch:issues` reads the change set.
 |------|-------|----------|--------|------------|-------|--------|
 | 021 | A missing test database fails the run (setup-file throw in CI, workflow guard for `check`, `worktree:setup` exits 3, seed bundles run in CI) | P1 | S | — | — | TODO |
 | 022 | TanStack Start past GHSA-qx66-fv34-fjm8 (+ seroval, zod, MCP SDK `maxToolInputElements`, Dockerfile Bun pin, Dependabot) | P1 | S | 021 | — | TODO |
-| 023 | Email fails closed in production (never log a magic link) and the provider request has a timeout | P1 | S | — | — | TODO |
+| 023 | Email fails closed in production (never log a magic link) and the provider request has a timeout | P1 | S | — | — | DONE (#1795) |
 | 024 | `getSessionUser` treats only "no request context" as signed-out | P1 | S | 021 | — | TODO |
 | 025 | Roster "Speeches given" / "Roles served this year" count held slots on past, uncancelled meetings, in the club's year | P2 | S | 021 | — | TODO |
 | 026 | A worktree gets its own DEV database (`tm_dev_wt_…`), so `dev`/`db:migrate`/`db:push` there never touch `tm_scheduler` | P2 | M | 021 | — | TODO |

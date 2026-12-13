@@ -1,6 +1,29 @@
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
 const DEFAULT_FROM = "GavelUp <noreply@gavelup.app>";
 
+/**
+ * How long one provider request may take before it is abandoned. `sendEmail`
+ * is on the magic-link path AND inside the poller's delivery pass
+ * (`src/server/reminder-poller.ts`), whose `ticking` guard skips every later
+ * tick while one is in flight — so an unbounded request is an unbounded stall
+ * of the retention sweeps behind it. 10 s is many times Resend's normal
+ * response and well inside any request timeout in front of this process.
+ */
+export const EMAIL_PROVIDER_TIMEOUT_MS = 10_000;
+
+/**
+ * May this process print an email to the console instead of sending it?
+ * Only outside production: the text body carries the magic-link URL, which is
+ * a bearer credential, and a production deploy that has lost its
+ * RESEND_API_KEY must refuse rather than write every member's sign-in link to
+ * the platform logs. Same gate as `isDevLoginEnabled` (`#/lib/dev-login`).
+ */
+export function consoleFallbackAllowed(
+	env: Record<string, string | undefined> = process.env,
+): boolean {
+	return env.NODE_ENV !== "production";
+}
+
 export interface SendEmailParams {
 	/** A single recipient or a list (Resend accepts either). */
 	to: string | string[];
@@ -78,6 +101,14 @@ export async function sendEmail({
 	// ONLY path that logs the link; when a provider is configured the URL (a
 	// bearer token) is never logged.
 	if (!apiKey) {
+		if (!consoleFallbackAllowed()) {
+			// One line that names the misconfiguration and NOTHING from the
+			// message: not the recipient, not the subject, never the body.
+			console.error(
+				"[email] RESEND_API_KEY is not set in production; refusing to send or log the message.",
+			);
+			throw new Error("Email is not configured.");
+		}
 		const replyToNote = replyTo ? ` reply_to=${replyTo}` : "";
 		console.log(
 			`\n[email:dev] to=${toLabel} subject=${subject}${replyToNote}\n${text}\n`,
@@ -125,6 +156,10 @@ export async function sendEmail({
 			method: "POST",
 			headers,
 			body: JSON.stringify(body),
+			// An abandoned request rejects with a TimeoutError, which the catch
+			// below turns into the same "Failed to send email." the caller
+			// already handles; see EMAIL_PROVIDER_TIMEOUT_MS.
+			signal: AbortSignal.timeout(EMAIL_PROVIDER_TIMEOUT_MS),
 		});
 	} catch (cause) {
 		console.error(`[email] network error sending to ${toLabel}:`, cause);
@@ -132,7 +167,7 @@ export async function sendEmail({
 	}
 
 	if (!res.ok) {
-		const detail = await res.text().catch(() => "");
+		const detail = (await res.text().catch(() => "")).slice(0, 500);
 		console.error(
 			`[email] Resend error sending to ${toLabel}: ${res.status} ${detail}`,
 		);
