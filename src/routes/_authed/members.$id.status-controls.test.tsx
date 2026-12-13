@@ -3,15 +3,17 @@
 // The status controls on the member profile (#1326). Each test fails when its
 // change is reverted:
 //   - "Mark inactive instead" is offered for an ACTIVE member only;
-//   - End membership is hidden for a linked (signed-in) account;
+//   - Mark inactive and End membership are offered whether or not the member has
+//     an account (#1806; a membership is the club's, the account the person's);
+//     Remove stays hidden for a linked account;
 //   - editing a FORMER member sends no `officerPositions` (the server reads an
 //     omitted key as "leave terms alone", and `[]` as "close every office").
 // Harness follows `members.$id.test.tsx` (server-fn modules mocked, route
 // component rendered directly); that file is not imported, it would run its tests.
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pastAgendaRemoveRefusal } from "#/lib/member-remove";
-import { editMember, removeMember } from "#/server/members";
+import { editMember, removeMember, setMemberStatus } from "#/server/members";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
 
 vi.mock("#/server/club", () => ({ getMemberProfile: vi.fn() }));
@@ -155,8 +157,95 @@ describe("member profile status controls (#1326)", () => {
 		expect(screen.getByRole("button", { name: "End membership" })).toBeTruthy();
 	});
 
-	it("hides End membership for a linked account", async () => {
+	// protects=an officer can Mark inactive / End a signed-in member from the page, Remove stays hidden;
+	// fails_when=either button is hidden again for ANOTHER member's linked account (the viewer is "viewer-user", the member "user-1"), or Remove appears;
+	// no_claim=server authorization (members-former / member-status integration tests).
+	it("offers Mark inactive and End membership, not Remove, for another member's linked account", async () => {
 		await renderRoute({ status: "active", userId: "user-1" });
+		expect(screen.getByRole("button", { name: "Mark inactive" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "End membership" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+	});
+
+	// protects=an inactive linked member can be reactivated or ended;
+	// fails_when=Reactivate or End is hidden for another member's linked inactive row (viewer "viewer-user", member "user-1");
+	// no_claim=the status change itself.
+	it("offers Reactivate and End membership for an inactive linked account", async () => {
+		await renderRoute({ status: "inactive", userId: "user-1" });
+		expect(screen.getByRole("button", { name: "Reactivate" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "End membership" })).toBeTruthy();
+	});
+
+	// protects=a former linked member offers Reactivate and no End;
+	// fails_when=the End gate is widened to a former member (a former row offers End again), or Reactivate is hidden for the linked row;
+	// no_claim=reactivation behaviour; not a revert guard, main also hid End here.
+	it("offers Reactivate but not End membership for a former linked account", async () => {
+		await renderRoute({ status: "former", userId: "user-1" });
+		expect(screen.getByRole("button", { name: "Reactivate" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
+	});
+
+	// protects=Mark inactive on a linked member sends status "inactive";
+	// fails_when=the click is not wired or sends another status;
+	// no_claim=the server accepting it (mocked).
+	it("Mark inactive for a linked account calls setMemberStatus inactive", async () => {
+		vi.mocked(setMemberStatus).mockResolvedValue(undefined as never);
+		await renderRoute({ status: "active", userId: "user-1" });
+		fireEvent.click(screen.getByRole("button", { name: "Mark inactive" }));
+		await vi.waitFor(() => expect(setMemberStatus).toHaveBeenCalled());
+		const arg = vi.mocked(setMemberStatus).mock.calls[0]?.[0] as {
+			data: Record<string, unknown>;
+		};
+		expect(arg.data.status).toBe("inactive");
+	});
+
+	// protects=confirming End for a linked member sends "former" and the dialog says they keep their account;
+	// fails_when=the sentence is dropped for a linked member or the status differs;
+	// no_claim=the server accepting it (mocked).
+	it("End for a linked account says they keep their account and sends former", async () => {
+		vi.mocked(setMemberStatus).mockResolvedValue(undefined as never);
+		await renderRoute({ status: "active", userId: "user-1" });
+		fireEvent.click(screen.getByRole("button", { name: "End membership" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog.textContent ?? "").toContain(
+			"They keep their GavelUp account and can still sign in.",
+		);
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "End membership" }),
+		);
+		await vi.waitFor(() => expect(setMemberStatus).toHaveBeenCalled());
+		const arg = vi.mocked(setMemberStatus).mock.calls[0]?.[0] as {
+			data: Record<string, unknown>;
+		};
+		expect(arg.data.status).toBe("former");
+	});
+
+	// protects=an officer viewing their OWN member row is not offered Mark inactive or End membership (leaving the club is out of scope, #1806), and Remove stays hidden;
+	// fails_when=the self check is false or constant, or compares the wrong ids (the member's userId equals the viewer's authUser.id here);
+	// no_claim=the server's last-admin refusal.
+	it("hides Mark inactive and End membership on the viewer's own active row", async () => {
+		await renderRoute({ status: "active", userId: "viewer-user" });
+		expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Mark inactive" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+	});
+
+	// protects=the viewer's own INACTIVE row offers nothing main did not (no Reactivate, no End);
+	// fails_when=the self check is false or constant, or the own-row gate is dropped from the status button;
+	// no_claim=reactivation of someone else.
+	it("offers nothing to change status on the viewer's own inactive row", async () => {
+		await renderRoute({ status: "inactive", userId: "viewer-user" });
+		expect(screen.queryByRole("button", { name: "Reactivate" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
+	});
+
+	// protects=the viewer's own FORMER row keeps Reactivate, as main offered it;
+	// fails_when=the own-row gate hides Reactivate for a former row, or End appears;
+	// no_claim=reactivation behaviour.
+	it("keeps Reactivate, not End, on the viewer's own former row", async () => {
+		await renderRoute({ status: "former", userId: "viewer-user" });
+		expect(screen.getByRole("button", { name: "Reactivate" })).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "End membership" })).toBeNull();
 	});
 

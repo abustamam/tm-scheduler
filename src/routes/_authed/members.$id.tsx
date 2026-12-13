@@ -396,7 +396,11 @@ function MemberDetail() {
 						<Link to="/next">Assign a role</Link>
 					</Button>
 					{clubId && viewerIsAdmin ? (
-						<MemberActions member={member} clubId={clubId} />
+						<MemberActions
+							member={member}
+							clubId={clubId}
+							isSelf={member.userId === authUser.id}
+						/>
 					) : null}
 				</div>
 			</div>
@@ -946,9 +950,11 @@ type ProfileMember = {
 function MemberActions({
 	member,
 	clubId,
+	isSelf,
 }: {
 	member: ProfileMember;
 	clubId: string;
+	isSelf: boolean;
 }) {
 	const router = useRouter();
 	const navigate = useNavigate();
@@ -1107,7 +1113,10 @@ function MemberActions({
 			<Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
 				Edit
 			</Button>
-			{!isLinkedAccount || isFormer ? (
+			{/* A membership belongs to the club; the account stays the person's
+			    (ADR-0029, ADR-0030). Not on the viewer's own row: that is leaving
+			    the club (out of scope, #1806); only Reactivate of a former row stays. */}
+			{!isSelf || isFormer ? (
 				<Button
 					ref={reactivateRef}
 					variant="outline"
@@ -1118,9 +1127,7 @@ function MemberActions({
 					{isActive ? "Mark inactive" : "Reactivate"}
 				</Button>
 			) : null}
-			{/* The same linked-account rule as Mark inactive (#1326): a member with a
-			    sign-in account is not taken off the roster from here. */}
-			{!isFormer && !isLinkedAccount ? (
+			{!isFormer && !isSelf ? (
 				<Button
 					variant="outline"
 					size="sm"
@@ -1331,6 +1338,9 @@ function MemberActions({
 							They leave the roster and their upcoming roles are released. Any
 							office they hold is closed and any admin access they have ends.
 							Reactivating them restores neither. Their history stays.
+							{isLinkedAccount
+								? " They keep their GavelUp account and can still sign in."
+								: null}
 						</DialogDescription>
 					</DialogHeader>
 					{endError ? (
