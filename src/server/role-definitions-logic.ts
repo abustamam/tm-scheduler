@@ -407,25 +407,59 @@ export type UpdateRoleInput = z.infer<typeof updateRoleSchema>;
  *  discard an admin's in-progress toggle (or vice versa) under last-write-wins,
  *  and so this function doesn't need to read-before-write to detect a flip. */
 export async function applyRoleDefinitionUpdate(input: UpdateRoleInput) {
-	const [updated] = await db
+	return updateRoleDefinitionRow(db, input.clubId, input.roleId, {
+		name: input.name,
+		category: input.category,
+		defaultCount: input.defaultCount,
+		isSpeakerRole: input.isSpeakerRole ?? false,
+		description: blankToNull(input.description),
+		...guideNotesPatch(input),
+	});
+}
+
+/** The connection a role-bank write runs on: the pool or a transaction. */
+type RoleBankConn =
+	| typeof db
+	| Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+
+/**
+ * The ONE write that edits a `role_definitions` row, scoped to its club. The
+ * app's whole-role edit (`applyRoleDefinitionUpdate`) and the connector's
+ * `set_default_speaker_count` (#1766, via `applyRoleDefaultCountSet`) both
+ * reach it, so there is no second role-update path to drift. Throws
+ * "Role not found." when the id is not this club's.
+ */
+async function updateRoleDefinitionRow(
+	conn: RoleBankConn,
+	clubId: string,
+	roleId: string,
+	set: Partial<typeof roleDefinitions.$inferInsert>,
+) {
+	const [updated] = await conn
 		.update(roleDefinitions)
-		.set({
-			name: input.name,
-			category: input.category,
-			defaultCount: input.defaultCount,
-			isSpeakerRole: input.isSpeakerRole ?? false,
-			description: blankToNull(input.description),
-			...guideNotesPatch(input),
-		})
+		.set(set)
 		.where(
-			and(
-				eq(roleDefinitions.id, input.roleId),
-				eq(roleDefinitions.clubId, input.clubId),
-			),
+			and(eq(roleDefinitions.id, roleId), eq(roleDefinitions.clubId, clubId)),
 		)
 		.returning({ id: roleDefinitions.id });
 	if (!updated) throw new Error("Role not found.");
 	return { ok: true as const };
+}
+
+/**
+ * Set ONLY a role's `defaultCount` (#1766), on the caller's connection so it can
+ * share a transaction with other writes. Same bound as the whole-role edit
+ * (`defaultCountField`); only FUTURE meetings read it.
+ */
+export async function applyRoleDefaultCountSet(
+	conn: RoleBankConn,
+	clubId: string,
+	roleId: string,
+	defaultCount: number,
+) {
+	return updateRoleDefinitionRow(conn, clubId, roleId, {
+		defaultCount: defaultCountField.parse(defaultCount),
+	});
 }
 
 export const setRoleEnabledSchema = z.object({

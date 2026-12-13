@@ -35,6 +35,7 @@ import {
 	members,
 	officerTerms,
 	people,
+	roleDefinitions,
 	roleSlots,
 } from "#/db/schema";
 import { utcToZonedWallTime } from "#/lib/datetime";
@@ -239,6 +240,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"set_awards",
 			"set_contact_preference",
 			"set_default_agenda_template",
+			"set_default_speaker_count",
 			"set_member_standing",
 			"set_my_attendance",
 			"set_my_contact_preference",
@@ -603,6 +605,24 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			})
 			.returning({ id: meetingTemplates.id });
 		const sweepTemplateId = sweepTemplate?.id as string;
+		// #1766. `set_default_speaker_count` finds the role bank's Speaker and
+		// Evaluator by key and answers VALIDATION without them.
+		await testDb.insert(roleDefinitions).values([
+			{
+				clubId: seed.clubId,
+				key: "speaker",
+				name: "Speaker",
+				category: "speaker",
+				isSpeakerRole: true,
+			},
+			{
+				clubId: seed.clubId,
+				key: "evaluator",
+				name: "Evaluator",
+				category: "evaluator",
+				isSpeakerRole: false,
+			},
+		]);
 
 		// Sweep every tool that can name a guest, on the raw response text rather
 		// than a parsed field: a leak through an unexpected key is exactly the
@@ -717,6 +737,12 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 				templateId: sweepTemplateId,
 			}),
 			toolsCall("adopt_standard_agenda", { clubId: seed.clubId }),
+			// #1766. A PREVIEW of the role-bank default counts; it names roles and
+			// counts, never a guest row. Needs `speaker`/`evaluator` bank roles.
+			toolsCall("set_default_speaker_count", {
+				clubId: seed.clubId,
+				speakers: 2,
+			}),
 			// #1057. LAST, after `assign_roles` has put the contact-bearing guest on
 			// a slot: the cancel's result carries a drafted notice that names every
 			// role holder, so this is the one tool in the sweep whose text is BUILT
