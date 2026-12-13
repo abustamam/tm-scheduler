@@ -52,11 +52,13 @@
  *
  * No guest-comments or Table Topics slides. Those are beats of the standard
  * run of show; a template that wants them declares them as beats and gets them
- * through the generic path below. The awards slide is the exception (the winners
- * reveal): the row whose detail carries `{awards}` projects it, gated by the
- * shared `awardsSlide`, and falls back to a plain beat when no category survives. Announcements are the one exception
- * — they are meeting-level text the club typed, not a beat, so they would
- * otherwise be silently dropped from a contest.
+ * through the generic path below.
+ *
+ * Two things are projected for a template anyway. The awards slide (the winners
+ * reveal) comes from the row whose detail carries `{awards}`, gated by the
+ * shared `awardsSlide`; with no category surviving the gate that row stays a
+ * plain beat. Announcements are meeting-level text the club typed, not a beat,
+ * so they would otherwise be silently dropped from a contest.
  */
 import {
 	type AgendaRow,
@@ -305,9 +307,7 @@ export function buildTemplateSlideDeck({
 			const { liveSlots } = openSpeechView(slots, "omit");
 			const awards = awardsSlide({
 				hasTableTopics: holder(slots, ROLE.tableTopicsMaster) != null,
-				hasEvaluators:
-					orderEvaluators(byRole(liveSlots, ROLE.evaluator), liveSlots).length >
-					0,
+				hasEvaluators: byRole(liveSlots, ROLE.evaluator).length > 0,
 				hasSpeakers: byRole(liveSlots, ROLE.speaker).length > 0,
 			});
 			if (awards) {

@@ -985,6 +985,13 @@ describe("the awards reveal slide on a templated deck", () => {
 			(s): s is Extract<Slide, { kind: "awards" }> => s.kind === "awards",
 		);
 
+	// A beat slide made from this row: the row's own label AND detail, since
+	// several rows share the Toastmaster's label.
+	const isBeatOf = (s: Slide, row: AgendaRow | undefined) =>
+		s.kind === "templateBeat" &&
+		s.label === row?.who &&
+		s.detail === (row?.detail.trim() || null);
+
 	it("marks the row whose raw detail carries {awards}", () => {
 		const { rows } = deckWith([toastmaster, ttMaster, speaker, evaluator]);
 		const marked = rows.filter((r) => r.awardsReveal);
@@ -992,8 +999,13 @@ describe("the awards reveal slide on a templated deck", () => {
 		expect(marked[0]?.detail).toContain("Awards ·");
 	});
 
-	it("projects one awards slide, in the row's place, with gated categories in order", () => {
-		const { deck } = deckWith([toastmaster, ttMaster, speaker, evaluator]);
+	it("projects one awards slide with gated categories in order", () => {
+		const { rows, deck } = deckWith([
+			toastmaster,
+			ttMaster,
+			speaker,
+			evaluator,
+		]);
 		const awards = awardsOf(deck);
 		expect(awards).toHaveLength(1);
 		expect(awards[0]?.categories).toEqual([
@@ -1001,11 +1013,54 @@ describe("the awards reveal slide on a templated deck", () => {
 			{ key: "best_evaluator", label: "Best Evaluator" },
 			{ key: "best_speaker", label: "Best Speaker" },
 		]);
-		expect(
-			deck.some(
-				(s) => s.kind === "templateBeat" && /^Awards/.test(s.detail ?? ""),
-			),
-		).toBe(false);
+		const marked = rows.find((r) => r.awardsReveal);
+		expect(deck.some((s) => isBeatOf(s, marked))).toBe(false);
+	});
+
+	it("puts the slide exactly where the marked row's beat would have been", () => {
+		const slots = [toastmaster, ttMaster, speaker, evaluator];
+		const { rows, deck } = deckWith(slots);
+		const marked = rows.find((r) => r.awardsReveal);
+		// The same rows with every category gated out: the marked row falls back
+		// to a plain beat, so its position is the reference for the awards slide.
+		const plain = buildTemplateSlideDeck({
+			meeting,
+			club,
+			rows,
+			slots: [toastmaster],
+		});
+		const at = plain.findIndex((s) => isBeatOf(s, marked));
+		expect(at).toBeGreaterThan(1);
+		expect(deck).toHaveLength(plain.length);
+		expect(deck[at]?.kind).toBe("awards");
+		expect(deck[at - 1]).toEqual(plain[at - 1]);
+		expect(deck[at + 1]).toEqual(plain[at + 1]);
+	});
+
+	it("projects exactly one awards slide when two rows are marked, at the first", () => {
+		const base = { who: "Closing", minutes: 1, marks: null, detail: "x" };
+		const rows: AgendaRow[] = [
+			{ ...base, who: "Before", roleKey: "a" },
+			{ ...base, who: "Awards one", roleKey: "b", awardsReveal: true },
+			{ ...base, who: "Between", roleKey: "c" },
+			{ ...base, who: "Awards two", roleKey: "d", awardsReveal: true },
+		];
+		const deck = buildTemplateSlideDeck({
+			meeting,
+			club,
+			rows,
+			slots: [toastmaster, ttMaster, speaker, evaluator],
+		});
+		expect(awardsOf(deck)).toHaveLength(1);
+		const shape = deck.map((s) =>
+			s.kind === "templateBeat" ? s.label : s.kind,
+		);
+		expect(shape.slice(1, 5)).toEqual([
+			"Before",
+			"awards",
+			"Between",
+			"Awards two",
+		]);
 	});
 
 	it("omits Best Table Topics when no Table Topics Master holds the role", () => {
@@ -1016,13 +1071,64 @@ describe("the awards reveal slide on a templated deck", () => {
 		]);
 	});
 
+	it("unlocks Best Evaluator on its own from an evaluator", () => {
+		const { deck } = deckWith([toastmaster, evaluator]);
+		expect(awardsOf(deck)[0]?.categories.map((c) => c.key)).toEqual([
+			"best_evaluator",
+		]);
+	});
+
+	it("unlocks Best Speaker on its own from a speaker", () => {
+		const { deck } = deckWith([toastmaster, speaker]);
+		expect(awardsOf(deck)[0]?.categories.map((c) => c.key)).toEqual([
+			"best_speaker",
+		]);
+	});
+
+	it("does not unlock Best Speaker from an open speech slot", () => {
+		const openSpeaker = slot("op", "Speaker", "speaker", {
+			category: "speaker",
+			isSpeakerRole: true,
+			assigneeName: null,
+		});
+		const { deck } = deckWith([toastmaster, ttMaster, openSpeaker]);
+		expect(awardsOf(deck)[0]?.categories.map((c) => c.key)).toEqual([
+			"best_table_topics",
+		]);
+	});
+
+	it("does not unlock Best Evaluator from an evaluator of an open speech slot", () => {
+		const openSpeaker = slot("op", "Speaker", "speaker", {
+			category: "speaker",
+			isSpeakerRole: true,
+			assigneeName: null,
+		});
+		const orphanEvaluator = slot("oe", "Evaluator", "evaluator", {
+			category: "evaluator",
+			evaluatesSlotId: "op",
+		});
+		const { deck } = deckWith([
+			toastmaster,
+			ttMaster,
+			speaker,
+			openSpeaker,
+			orphanEvaluator,
+		]);
+		expect(awardsOf(deck)[0]?.categories.map((c) => c.key)).toEqual([
+			"best_table_topics",
+			"best_speaker",
+		]);
+	});
+
 	it("falls back to the plain beat when every category is gated out", () => {
-		const { deck } = deckWith([toastmaster]);
+		const { rows, deck } = deckWith([toastmaster]);
 		expect(awardsOf(deck)).toHaveLength(0);
 		expect(
-			deck.some(
-				(s) =>
-					s.kind === "templateBeat" && (s.detail ?? "").startsWith("Awards"),
+			deck.some((s) =>
+				isBeatOf(
+					s,
+					rows.find((r) => r.awardsReveal),
+				),
 			),
 		).toBe(true);
 	});
