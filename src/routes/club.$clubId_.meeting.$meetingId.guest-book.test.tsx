@@ -151,6 +151,21 @@ describe("the per-meeting guest-book page (#1690)", () => {
 		);
 	});
 
+	it("open: the form tells the guest who sees what they enter", async () => {
+		// protects=the sentence a guest reads under the guest book form
+		// fails_when=the sentence is missing or the words "never shared" return
+		// no_claim=that the sentence is a complete privacy notice, or that any other page's wording is true
+		setup("2026-09-10T19:10:00Z");
+		await mount();
+		await screen.findByLabelText("Your name");
+		expect(
+			screen.getByText(
+				"The club's officers see what you enter, so they can welcome you back.",
+			),
+		).toBeTruthy();
+		expect(screen.queryByText(/never shared/i)).toBeNull();
+	});
+
 	it("ended: the note with the agenda and club page links", async () => {
 		// protects=AC9 (ended): never a dead end
 		// fails_when=either link is missing, or the form shows after the window
