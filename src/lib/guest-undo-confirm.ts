@@ -1,3 +1,5 @@
+import { formatMeetingDate } from "#/lib/format";
+
 /**
  * The confirm sentence for "Undo conversion" on a guest card (#1748). What the
  * undo does depends on whether the conversion created the membership or reused
@@ -34,4 +36,32 @@ export function undoConversionConfirmText(
 		`existing member, that member stays on the roster and keeps their ` +
 		`account. ${tail}`
 	);
+}
+
+/** The slice of `SlotLeftWithMember` the message reads (#1769). */
+export interface LeftWithMemberSlot {
+	roleName: string;
+	scheduledAt: Date | string;
+}
+
+/**
+ * One line per role the undo left with the member (#1769), in meeting-date
+ * order, dated in the club's zone. Empty when nothing stayed.
+ */
+export function undoLeftWithMemberLines(
+	guestName: string,
+	leftWithMember: readonly LeftWithMemberSlot[] | undefined,
+	timeZone: string,
+): string[] {
+	if (!leftWithMember || leftWithMember.length === 0) return [];
+	return [...leftWithMember]
+		.sort(
+			(a, b) =>
+				new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime(),
+		)
+		.map(
+			(slot) =>
+				`${slot.roleName} on ${formatMeetingDate(slot.scheduledAt, timeZone)} ` +
+				`stayed with ${guestName}, who changed it after the conversion.`,
+		);
 }

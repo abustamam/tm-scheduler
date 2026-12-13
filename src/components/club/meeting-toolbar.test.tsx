@@ -44,6 +44,8 @@ const BASE = {
 	canCancel: undefined as boolean | undefined,
 	canLineupBlast: undefined as boolean | undefined,
 	onLineupBlast: undefined as (() => void) | undefined,
+	canMeetingRecap: undefined as boolean | undefined,
+	onMeetingRecap: undefined as (() => void) | undefined,
 	busyAction: undefined as LifecycleAction | null | undefined,
 	canEditMeta: undefined as boolean | undefined,
 	onEditMeta: undefined as (() => void) | undefined,
@@ -291,6 +293,52 @@ describe("MeetingToolbar (#541 D2)", () => {
 		).toEqual(["Lineup blast"]);
 		await userEvent.click(item(/lineup blast/i) as HTMLElement);
 		expect(onLineupBlast).toHaveBeenCalledTimes(1);
+	});
+
+	// protects=Meeting recap (#1760) shows in Manage only when the route hands canMeetingRecap, right after Lineup blast, and the item calls onMeetingRecap; fails_when=the item shows without the flag, is placed before Lineup blast, or its handler is not wired; no_claim=which viewers the route hands the flag to (the hook test and the route wiring guard), and the sheet's content
+	it("Meeting recap item: hidden by default, shown after Lineup blast, calls its handler", async () => {
+		await renderToolbar({ canManage: true, canLineupBlast: true });
+		await openManage();
+		expect(item(/meeting recap/i)).toBeNull();
+		cleanup();
+		const onMeetingRecap = vi.fn();
+		await renderToolbar({
+			canManage: true,
+			canLineupBlast: true,
+			canMeetingRecap: true,
+			onMeetingRecap,
+		});
+		await openManage();
+		const labels = screen
+			.getAllByRole("menuitem")
+			.map((el) => el.textContent?.trim());
+		expect(labels.indexOf("Meeting recap")).toBe(
+			labels.indexOf("Lineup blast") + 1,
+		);
+		await userEvent.click(item(/meeting recap/i) as HTMLElement);
+		expect(onMeetingRecap).toHaveBeenCalledTimes(1);
+	});
+
+	// protects=a Toastmaster-style viewer whose only right is the recap still gets the Manage trigger, with exactly that item; fails_when=showManage drops the canMeetingRecap term (an unreachable item); no_claim=the matrix below covers it across phases, this pins the single-item menu
+	it("Manage shows for the recap alone, with only that item", async () => {
+		await renderToolbar({ canManage: false, canMeetingRecap: true });
+		await openManage();
+		expect(
+			screen.getAllByRole("menuitem").map((el) => el.textContent?.trim()),
+		).toEqual(["Meeting recap"]);
+	});
+
+	// protects=the Toastmaster-only viewer (Lineup blast + recap, no other right) sees both items; fails_when=the recap replaces or hides Lineup blast; no_claim=the route's flag values
+	it("a viewer with both flags sees Lineup blast and Meeting recap", async () => {
+		await renderToolbar({
+			canManage: false,
+			canLineupBlast: true,
+			canMeetingRecap: true,
+		});
+		await openManage();
+		expect(
+			screen.getAllByRole("menuitem").map((el) => el.textContent?.trim()),
+		).toEqual(["Lineup blast", "Meeting recap"]);
 	});
 
 	it("locked meeting offers Reopen (officer) instead of Add role / Complete", async () => {
@@ -613,6 +661,10 @@ describe("MeetingToolbar (#541 D2)", () => {
 				hasIdentity: true,
 				editAgendaParams: SETUP_PARAMS,
 			},
+			"member with only Meeting recap (#1760)": {
+				hasIdentity: true,
+				canMeetingRecap: true,
+			},
 			"member without": { hasIdentity: true },
 			anonymous: {},
 		};
@@ -650,6 +702,7 @@ describe("MeetingToolbar (#541 D2)", () => {
 				(props.editAgendaParams ?? null) !== null;
 			const anyItem =
 				props.canLineupBlast === true ||
+				props.canMeetingRecap === true ||
 				setupItem ||
 				(officer && (props.cancelled !== true || props.locked === true));
 			await renderToolbar(props);

@@ -15,6 +15,7 @@ import {
 	Pencil,
 	Plus,
 	Presentation,
+	ScrollText,
 	Sparkles,
 } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
@@ -94,6 +95,11 @@ export type MeetingToolbarProps = {
 	canLineupBlast?: boolean;
 	/** Opens the route's lineup blast sheet; the draft happens there. */
 	onLineupBlast?: () => void;
+	/** The route's answer to "may this viewer draft the meeting recap" (#1760):
+	 *  true only on a completed meeting, for the lineup's audience. Closed default. */
+	canMeetingRecap?: boolean;
+	/** Opens the route's recap sheet; the draft happens there. */
+	onMeetingRecap?: () => void;
 	/**
 	 * The meeting-setup entries. Each flag is the route's `viewer.<flag>` AS
 	 * IS, and each dialog is the route's: this component renders the entry and
@@ -200,6 +206,8 @@ export function MeetingToolbar({
 	busyAction,
 	canLineupBlast = false,
 	onLineupBlast,
+	canMeetingRecap = false,
+	onMeetingRecap,
 	canEditMeta = false,
 	onEditMeta,
 	canEditWod = false,
@@ -243,7 +251,8 @@ export function MeetingToolbar({
 	// a term here, and `showSetup` is a term of `showManage`.
 	const showSetup =
 		canEditMeta || canEditWod || canChangeType || editAgendaParams !== null;
-	const showManage = canEdit || canLineupBlast || showReopen || showSetup;
+	const showManage =
+		canEdit || canLineupBlast || canMeetingRecap || showReopen || showSetup;
 	// The trigger spins only for a write that lives in this menu. Restore is the
 	// cancelled banner's button, so it never makes Manage busy; an absent
 	// `busyAction` keeps the old rule (every busy control spins), as `spins` does.
@@ -370,7 +379,8 @@ export function MeetingToolbar({
 								</Link>
 							</DropdownMenuItem>
 						) : null}
-						{showSetup && (canEdit || canLineupBlast || showReopen) ? (
+						{showSetup &&
+						(canEdit || canLineupBlast || canMeetingRecap || showReopen) ? (
 							<DropdownMenuSeparator />
 						) : null}
 						{/* Promote (#931): admin only — `canManage` is the effective-admin
@@ -404,6 +414,12 @@ export function MeetingToolbar({
 							<DropdownMenuItem onSelect={() => onLineupBlast?.()}>
 								<ListChecks />
 								Lineup blast
+							</DropdownMenuItem>
+						) : null}
+						{canMeetingRecap ? (
+							<DropdownMenuItem onSelect={() => onMeetingRecap?.()}>
+								<ScrollText />
+								Meeting recap
 							</DropdownMenuItem>
 						) : null}
 						{canEdit && !locked && canComplete ? (

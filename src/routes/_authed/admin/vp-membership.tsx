@@ -66,7 +66,10 @@ import {
 	guestInviteValues,
 } from "#/lib/guest-invite-template";
 import { type BroughtCount, guestKindCaption } from "#/lib/guest-profile";
-import { undoConversionConfirmText } from "#/lib/guest-undo-confirm";
+import {
+	undoConversionConfirmText,
+	undoLeftWithMemberLines,
+} from "#/lib/guest-undo-confirm";
 import { mailtoHref } from "#/lib/mailto";
 import { navPageTitle } from "#/lib/page-title";
 import { greetingName } from "#/lib/person-name";
@@ -960,6 +963,7 @@ function GuestRow({
 					onConvert={onConvert}
 					otherAdminClubs={otherAdminClubs}
 					outsideFunnel={outsideFunnel}
+					timezone={timezone}
 				/>
 			</div>
 		</div>
@@ -1005,6 +1009,7 @@ function GuestRowActions({
 	onConvert,
 	otherAdminClubs,
 	outsideFunnel,
+	timezone,
 }: {
 	guest: PipelineGuestRow;
 	clubId: string;
@@ -1014,6 +1019,8 @@ function GuestRowActions({
 	otherAdminClubs: OtherAdminClub[];
 	/** A Visiting Toastmaster (#1608): no lane to move between; Joined… only. */
 	outsideFunnel: boolean;
+	/** The club's zone, for the dates in the undo message (#1769). */
+	timezone: string;
 }) {
 	const router = useRouter();
 	const [joinedOpen, setJoinedOpen] = useState(false);
@@ -1099,12 +1106,31 @@ function GuestRowActions({
 			const res = await undoGuestConversion({
 				data: { clubId, guestId: guest.id },
 			});
-			toast.success(
-				res.statusLeftAs
-					? `${guest.name} is a guest again. Their membership was left ` +
-							`standing as ${res.statusLeftAs}, and it keeps its roles.`
-					: `${guest.name} is a guest again.`,
+			const base = res.statusLeftAs
+				? `${guest.name} is a guest again. Their membership was left ` +
+					`standing as ${res.statusLeftAs}, and it keeps its roles.`
+				: `${guest.name} is a guest again.`;
+			const stayed = undoLeftWithMemberLines(
+				guest.name,
+				res.leftWithMember,
+				timezone,
 			);
+			if (stayed.length === 0) {
+				toast.success(base);
+			} else {
+				// A list the officer must act on stays up until dismissed.
+				toast.success(base, {
+					description: (
+						<ul className="list-disc pl-4">
+							{stayed.map((line) => (
+								<li key={line}>{line}</li>
+							))}
+						</ul>
+					),
+					duration: Number.POSITIVE_INFINITY,
+					closeButton: true,
+				});
+			}
 			await router.invalidate();
 		});
 	}
