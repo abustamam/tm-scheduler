@@ -13,8 +13,8 @@ export async function copyText(text: string, what: string) {
 }
 
 /** Copy as rich text where the browser supports it, so a paste into Gmail or
- *  Outlook keeps the red open-roles line;
- *  plain text otherwise. */
+ *  Outlook keeps the draft's formatting (the lineup blast's red open-roles
+ *  line, the recap's headings); plain text otherwise. */
 export async function copyRich(html: string, text: string, what: string) {
 	try {
 		if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {

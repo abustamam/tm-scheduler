@@ -84,13 +84,13 @@ describe("MeetingRecapSheet (#1760)", () => {
 		expect(box.readOnly).toBe(true);
 	});
 
-	// protects=Copy for WhatsApp writes exactly the builder's plain text; fails_when=it copies the html, the subject, or a re-built string; no_claim=what the builder says (its own tests); clipboard is a stub
-	it("Copy for WhatsApp writes exactly the text", async () => {
+	// protects=Copy as text writes exactly the builder's plain text; fails_when=it copies the html, the subject, or a re-built string; no_claim=what the builder says (its own tests); clipboard is a stub
+	it("Copy as text writes exactly the text", async () => {
 		const data = dataWith();
 		getMeetingRecap.mockResolvedValue(data);
 		renderSheet();
 		await userEvent.click(
-			await screen.findByRole("button", { name: /copy for whatsapp/i }),
+			await screen.findByRole("button", { name: /copy as text/i }),
 		);
 		expect(writeText).toHaveBeenCalledTimes(1);
 		expect(writeText).toHaveBeenCalledWith(buildMeetingRecap(data).text);

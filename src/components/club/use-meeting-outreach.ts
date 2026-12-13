@@ -164,11 +164,7 @@ export function useMeetingOutreach(args: {
 	// answer; the server's `mayDraftMeetingRecap` IS `mayDraftLineupBlast`), on
 	// a completed meeting only. The access query's `enabled` already covers a
 	// completed meeting, so no second query.
-	const canMeetingRecap =
-		completed &&
-		!cancelled &&
-		(effectiveCanManage ||
-			((!previewAsMember || isTmod) && lineupAccess?.allowed === true));
+	const canMeetingRecap = completed && canLineupBlast;
 
 	async function writeRung(
 		memberId: string,

@@ -102,7 +102,7 @@ export function MeetingRecapSheet({
 									size="sm"
 									onClick={() => copyText(recap.text, "Recap")}
 								>
-									<Copy className="size-4" aria-hidden /> Copy for WhatsApp
+									<Copy className="size-4" aria-hidden /> Copy as text
 								</Button>
 								<Button
 									type="button"
