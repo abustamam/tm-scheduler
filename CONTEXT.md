@@ -1150,8 +1150,7 @@ detail capture, `/me` commitments with release, admin meeting creation with slot
 seed data.
 
 **Out of scope (schema must not block, but build no logic):** swapping one held role for
-another (a **cover request** hands a role off; it is not a swap), role-rotation
-fairness, Pathways progress dashboards, calendar export. These are the later phases.
+another (a **cover request** hands a role off; it is not a swap).
 
 **Reminders were built and then removed.** Role-reminder emails (#271 / #272 / #274) were taken
 out in #902 under ADR-0028: **humans send every message**. GavelUp drafts and templates (the nudge

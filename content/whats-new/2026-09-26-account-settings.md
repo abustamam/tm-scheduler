@@ -6,4 +6,4 @@ public: false
 featureKey: account
 link: /account
 ---
-Reminder emails, and any apps you've connected to GavelUp, now live under **Account settings** in the menu.
+Your sign-in email, how you'd like to be contacted, and any apps you've connected to GavelUp now live under **Account settings** in the menu.

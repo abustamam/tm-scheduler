@@ -156,7 +156,7 @@ function MemberRoleList() {
 								Harbor City Speakers
 							</div>
 							<div className="mt-0.5 font-display font-semibold text-base">
-								Tuesday, 26 August
+								Tue, Aug 25
 							</div>
 							<div className="mt-1 text-xs text-muted-foreground">
 								Tap a role to take it. That's the whole thing.
