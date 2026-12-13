@@ -138,7 +138,7 @@ Turn the connector on in a chat (the tools icon), then just ask. Claude picks th
 | `edit_member` | Officers | preview, then apply | "Dana goes by Danny now." Corrects one member's name, goes-by name, email or phone; it says when an email cannot be changed (the person has signed in, or another club holds them) |
 | `set_member_standing` | Officers | preview, then apply | "Mark Sam inactive." Changes one member's status (active, inactive, former) and/or club role (admin, member). Going inactive or former releases their upcoming roles; neither deletes the person |
 | `merge_guests` | Officers | preview, then apply | "These two guest records are the same person — merge them." Folds one duplicate guest into another of the same club; the absorbed record is deleted. Irreversible |
-| `merge_members` | Officers (club admins only, in the app's own terms) | preview, then apply | "Merge the duplicate Dana Lee record into the real one." Folds one duplicate member into another of the same club; the absorbed record is deleted. Irreversible, and club admins only |
+| `merge_members` | Officers | preview, then apply | "Merge the duplicate Dana Lee record into the real one." Folds one duplicate member into another of the same club; the absorbed record is deleted. Irreversible |
 | `convert_guest` | Officers | preview, then apply | "Make our guest Sam a member." Turns one guest into a club member, or links the guest to an existing member; the guest's role slots move over and the guest is marked joined |
 | `set_my_speech_details` | Members | preview, then apply | "My speech on the 28th is called 'The Long Way Home'." Sets the title, Pathways project, length, introduction or slides link of the speech in a speaker slot you hold. Never another member's |
 
