@@ -10,14 +10,16 @@
  */
 import { z } from "zod";
 import { db } from "#/db";
+import { MAX_ROLE_REPEAT_SLOTS } from "#/lib/meeting-template-limits";
 import { MAX_SPEAKER_COUNT } from "#/lib/speaker-slot-limits";
 import {
 	applyDefaultCounts,
 	buildDefaultCountsPlan,
-	COUNT_BOUND_MESSAGE,
 	type DefaultCountsPlan,
+	EVALUATOR_COUNT_BOUND_MESSAGE,
 	NO_SPEAKER_EVALUATOR_ROLES_MESSAGE,
 	readDefaultCountState,
+	SPEAKER_COUNT_BOUND_MESSAGE,
 } from "#/server/default-speaker-count-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
@@ -30,21 +32,19 @@ import {
 
 export const SET_DEFAULT_SPEAKER_COUNT_TOOL = "set_default_speaker_count";
 
-const count = (what: string) =>
-	z
-		.number({ error: COUNT_BOUND_MESSAGE(what) })
-		.int(COUNT_BOUND_MESSAGE(what))
-		.min(0, COUNT_BOUND_MESSAGE(what))
-		.max(MAX_SPEAKER_COUNT, COUNT_BOUND_MESSAGE(what));
+const count = (max: number, message: string) =>
+	z.number({ error: message }).int(message).min(0, message).max(max, message);
 
 const inputSchema = {
 	clubId: z.string().uuid(),
-	speakers: count("speakers").describe(
+	speakers: count(MAX_SPEAKER_COUNT, SPEAKER_COUNT_BOUND_MESSAGE).describe(
 		`How many speaker slots each NEW meeting starts with (0 to ${MAX_SPEAKER_COUNT}).`,
 	),
-	evaluators: count("evaluators")
+	evaluators: count(MAX_ROLE_REPEAT_SLOTS, EVALUATOR_COUNT_BOUND_MESSAGE)
 		.optional()
-		.describe("Evaluator slots for new meetings. Defaults to `speakers`."),
+		.describe(
+			`Evaluator slots for new meetings (0 to ${MAX_ROLE_REPEAT_SLOTS}). Defaults to \`speakers\`.`,
+		),
 	planHash: planHashField,
 };
 
@@ -63,7 +63,12 @@ export const setDefaultSpeakerCountTool: McpToolDefinition = {
 			"Set the number of speaker and evaluator slots the club's NEW meetings " +
 			"start with: the role bank's Speaker and Evaluator defaults and, when " +
 			"the club has a default agenda, that agenda's Speaker and Evaluator " +
-			"declarations. `evaluators` defaults to `speakers`. This changes NEW " +
+			"declarations. `speakers` is 0 to " +
+			MAX_SPEAKER_COUNT +
+			"; `evaluators` is " +
+			"0 to " +
+			MAX_ROLE_REPEAT_SLOTS +
+			" and defaults to `speakers`. This changes NEW " +
 			"meetings only; meetings already scheduled keep their slots, so when " +
 			"asked for 'all future meetings' offer this AND edit_speaker_slots / " +
 			"edit_role_slots for the existing ones. Without planHash this writes " +

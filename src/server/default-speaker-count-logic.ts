@@ -25,6 +25,7 @@ import {
 } from "#/db/schema";
 import { DEFAULT_ROLE_COUNTS_CHANGE } from "#/lib/activity-format";
 import { CLUB_ARCHIVED_MESSAGE, isClubArchived } from "#/lib/club-archive";
+import { MAX_ROLE_REPEAT_SLOTS } from "#/lib/meeting-template-limits";
 import { MAX_SPEAKER_COUNT } from "#/lib/speaker-slot-limits";
 import { logActivity } from "./activity";
 import { TemplateChangedError } from "./club-agendas-logic";
@@ -70,9 +71,14 @@ export type DefaultCountsPlan = {
 		evaluator: { from: number; to: number } | null;
 		notes: string[];
 	};
+	/** Plain words on whether the club has a default agenda. */
+	defaultAgendaNote: string;
 	existingMeetings: string;
 	noop?: true;
 };
+
+export const NO_DEFAULT_AGENDA_NOTE =
+	"This club has no default agenda, so only the role bank's Speaker and Evaluator defaults are set.";
 
 export const EXISTING_MEETINGS_NOTE =
 	"Existing meetings are not changed. Use edit_speaker_slots (speakers and their paired evaluators) or edit_role_slots to change meetings already scheduled.";
@@ -191,13 +197,19 @@ export function buildDefaultCountsPlan(
 		evaluators,
 		roleBank,
 		defaultAgenda,
+		defaultAgendaNote: defaultAgenda
+			? `This club's default agenda is "${defaultAgenda.name}"; its Speaker and Evaluator declarations are set too.`
+			: NO_DEFAULT_AGENDA_NOTE,
 		existingMeetings: EXISTING_MEETINGS_NOTE,
 		...(unchanged ? { noop: true as const } : {}),
 	};
 }
 
-export const COUNT_BOUND_MESSAGE = (what: string) =>
-	`${what}: must be a whole number from 0 to ${MAX_SPEAKER_COUNT}.`;
+/** Speakers are bounded like the app's speaker slots. */
+export const SPEAKER_COUNT_BOUND_MESSAGE = `speakers: must be a whole number from 0 to ${MAX_SPEAKER_COUNT}.`;
+
+/** Evaluators use the bound a role's default count has everywhere else. */
+export const EVALUATOR_COUNT_BOUND_MESSAGE = `evaluators: must be a whole number from 0 to ${MAX_ROLE_REPEAT_SLOTS}.`;
 
 /**
  * Write the plan: the role bank's Speaker and Evaluator counts and, when the
@@ -274,12 +286,11 @@ export async function applyDefaultCounts(input: {
 			actorMemberId: input.actorMemberId,
 			// No activity action exists for a role-count change and this issue
 			// adds no migration; the default-agenda action is the closest, and
-			// `detail.kind` says what this row really is.
+			// `detail.change` says what this row really is.
 			action: "club_default_template_set",
 			targetType: "club",
 			targetId: clubId,
 			detail: {
-				kind: "default_role_counts",
 				// The feed reads only `detail.change` (`activity-feed-logic.ts`), so
 				// the formatter keys on this to word the row.
 				change: DEFAULT_ROLE_COUNTS_CHANGE,

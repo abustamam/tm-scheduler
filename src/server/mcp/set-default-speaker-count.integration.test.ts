@@ -16,6 +16,7 @@ import {
 	roleDefinitions,
 	roleSlots,
 } from "#/db/schema";
+import { MAX_ROLE_REPEAT_SLOTS } from "#/lib/meeting-template-limits";
 import { MAX_SPEAKER_COUNT } from "#/lib/speaker-slot-limits";
 import {
 	leanTemplate,
@@ -59,6 +60,7 @@ const { NOT_OFFICER_MESSAGE } = await import("#/server/mcp/authz-logic");
 type Change = { from: number; to: number } | null;
 type Plan = {
 	roleBank: { speaker: Change; evaluator: Change };
+	defaultAgendaNote: string;
 	defaultAgenda: null | {
 		name: string;
 		speaker: Change;
@@ -177,6 +179,7 @@ describe.skipIf(!hasTestDb)("set_default_speaker_count (#1766)", () => {
 		expect(p.plan.roleBank.speaker).toEqual({ from: 3, to: 2 });
 		expect(p.plan.roleBank.evaluator).toEqual({ from: 3, to: 2 });
 		expect(p.plan.defaultAgenda).toBeNull();
+		expect(p.plan.defaultAgendaNote).toContain("no default agenda");
 		expect(p.plan.existingMeetings).toContain("edit_speaker_slots");
 		expect(await bankCount("speaker")).toBe(3);
 		expect(await activityCount()).toBe(0);
@@ -242,24 +245,40 @@ describe.skipIf(!hasTestDb)("set_default_speaker_count (#1766)", () => {
 		expect(await declared(tpl, "evaluator")).toBe(2);
 	});
 
-	// protects=a count above MAX_SPEAKER_COUNT (or negative, or fractional) is refused naming the limit and nothing is written;
-	// fails_when=the bound is not enforced, or a refusal still writes;
+	// protects=a count above its limit (speakers MAX_SPEAKER_COUNT, evaluators MAX_ROLE_REPEAT_SLOTS), negative, or fractional is refused naming that field's limit and nothing is written;
+	// fails_when=a bound is not enforced, names the other field's limit, or a refusal still writes;
 	// no_claim=none.
 	it.each([
-		[{ speakers: MAX_SPEAKER_COUNT + 1 }],
-		[{ speakers: 2, evaluators: MAX_SPEAKER_COUNT + 1 }],
-		[{ speakers: -1 }],
-		[{ speakers: 1.5 }],
-	])("rejects %j with the limit in the message and writes nothing", async (input) => {
+		[{ speakers: MAX_SPEAKER_COUNT + 1 }, `0 to ${MAX_SPEAKER_COUNT}`],
+		[
+			{ speakers: 2, evaluators: MAX_ROLE_REPEAT_SLOTS + 1 },
+			`0 to ${MAX_ROLE_REPEAT_SLOTS}`,
+		],
+		[{ speakers: -1 }, `0 to ${MAX_SPEAKER_COUNT}`],
+		[{ speakers: 1.5 }, `0 to ${MAX_SPEAKER_COUNT}`],
+	])("rejects %j with the limit in the message and writes nothing", async (input, limit) => {
 		await expect(preview(input)).rejects.toMatchObject({
 			code: "VALIDATION",
-			message: expect.stringContaining(`0 to ${MAX_SPEAKER_COUNT}`),
+			message: expect.stringContaining(limit),
 		});
 		await expect(
 			call(adminToken, { ...input, planHash: "x" }),
 		).rejects.toMatchObject({ code: "VALIDATION" });
 		expect(await bankCount("speaker")).toBe(3);
 		expect(await activityCount()).toBe(0);
+	});
+
+	// protects=evaluators above MAX_SPEAKER_COUNT but within MAX_ROLE_REPEAT_SLOTS are accepted and applied to the role bank and the default template;
+	// fails_when=evaluators are capped at the speaker limit;
+	// no_claim=none.
+	it("accepts evaluators above the speaker limit, up to the role limit", async () => {
+		const tpl = await leanTemplate(club.clubId);
+		await setDefault(tpl);
+		const n = MAX_SPEAKER_COUNT + 1;
+		await apply({ speakers: 2, evaluators: n });
+		expect(await bankCount("evaluator")).toBe(n);
+		expect(await declared(tpl, "evaluator")).toBe(n);
+		expect(await bankCount("speaker")).toBe(2);
 	});
 
 	// protects=zero speakers is accepted, as the app's role editor accepts a default count of 0;
@@ -345,6 +364,43 @@ describe.skipIf(!hasTestDb)("set_default_speaker_count (#1766)", () => {
 		expect(rows).toHaveLength(1);
 	});
 
+	// protects=with a default agenda, an existing meeting's slots are identical before and after apply;
+	// fails_when=the template edit resyncs or deletes slots of existing meetings;
+	// no_claim=none.
+	it("default agenda: existing meetings' slots unchanged", async () => {
+		const tpl = await leanTemplate(club.clubId);
+		await setDefault(tpl);
+		const m = await newMeeting(club.clubId, 7);
+		const before = await slotCounts(m);
+		await apply({ speakers: 1 });
+		expect(await declared(tpl, "speaker")).toBe(1);
+		expect(await slotCounts(m)).toEqual(before);
+	});
+
+	// protects=a club whose default_template_id points at another club's template treats itself as having no default agenda and leaves that template alone;
+	// fails_when=the template is found by id alone (no club match);
+	// no_claim=none.
+	it("another club's template is never read or written", async () => {
+		const other = await standardClub();
+		try {
+			const foreign = await leanTemplate(other.clubId, { name: "Foreign" });
+			await setDefault(foreign);
+			const p = await preview({ speakers: 2 });
+			expect(p.plan.defaultAgenda).toBeNull();
+			expect(p.plan.defaultAgendaNote).toContain("no default agenda");
+			await call(adminToken, { speakers: 2, planHash: p.planHash });
+			expect(await declared(foreign, "speaker")).toBe(3);
+			expect(await declared(foreign, "evaluator")).toBe(3);
+			expect(await bankCount("speaker")).toBe(2);
+		} finally {
+			await testDb
+				.update(clubs)
+				.set({ defaultTemplateId: null })
+				.where(eq(clubs.id, club.clubId));
+			await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+		}
+	});
+
 	// protects=counts that already match: the preview says noop and apply writes and logs nothing;
 	// fails_when=a no-op apply writes or logs;
 	// no_claim=none.
@@ -415,7 +471,6 @@ describe.skipIf(!hasTestDb)("set_default_speaker_count (#1766)", () => {
 			actorMemberId: club.adminMemberId,
 			targetType: "club",
 			detail: expect.objectContaining({
-				kind: "default_role_counts",
 				change: "default_role_counts",
 				roleBankChanged: true,
 				templateChanged: true,
