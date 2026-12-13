@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { activityActionEnum } from "#/db/schema";
 import type { ActivityEntry } from "#/server/activity-feed";
 import {
+	DEFAULT_ROLE_COUNTS_CHANGE,
 	formatActivity,
 	GUEST_CONVERSION_UNDONE_CHANGE,
 } from "./activity-format";
@@ -504,5 +505,29 @@ describe("formatActivity", () => {
 			} as unknown as ActivityEntry;
 			expect(formatActivity(e).summary).not.toBe(action);
 		});
+	});
+});
+
+describe("club_default_template_set", () => {
+	const entry = (change: string | null) =>
+		({
+			...base,
+			targetType: "club",
+			action: "club_default_template_set",
+			actorName: "Faisal",
+			change,
+		}) as unknown as ActivityEntry;
+
+	it("words the connector's role-count write as counts, not as an agenda", () => {
+		const { summary } = formatActivity(entry(DEFAULT_ROLE_COUNTS_CHANGE));
+		expect(summary).toBe(
+			"set the default speaker and evaluator counts for new meetings",
+		);
+	});
+
+	it("keeps the default-agenda wording for a row without that change", () => {
+		expect(formatActivity(entry(null)).summary).toBe(
+			"set the club's default agenda",
+		);
 	});
 });

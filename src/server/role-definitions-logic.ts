@@ -428,6 +428,35 @@ export async function applyRoleDefinitionUpdate(input: UpdateRoleInput) {
 	return { ok: true as const };
 }
 
+/** The connection a role-bank write runs on: the pool or a transaction. */
+type RoleBankConn =
+	| typeof db
+	| Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+
+/**
+ * Set ONLY a role's `defaultCount` (#1766), on the caller's connection so it can
+ * share a transaction with other writes. Same bound as the whole-role edit
+ * (`defaultCountField`); only FUTURE meetings read it. It sets that one column
+ * and no other, so it can never write guide text (#933). Throws
+ * "Role not found." when the id is not this club's.
+ */
+export async function applyRoleDefaultCountSet(
+	conn: RoleBankConn,
+	clubId: string,
+	roleId: string,
+	defaultCount: number,
+) {
+	const [updated] = await conn
+		.update(roleDefinitions)
+		.set({ defaultCount: defaultCountField.parse(defaultCount) })
+		.where(
+			and(eq(roleDefinitions.id, roleId), eq(roleDefinitions.clubId, clubId)),
+		)
+		.returning({ id: roleDefinitions.id });
+	if (!updated) throw new Error("Role not found.");
+	return { ok: true as const };
+}
+
 export const setRoleEnabledSchema = z.object({
 	clubId: z.string().uuid(),
 	roleId: z.string().uuid(),

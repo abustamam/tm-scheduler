@@ -380,6 +380,10 @@ const MEETING_WRITERS: Record<string, Entry> = {
 		class: "exempt",
 		reason: CLUB_LEVEL_TEMPLATE,
 	},
+	"src/server/default-speaker-count-logic.ts#applyDefaultCounts": {
+		class: "exempt",
+		reason: `${CLUB_LEVEL_TEMPLATE} It edits the Speaker and Evaluator declarations of the club's default template only (\`meeting_templates.meeting_id is null\`, #1766); a meeting already built from it keeps its own slots.`,
+	},
 	"src/server/club-agendas-logic.ts#deleteClubTemplate": {
 		class: "exempt",
 		reason: CLUB_LEVEL_TEMPLATE,

@@ -108,6 +108,7 @@ describe("MCP tool annotations", () => {
 			"set_attendance",
 			"set_awards",
 			"set_contact_preference",
+			"set_default_speaker_count",
 			"set_my_attendance",
 			"set_my_contact_preference",
 			"set_my_speech_details",

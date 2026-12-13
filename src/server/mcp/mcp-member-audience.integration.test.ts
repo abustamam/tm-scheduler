@@ -21,7 +21,9 @@ import {
 	meetings,
 	meetingTemplates,
 	members,
+	roleDefinitions,
 } from "#/db/schema";
+import { ROLE_TEMPLATE } from "#/lib/role-template";
 import {
 	cleanup,
 	hasTestDb,
@@ -136,6 +138,7 @@ function officerInputs(
 		duplicate_agenda_template: { clubId: s.clubId, templateId: randomUUID() },
 		delete_agenda_template: { clubId: s.clubId, templateId: randomUUID() },
 		set_default_agenda_template: { clubId: s.clubId, templateId: null },
+		set_default_speaker_count: { clubId: s.clubId, speakers: 2 },
 		adopt_standard_agenda: { clubId: s.clubId },
 		save_agenda_as_template: {
 			meetingId: s.meetingId,
@@ -203,7 +206,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(36);
+		expect(OFFICER_TOOLS).toHaveLength(37);
 	});
 
 	it.each(
@@ -268,6 +271,17 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		// restore needs a cancelled meeting for the control call to succeed.
 		if (name === "restore_meeting") {
 			await call("cancel_meeting", adminToken, { meetingId: s.meetingId });
+		}
+		// The seeded club's one role has no Speaker or Evaluator key, which the
+		// tool refuses by design; give the officer control call something to set.
+		if (name === "set_default_speaker_count") {
+			await testDb
+				.insert(roleDefinitions)
+				.values(
+					ROLE_TEMPLATE.filter(
+						(r) => r.key === "speaker" || r.key === "evaluator",
+					).map((r) => ({ ...r, clubId: s.clubId })),
+				);
 		}
 		const control = await outcome(call(name, adminToken, input));
 		// get_import_report on a club with no import answers NOT_FOUND from

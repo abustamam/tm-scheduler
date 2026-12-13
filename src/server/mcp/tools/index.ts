@@ -58,6 +58,7 @@ import { setAttendanceTool } from "./set-attendance";
 import { setAwardsTool } from "./set-awards";
 import { setContactPreferenceTool } from "./set-contact-preference";
 import { setDefaultAgendaTemplateTool } from "./set-default-agenda-template";
+import { setDefaultSpeakerCountTool } from "./set-default-speaker-count";
 import { setMemberStandingTool } from "./set-member-standing";
 import { setMyAttendanceTool } from "./set-my-attendance";
 import { setMyContactPreferenceTool } from "./set-my-contact-preference";
@@ -99,6 +100,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	duplicateAgendaTemplateTool,
 	deleteAgendaTemplateTool,
 	setDefaultAgendaTemplateTool,
+	setDefaultSpeakerCountTool,
 	adoptStandardAgendaTool,
 	editMeetingTool,
 	editRoleSlotsTool,

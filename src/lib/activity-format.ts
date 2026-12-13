@@ -17,6 +17,11 @@ export const MEMBERSHIP_ENDED_CHANGE = "membership_ended";
  *  formatter share the spelling. */
 export const GUEST_CONVERSION_UNDONE_CHANGE = "guest_conversion_undone";
 
+/** `detail.change` of the `club_default_template_set` row the connector's
+ * `set_default_speaker_count` writes (#1766). That action has no enum value of
+ * its own (it would need a migration), and the feed carries only `change`. */
+export const DEFAULT_ROLE_COUNTS_CHANGE = "default_role_counts";
+
 export interface FormattedActivity {
 	actor: string;
 	summary: string;
@@ -229,7 +234,10 @@ export function formatActivity(entry: ActivityEntry): FormattedActivity {
 		// #910 — the club's default agenda set, cleared, or adopted from the
 		// standard agenda. `detail` holds the template id and per-group counts.
 		case "club_default_template_set":
-			summary = "set the club's default agenda";
+			summary =
+				entry.change === DEFAULT_ROLE_COUNTS_CHANGE
+					? "set the default speaker and evaluator counts for new meetings"
+					: "set the club's default agenda";
 			break;
 		// The club data export (#915): someone took a copy of every member's and
 		// guest's contact details. Without this case the feed shows the raw enum.

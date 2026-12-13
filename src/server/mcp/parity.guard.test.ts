@@ -54,6 +54,8 @@ const UNROWED_TOOLS: Record<string, string> = {
 	list_venues: "read-only",
 	set_contact_preference:
 		"its app function (setMyPreferredContact) is a gap row: self-gated, the tool is officer-gated",
+	set_default_speaker_count:
+		"writes only the Speaker and Evaluator default_count (role bank and default agenda) through the role-row writer updateClubRole also uses; updateClubRole edits a whole role (name, category, guide notes), so its row stays a gap",
 	upsert_agendas:
 		"stages a plan only; the write is applyAgendaPendingPlan, a notOnConnector confirm-link row",
 	record_guest_book:
