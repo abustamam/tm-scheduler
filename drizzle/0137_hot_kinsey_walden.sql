@@ -1,0 +1,1 @@
+ALTER TABLE "table_topics_speakers" DROP COLUMN "topic";
