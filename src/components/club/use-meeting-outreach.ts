@@ -34,6 +34,8 @@ export function useMeetingOutreach(args: {
 	isTmod: boolean;
 	holdsRole: boolean;
 	cancelled: boolean;
+	/** The meeting is completed: the recap (#1760) exists only then. */
+	completed: boolean;
 	previewAsMember: boolean;
 	effectiveCanManage: boolean;
 	needsTmodPlan: boolean;
@@ -54,6 +56,7 @@ export function useMeetingOutreach(args: {
 		isTmod,
 		holdsRole,
 		cancelled,
+		completed,
 		previewAsMember,
 		effectiveCanManage,
 		needsTmodPlan,
@@ -121,6 +124,7 @@ export function useMeetingOutreach(args: {
 	// otherwise be the one write on this page guarded by nothing.
 	const [declineBusy, setDeclineBusy] = useState(false);
 	const [lineupOpen, setLineupOpen] = useState(false);
+	const [recapOpen, setRecapOpen] = useState(false);
 
 	// What the caller asserts about THEMSELVES, so the server can check it against
 	// the meeting's Toastmaster slot (#576). Sent only on the non-officer path:
@@ -152,6 +156,16 @@ export function useMeetingOutreach(args: {
 	// Never on a cancelled meeting (#1057): there is no lineup to blast, and the
 	// loader refuses the draft with `MEETING_CANCELLED_MESSAGE` anyway.
 	const canLineupBlast =
+		!cancelled &&
+		(effectiveCanManage ||
+			((!previewAsMember || isTmod) && lineupAccess?.allowed === true));
+
+	// Meeting recap (#1760): the lineup's audience (the same `lineupAccess`
+	// answer; the server's `mayDraftMeetingRecap` IS `mayDraftLineupBlast`), on
+	// a completed meeting only. The access query's `enabled` already covers a
+	// completed meeting, so no second query.
+	const canMeetingRecap =
+		completed &&
 		!cancelled &&
 		(effectiveCanManage ||
 			((!previewAsMember || isTmod) && lineupAccess?.allowed === true));
@@ -480,6 +494,9 @@ export function useMeetingOutreach(args: {
 		lineupOpen,
 		setLineupOpen,
 		canLineupBlast,
+		recapOpen,
+		setRecapOpen,
+		canMeetingRecap,
 		writeRung,
 		markAsked,
 		setMyStatus,
