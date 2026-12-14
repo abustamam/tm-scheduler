@@ -26,7 +26,11 @@ export function undoConversionConfirmText(
 		return (
 			`Undo ${guestName}'s conversion? It used an existing member, so that ` +
 			`member stays on the roster with their account. Only the roles the ` +
-			`conversion moved go back to the guest, who returns to Following up. ${tail}`
+			`conversion moved go back to the guest, who returns to Following up. ` +
+			`If the conversion had made them active again or changed their role, ` +
+			`a member without a sign-in account is put back as they were; one ` +
+			`with an account is not, and the undo is refused unless an admin has ` +
+			`changed them since. ${tail}`
 		);
 	}
 	return (
