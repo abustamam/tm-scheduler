@@ -27,6 +27,10 @@ that area (`commands.md` before a migration, a browser-backed test or a mutation
   wins over `.env.local`; otherwise the magic link points at another worktree's server);
   an `_authed` page needs a session, and with no email provider the magic link prints to the dev-server console. The per-wave post-deploy `/qa-only` stays; this
   is an earlier look.
+  Also load it at 1280px wide and LOOK at the screenshot at both 375 and 1280. The PR body answers,
+  per width: items in each row share one alignment; one link treatment per row; no phone-only sizing
+  above `sm`; status colors per `DESIGN.md`; nothing clipped or overlapping. The numbers do not
+  replace the look (#1717 passed them with a broken header).
 - A migration whose SQL changes data (`UPDATE`, `DELETE FROM`, `INSERT INTO`, `TRUNCATE`) needs a
   `## Prod check` section in the PR body: the read-only SQL to run after deploy and the result
   that means "as intended" (`docs/agents/data-and-deploy.md`).
