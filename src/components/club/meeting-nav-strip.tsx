@@ -76,9 +76,13 @@ export function MeetingNavStrip({
 								<span
 									role="img"
 									aria-label="has open roles"
+									title="Has open roles"
 									className={cn(
-										"size-1.5 rounded-full",
-										item.isCurrent ? "bg-primary-foreground" : "bg-primary",
+										"size-1.5 rounded-full bg-warning-strong",
+										// Amber on the teal fill is 2.4:1 light / 1.2:1 dark, so
+										// the active pill rings the dot in its own foreground
+										// colour (5.8:1 light, 7.8:1 dark against bg-primary).
+										item.isCurrent && "ring-2 ring-primary-foreground",
 									)}
 								/>
 							) : null}
