@@ -74,7 +74,7 @@ export const OFFICER_TASKS: Record<OfficerPosition, OfficerTask[]> = {
 		{ description: "The roles on the agenda.", to: "/admin/roles" },
 		{
 			description: "Keep Pathways progress current.",
-			to: "/admin/sync-tokens",
+			to: "/admin/pathways-sync",
 		},
 	],
 	vp_public_relations: [

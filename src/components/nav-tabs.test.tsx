@@ -58,3 +58,13 @@ describe.each([
 		});
 	}
 });
+
+// protects=Pathways sync tabs lead with the working paste page and name the tokens page for what it holds (#1786); fails_when=the order flips or a label reverts to "Base Camp extension"; no_claim=which tab is current
+describe("PATHWAYS_SYNC_TABS", () => {
+	it("is Paste manually, then Sync tokens", () => {
+		expect(PATHWAYS_SYNC_TABS.map((t) => [t.to, t.label])).toEqual([
+			["/admin/pathways-sync", "Paste manually"],
+			["/admin/sync-tokens", "Sync tokens"],
+		]);
+	});
+});
