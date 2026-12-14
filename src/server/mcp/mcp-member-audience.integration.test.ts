@@ -148,6 +148,7 @@ function officerInputs(
 		get_attendance: { meetingId: s.meetingId },
 		get_import_report: { clubId: s.clubId },
 		get_lineup_blast: { meetingId: s.meetingId },
+		get_meeting_recap: { meetingId: s.meetingId },
 		record_guest_book: {
 			clubId: s.clubId,
 			meetingDate: "2031-01-07",
@@ -206,7 +207,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(37);
+		expect(OFFICER_TOOLS).toHaveLength(38);
 	});
 
 	it.each(
@@ -259,13 +260,18 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		const memberToken = await tokenFor(s.memberUserId);
 
 		// complete needs a meeting whose date has arrived; reopen needs it completed.
-		if (name === "complete_meeting" || name === "reopen_meeting") {
+		if (
+			name === "complete_meeting" ||
+			name === "reopen_meeting" ||
+			name === "get_meeting_recap"
+		) {
 			await testDb
 				.update(meetings)
 				.set({ scheduledAt: new Date(Date.now() - 2 * 86_400_000) })
 				.where(eq(meetings.id, s.meetingId));
 		}
-		if (name === "reopen_meeting") {
+		// the recap is drafted only from a completed meeting
+		if (name === "reopen_meeting" || name === "get_meeting_recap") {
 			await call("complete_meeting", adminToken, { meetingId: s.meetingId });
 		}
 		// restore needs a cancelled meeting for the control call to succeed.

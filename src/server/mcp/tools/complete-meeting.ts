@@ -34,6 +34,8 @@ const inputSchema = { meetingId: z.string().uuid() };
 
 export const NOT_YET_MESSAGE = COMPLETE_NOT_YET_MESSAGE;
 export const ALREADY_COMPLETED_MESSAGE = "This meeting is already completed.";
+export const NEXT_STEP_MESSAGE =
+	"get_meeting_recap drafts the follow-up message to the club for an officer to copy and send.";
 
 export const completeMeetingTool: McpToolDefinition = {
 	name: "complete_meeting",
@@ -55,7 +57,8 @@ export const completeMeetingTool: McpToolDefinition = {
 			"reopen_meeting puts it back to scheduled, but the ballots it closed " +
 			"STAY CLOSED. " +
 			"Refused for a cancelled meeting, one already completed, or one " +
-			"whose date has not arrived.",
+			"whose date has not arrived. Afterwards, get_meeting_recap drafts the " +
+			"follow-up message for an officer to send.",
 		inputSchema,
 	},
 	handler: async (input, ctx) => {
@@ -107,6 +110,7 @@ export const completeMeetingTool: McpToolDefinition = {
 			clubId: club.clubId,
 			status: "completed" as const,
 			closedVotes: result.closedVotes,
+			nextStep: NEXT_STEP_MESSAGE,
 		};
 	},
 };

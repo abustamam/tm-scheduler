@@ -35,6 +35,7 @@ describe("MCP tool annotations", () => {
 			"get_attendance",
 			"get_import_report",
 			"get_lineup_blast",
+			"get_meeting_recap",
 			"get_my_feedback",
 			"get_my_schedule",
 			"list_agenda_templates",

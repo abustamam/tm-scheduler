@@ -220,6 +220,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"get_attendance",
 			"get_import_report",
 			"get_lineup_blast",
+			"get_meeting_recap",
 			"get_my_feedback",
 			"get_my_schedule",
 			"list_agenda_templates",
@@ -890,6 +891,10 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			// it back. Neither reads a guest row; both are in the sweep because it
 			// is derived.
 			toolsCall("complete_meeting", { meetingId: seed.meetingId }),
+			// #1761. Only answers for a COMPLETED meeting, so it sits between
+			// complete and reopen. The guest holds a slot and won an award in this
+			// meeting, so the recap renders them (first name only).
+			toolsCall("get_meeting_recap", { meetingId: seed.meetingId }),
 			toolsCall("reopen_meeting", { meetingId: seed.meetingId }),
 		];
 		const rawByTool = new Map<string, string>();
@@ -1014,6 +1019,17 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 				{ category: "best_table_topics", winner: null },
 			],
 		});
+
+		// The positive half for `get_meeting_recap` (#1761): it must have SUCCEEDED
+		// and rendered the guest, or the no-contact sweep above read an error.
+		expect(
+			isErrorByTool.get("get_meeting_recap"),
+			"get_meeting_recap must not be an error",
+		).toBe(false);
+		expect(
+			rawByTool.get("get_meeting_recap"),
+			"the recap must render the guest holding a role (first name)",
+		).toContain("Contactful");
 
 		// DERIVED completeness, the `mcp-authz.guard.test.ts` pattern: a
 		// hand-written list cannot fail for the case it exists to catch. #809
