@@ -68,6 +68,8 @@ export function buildInviteEmail(
 	url: string,
 	clubName?: string,
 ): MagicLinkEmail {
+	// The origin comes from the link the email already carries, never an env var.
+	const signinUrl = `${new URL(url).origin}/signin`;
 	const safeClub = clubName ? escapeHtml(clubName) : null;
 	const clubPhraseHtml = safeClub ? ` for <strong>${safeClub}</strong>` : "";
 	const clubPhraseText = clubName ? ` for ${clubName}` : "";
@@ -83,6 +85,8 @@ export function buildInviteEmail(
 		url,
 		"",
 		`This link expires in ${EXPIRY_MINUTES} minutes. If you weren't expecting this, you can safely ignore this email.`,
+		"",
+		`If it has expired, go to ${signinUrl} and enter this email address to get a new one.`,
 	].join("\n");
 
 	const html = `<!doctype html>
@@ -105,6 +109,9 @@ export function buildInviteEmail(
       </p>
       <p style="font-size:13px;line-height:1.5;color:#a1a1aa;margin:24px 0 0;">
         This link expires in ${EXPIRY_MINUTES} minutes. If you weren't expecting this, you can safely ignore this email.
+      </p>
+      <p style="font-size:13px;line-height:1.5;color:#a1a1aa;margin:12px 0 0;">
+        If it has expired, go to <a href="${signinUrl}" style="color:#3f3f46;">${signinUrl}</a> and enter this email address to get a new one.
       </p>
     </div>
   </body>
