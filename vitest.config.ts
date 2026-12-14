@@ -34,6 +34,8 @@ export default defineConfig({
 	},
 	test: {
 		environment: "node",
+		// Seeds Better Auth's oauth_resource row once, before workers race (#1762).
+		globalSetup: ["src/test/global-setup.ts"],
 		setupFiles: ["src/test/setup-env.ts"],
 		include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.{ts,tsx}"],
 		exclude: [

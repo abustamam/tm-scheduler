@@ -46,6 +46,7 @@ const UNROWED_TOOLS: Record<string, string> = {
 	get_agenda: "read-only",
 	get_attendance: "read-only",
 	get_lineup_blast: "read-only",
+	get_meeting_recap: "read-only",
 	get_import_report: "read-only",
 	get_my_feedback: "read-only",
 	get_my_schedule: "read-only",

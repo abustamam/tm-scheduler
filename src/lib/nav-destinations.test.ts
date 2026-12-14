@@ -119,10 +119,22 @@ describe("destinationFor", () => {
 
 	it("maps an alsoActiveOn sibling to its entry", () => {
 		expect(destinationFor("/admin/meetings/batch")?.key).toBe("new-meetings");
-		expect(destinationFor("/admin/pathways-sync")?.key).toBe("pathways-sync");
+		expect(destinationFor("/admin/sync-tokens")?.key).toBe("pathways-sync");
 		expect(navLabel("/admin/meetings/batch")).toBe("New meetings");
 		const batch = destinationFor("/admin/meetings/batch");
 		expect(batch && crumbOf(batch)).toBe("Setup · New meetings");
+	});
+
+	// protects=the Pathways sync menu entry opens the paste page, the one way in that works (#1786); fails_when=its `to` points at /admin/sync-tokens again; no_claim=what the page shows or that the route file exists
+	it("opens the Pathways sync entry on the paste page", () => {
+		const entry = NAV_DESTINATIONS.find((d) => d.key === "pathways-sync");
+		expect(entry?.to).toBe("/admin/pathways-sync");
+	});
+
+	// protects=both Pathways pages highlight the one entry; fails_when=either path stops resolving to pathways-sync; no_claim=tab order or labels
+	it("resolves both Pathways pages to the pathways-sync entry", () => {
+		expect(destinationFor("/admin/pathways-sync")?.key).toBe("pathways-sync");
+		expect(destinationFor("/admin/sync-tokens")?.key).toBe("pathways-sync");
 	});
 
 	it("honours exact, and lets the longest match win", () => {

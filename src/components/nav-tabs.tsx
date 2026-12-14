@@ -18,10 +18,13 @@ export const NEW_MEETINGS_TABS: readonly NavTab[] = [
 	{ to: "/admin/meetings/batch", label: "Several at once" },
 ];
 
-/** `/admin/sync-tokens` and `/admin/pathways-sync` — the Pathways sync entry. */
+/**
+ * `/admin/pathways-sync` then `/admin/sync-tokens` — the Pathways sync entry.
+ * Paste comes first: it is the one way in that works today (#1786).
+ */
 export const PATHWAYS_SYNC_TABS: readonly NavTab[] = [
-	{ to: "/admin/sync-tokens", label: "Base Camp extension" },
 	{ to: "/admin/pathways-sync", label: "Paste manually" },
+	{ to: "/admin/sync-tokens", label: "Sync tokens" },
 ];
 
 export function NavTabs({

@@ -50,8 +50,12 @@ vi.mock("#/server/meetings-logic", async (importOriginal) => {
 const { hashApiToken } = await import("#/server/api-tokens-logic");
 const { McpError } = await import("#/server/mcp/errors");
 
-const { completeMeetingTool, NOT_YET_MESSAGE, ALREADY_COMPLETED_MESSAGE } =
-	await import("#/server/mcp/tools/complete-meeting");
+const {
+	completeMeetingTool,
+	NOT_YET_MESSAGE,
+	ALREADY_COMPLETED_MESSAGE,
+	NEXT_STEP_MESSAGE,
+} = await import("#/server/mcp/tools/complete-meeting");
 const { reopenMeetingTool } = await import("#/server/mcp/tools/reopen-meeting");
 const { cancelMeetingTool } = await import("#/server/mcp/tools/cancel-meeting");
 
@@ -112,6 +116,21 @@ describe.skipIf(!hasTestDb)("complete_meeting / reopen_meeting (#1572)", () => {
 		await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
 	});
 
+	// protects=an agent that completes a meeting is told, in the result and the
+	// tool description, that get_meeting_recap drafts the follow-up;
+	// fails_when=nextStep is missing or names another tool, or the description
+	// stops mentioning the tool;
+	// no_claim=does not prove an agent acts on the pointer
+	it("points to get_meeting_recap in nextStep and the description", async () => {
+		await setDate(past());
+		const r = (await complete(adminToken)) as { nextStep: string };
+		expect(r.nextStep).toBe(NEXT_STEP_MESSAGE);
+		expect(r.nextStep).toContain("get_meeting_recap");
+		expect(completeMeetingTool.config.description).toContain(
+			"get_meeting_recap",
+		);
+	});
+
 	it("completes a past meeting, closes open ballots and reports the count", async () => {
 		await setDate(past());
 		await testDb
@@ -123,6 +142,7 @@ describe.skipIf(!hasTestDb)("complete_meeting / reopen_meeting (#1572)", () => {
 			clubId: seed.clubId,
 			status: "completed",
 			closedVotes: 1,
+			nextStep: NEXT_STEP_MESSAGE,
 		});
 		expect(await status()).toBe("completed");
 		const [v] = await testDb
@@ -162,6 +182,7 @@ describe.skipIf(!hasTestDb)("complete_meeting / reopen_meeting (#1572)", () => {
 			clubId: seed.clubId,
 			status: "completed",
 			closedVotes: 0,
+			nextStep: NEXT_STEP_MESSAGE,
 		});
 		const row = await testDb.query.meetings.findFirst({
 			where: eq(meetings.id, seed.meetingId),
