@@ -222,6 +222,10 @@ panels `xl` (14px). A nested element's radius is its parent's radius minus the g
 - Don't add a ninth equal-weight button; add it to a menu.
 - Don't use `transition-all`, or animate layout properties.
 - Don't add hex values or raw Tailwind palette colors (`amber-700`, `red-400`) in components.
+- Do hold single-line items in a metadata row on one alignment; a multi-line item (a venue) takes its own row.
+- Do style in-app text links teal (`text-primary`), semibold, underline on hover, with a leading icon; one treatment per row.
+- Do size 44px tap targets below `sm` only: pair `min-h-11` with `sm:min-h-0`.
+- Don't paint a status dot teal; it takes its status hue (open = amber), and teal stays navigation.
 
 ## Motion
 
@@ -256,3 +260,4 @@ panels `xl` (14px). A nested element's radius is its parent's radius minus the g
 | 2026-10-24 | Fraunces kept as display despite being a common choice | It is the shipped identity; constrained to upright 600 page titles |
 | 2026-10-24 | Background cut to one lagoon wash (R4) | The palm halo, bottom wash, `body::before` highlight and `body::after` grid overlay sat behind every Operate screen; the top-left wash alone keeps the identity |
 | 2026-10-29 | The second authored moment: milestones (600ms exception) | Toastmasters is about growth; first speech, 10th meeting and the last open role filled each get one beat of recognition, approved by the maintainer |
+| 2026-12-14 | Metadata rows, link style, tap-target scope and status dots written down | The meeting header shipped a two-line venue block in a row of single-line items, a permanent-underline Directions link beside a hover-underline one, a 44px phone target on desktop and a teal open-roles dot; the 375px-only UI gate could not see any of it |

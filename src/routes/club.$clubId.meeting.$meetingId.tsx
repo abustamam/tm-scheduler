@@ -1190,7 +1190,7 @@ function MeetingView() {
 				<h1 className="font-display text-3xl font-semibold tracking-[-0.02em]">
 					{heading.title}
 				</h1>
-				<div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+				<div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
 					<span className="flex items-center gap-1.5">
 						<CalendarDays className="size-4" aria-hidden />
 						{heading.detailDate ? `${heading.detailDate} · ` : null}
@@ -1214,6 +1214,12 @@ function MeetingView() {
 								: `Projected end ${formatMeetingTime(projectedEnd, timezone)} · ends ${-flex.deltaMinutes} min early`}
 						</span>
 					) : null}
+				</div>
+				{/* The venue is a two-line block (label, address, Directions), so it
+				    takes its own row beneath the single-line items above rather than
+				    sharing their line box (DESIGN.md "A metadata row"). The video
+				    link rides this row, top-aligned with the venue's first line. */}
+				<div className="flex flex-wrap items-start gap-x-4 gap-y-1 text-sm text-muted-foreground">
 					<VenuePlace
 						location={meeting.location}
 						address={meeting.address}
