@@ -159,6 +159,7 @@ describe.skipIf(!hasTestDb)("undo of a woken signed-in member (#1752)", () => {
 			.select({
 				assignedGuestId: roleSlots.assignedGuestId,
 				assignedMemberId: roleSlots.assignedMemberId,
+				status: roleSlots.status,
 			})
 			.from(roleSlots)
 			.where(eq(roleSlots.id, slotId));
@@ -217,6 +218,7 @@ describe.skipIf(!hasTestDb)("undo of a woken signed-in member (#1752)", () => {
 		expect(await slotRow(slotId)).toEqual({
 			assignedGuestId: null,
 			assignedMemberId: null,
+			status: "open",
 		});
 		expect(await speechOwner(speechId)).toEqual({
 			personId: null,
@@ -250,6 +252,7 @@ describe.skipIf(!hasTestDb)("undo of a woken signed-in member (#1752)", () => {
 		expect(await slotRow(slotId)).toEqual({
 			assignedGuestId: null,
 			assignedMemberId: null,
+			status: "open",
 		});
 		expect(await speechOwner(speechId)).toEqual({
 			personId: null,

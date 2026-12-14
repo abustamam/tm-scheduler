@@ -5363,20 +5363,25 @@ export async function applyUndoGuestConversion(
 			.from(people)
 			.where(eq(people.id, memberPersonId))
 			.limit(1);
-		// Only where the undo can change the membership: the delete (created) or the
-		// wake-up restore (reactivated / demoted), which the privilege suite pins as
-		// unreachable for anyone who signs in. A PURE reuse (an active member the
-		// convert only moved slots onto, #1748) writes nothing to the membership, so
-		// a sign-in account is no reason to refuse; it is the common case.
+		// Where the conversion made the membership (the undo may delete it) or woke
+		// or demoted a reused one (the undo may restore it). A PURE reuse (an
+		// active member the convert only moved slots onto, #1748) writes nothing to
+		// the membership, so a sign-in account is no reason to refuse; it is the
+		// common case. This is a property of the RECORD, not of what the undo ends
+		// up writing: it stays truthy for a woken member later marked former, where
+		// the undo writes nothing to the membership (`not_active`). Only the
+		// account refusal below narrows it by `leftBecause`.
 		// `demotedFrom` is defensive: convert records it only together with
 		// `reactivatedFrom`, so dropping that arm alone changes no reachable case
 		// and no test can tell.
 		const touchesMembership =
 			record.createdMembership || record.reactivatedFrom || record.demotedFrom;
-		// Whether the undo restores a woken or demoted reuse. It does not where it
-		// leaves the membership alone (`not_active`, `changed_since`), so the account
-		// is no reason to refuse there (#1752). `other_guest` also writes nothing,
-		// but is kept refusing for a signed-in member (maintainer decision, #1838).
+		// Whether a signed-in member is still refused for a woken or demoted reuse.
+		// False where the undo leaves the membership alone for a reason an admin
+		// caused (`not_active`, `changed_since`), so the account is no reason to
+		// refuse there (#1752). It is TRUE for `other_guest` even though no restore
+		// runs there (that branch writes nothing either): kept so a signed-in
+		// member is still refused (maintainer decision, #1838).
 		const restoresReusedMembership =
 			(record.reactivatedFrom || record.demotedFrom) &&
 			leftBecause !== "not_active" &&

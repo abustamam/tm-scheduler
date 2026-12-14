@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The "Undo conversion" confirm names what the undo does for THIS card (#1748):
-// a created membership is removed, a reused member stays with their account.
+// a created membership is removed, a reused membership is not deleted.
 // The wording lives in `#/lib/guest-undo-confirm`; this pins that the card
 // passes its own `conversionCreatedMembership` into it. Harness as in
 // vp-membership.test.tsx.
@@ -105,13 +105,14 @@ async function confirmTextFor(
 describe("Undo conversion confirm text (#1748)", () => {
 	it("says the created membership is removed", async () => {
 		expect(await confirmTextFor(true)).toContain(
-			"removes the membership it created",
+			"removes the membership the conversion created",
 		);
 	});
 
-	it("says a reused member stays on the roster, without claiming an account", async () => {
+	it("says a reused membership is not deleted, without claiming an account or roster stay", async () => {
 		const t = await confirmTextFor(false);
-		expect(t).toContain("the member stays on the roster");
+		expect(t).toContain("the membership is not deleted");
+		expect(t).not.toContain("stays on the roster");
 		expect(t).not.toContain("with their account");
 		expect(t).not.toContain("removes the membership");
 	});
