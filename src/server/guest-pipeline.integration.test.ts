@@ -85,6 +85,7 @@ const {
 	applySetGuestStage,
 	applyUndoGuestConversion,
 	applyUnlinkGuestFromMember,
+	previewUnlinkGuestFromMember,
 	applyUpdateGuest,
 	captureGuestVisit,
 	GUEST_BOOK_MAX_NEW_PER_WINDOW,
@@ -4004,6 +4005,69 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 				});
 				expect(res.slotIds).toEqual([kept]);
 				expect((await lastUnlinkDetail())?.slotIds).toEqual([kept]);
+			});
+
+			it("the preview names the same slots and speeches the unlink then moves (#1741)", async () => {
+				// protects=the MCP unlink plan and the unlink read ONE record by ONE rule
+				// fails_when=the preview stops requiring the member to hold a slot, or
+				//   stops leaving a speech whose slot stays with the member
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Ice Breaker" })
+					.returning({ id: speeches.id });
+				// The speech is the guest's again once the link reowns it; attach it to
+				// the slot that is about to stay with a second member.
+				const second = await memberRow("Preview Second Holder");
+				await testDb
+					.update(roleSlots)
+					.set({ assignedMemberId: second })
+					.where(eq(roleSlots.id, changed));
+				// Re-record: a fresh link carries this speech.
+				await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				const memberId = await memberRow("Preview Linked");
+				await testDb
+					.update(roleSlots)
+					.set({ assignedGuestId: guestId, assignedMemberId: null })
+					.where(eq(roleSlots.id, changed));
+				await applyLinkGuestToMember({
+					clubId: seed.clubId,
+					guestId,
+					memberId,
+					actorMemberId: seed.adminMemberId,
+				});
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: sp!.id, assignedMemberId: second })
+					.where(eq(roleSlots.id, changed));
+
+				const pv = await previewUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+				});
+				expect(pv.ok).toBe(true);
+				if (!pv.ok) return;
+				expect(pv.slotsReturned.map((x) => x.slotId)).toEqual([kept]);
+				expect(pv.slotsLeftAlone.map((x) => x.slotId)).toEqual([changed]);
+				expect(pv.speechIds).toEqual([]);
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual(
+					pv.slotsReturned.map((x) => x.slotId).sort(),
+				);
+				const [after] = await testDb
+					.select({ guestId: speeches.guestId })
+					.from(speeches)
+					.where(eq(speeches.id, sp!.id));
+				expect(after?.guestId).toBeNull();
 			});
 
 			it("a slot emptied since the link stays open", async () => {

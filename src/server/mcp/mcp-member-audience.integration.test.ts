@@ -176,6 +176,7 @@ function officerInputs(
 			absorbGuestId: guestIds.absorb,
 		},
 		convert_guest: { clubId: s.clubId, guestId: guestIds.convert },
+		unlink_guest: { clubId: s.clubId, guestId: guestIds.convert },
 		merge_members: {
 			clubId: s.clubId,
 			keepMemberId: memberIds.keep,
@@ -207,7 +208,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(38);
+		expect(OFFICER_TOOLS).toHaveLength(39);
 	});
 
 	it.each(

@@ -142,6 +142,7 @@ Turn the connector on in a chat (the tools icon), then just ask. Claude picks th
 | `merge_guests` | Officers | preview, then apply | "These two guest records are the same person — merge them." Folds one duplicate guest into another of the same club; the absorbed record is deleted. Irreversible |
 | `merge_members` | Officers | preview, then apply | "Merge the duplicate Dana Lee record into the real one." Folds one duplicate member into another of the same club; the absorbed record is deleted. Irreversible |
 | `convert_guest` | Officers | preview, then apply | "Make our guest Sam a member." Turns one guest into a club member, or links the guest to an existing member; the guest's role slots move over and the guest is marked joined |
+| `unlink_guest` | Officers | preview, then apply | "Undo that link, Sam isn't that member." Reverses a guest-to-member link: the slots and speeches the link moved go back to the guest, the guest returns to Following up, the member stays a member |
 | `set_my_speech_details` | Members | preview, then apply | "My speech on the 28th is called 'The Long Way Home'." Sets the title, Pathways project, length, introduction or slides link of the speech in a speaker slot you hold. Never another member's |
 
 **Know which tools write, and how:**

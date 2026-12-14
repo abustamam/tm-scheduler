@@ -19,6 +19,7 @@ import {
 	min,
 	ne,
 	notExists,
+	notInArray,
 	or,
 	type SQL,
 	sql,
@@ -3443,6 +3444,80 @@ export interface UnlinkGuestInput {
 	clubId: string;
 	guestId: string;
 	actorMemberId: string | null;
+	/**
+	 * Runs inside the locked transaction, after the link record is read and
+	 * before anything is written. A throw aborts the unlink with nothing written.
+	 * The MCP tool (#1741) re-checks its approved plan here, so a change between
+	 * its hash check and these locks cannot be applied. Omitted by the web caller.
+	 */
+	beforeWrite?: (tx: DbOrTx) => Promise<void>;
+}
+
+/** The link record's detail, parsed once for the unlink and its preview. */
+function parseLinkDetail(detail: unknown): {
+	slotIds: string[];
+	speechIds: string[];
+	email: string | null;
+	phone: string | null;
+} {
+	const d = detail as {
+		slotIds?: unknown;
+		speechIds?: unknown;
+		guestContact?: { email?: unknown; phone?: unknown };
+	} | null;
+	const strings = (v: unknown): string[] =>
+		Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+	return {
+		slotIds: strings(d?.slotIds),
+		speechIds: strings(d?.speechIds),
+		email:
+			typeof d?.guestContact?.email === "string" ? d.guestContact.email : null,
+		phone:
+			typeof d?.guestContact?.phone === "string" ? d.guestContact.phone : null,
+	};
+}
+
+/**
+ * The recorded slots the linked membership STILL holds (#1747): the ONE
+ * predicate the unlink's UPDATE and its preview's SELECT both use.
+ */
+function returnableSlotsWhere(slotIds: string[], membershipId: string) {
+	return and(
+		inArray(roleSlots.id, slotIds),
+		eq(roleSlots.assignedMemberId, membershipId),
+	);
+}
+
+/**
+ * The most recent link record for this guest at this membership: the
+ * `member_merge` row `applyLinkGuestToMember` wrote. Ordered newest-first and
+ * tie-broken on id for the same reason `findGuestByContact` is: a bare
+ * `limit(1)` over two rows written in the same transaction is a Postgres coin
+ * flip. `targetId` must be the membership the guest currently points at:
+ * without it, a guest that was linked, unlinked, and later CONVERTED for real
+ * would replay the stale link, restoring slots to a guest whose real membership
+ * stays behind. Shared by the unlink and its preview, so the two read ONE record.
+ */
+async function findLinkRecord(
+	tx: DbOrTx,
+	clubId: string,
+	guestId: string,
+	membershipId: string,
+) {
+	const [entry] = await tx
+		.select({ detail: activityLog.detail })
+		.from(activityLog)
+		.where(
+			and(
+				eq(activityLog.clubId, clubId),
+				eq(activityLog.action, "member_merge"),
+				sql`${activityLog.detail}->>'fromGuestId' = ${guestId}`,
+				eq(activityLog.targetId, membershipId),
+			),
+		)
+		.orderBy(desc(activityLog.createdAt), desc(activityLog.id))
+		.limit(1);
+	return entry;
 }
 
 /**
@@ -3513,36 +3588,21 @@ export async function applyUnlinkGuestFromMember(
 			throw new Error(RECORD_CHANGED_MESSAGE);
 		}
 
-		// The most recent link for this guest. Ordered newest-first and tie-broken
-		// on id for the same reason `findGuestByContact` is: a bare `limit(1)` over
-		// two rows written in the same transaction is a Postgres coin flip.
-		const [entry] = await tx
-			.select({ detail: activityLog.detail })
-			.from(activityLog)
-			.where(
-				and(
-					eq(activityLog.clubId, input.clubId),
-					eq(activityLog.action, "member_merge"),
-					sql`${activityLog.detail}->>'fromGuestId' = ${input.guestId}`,
-					// The record must point at the membership the guest currently
-					// points at. Without this, a guest that was linked, unlinked, and
-					// later CONVERTED for real would replay the stale link — restoring
-					// slots to a guest whose real membership stays behind.
-					eq(activityLog.targetId, guest.convertedMembershipId),
-				),
-			)
-			.orderBy(desc(activityLog.createdAt), desc(activityLog.id))
-			.limit(1);
+		const entry = await findLinkRecord(
+			tx,
+			input.clubId,
+			input.guestId,
+			guest.convertedMembershipId,
+		);
 
 		// No record means the pointer was set by something other than a link —
 		// a real `applyConvertGuestToMember`, which also created a Person and a
 		// membership. Undoing THAT is #618 and is not this function's job, so
 		// refuse rather than half-reverse it.
-		const recorded = (entry?.detail as { slotIds?: unknown } | null)?.slotIds;
-		const slotIds = Array.isArray(recorded)
-			? recorded.filter((s): s is string => typeof s === "string")
-			: [];
 		if (!entry) throw new Error(UNLINK_NOT_LINKED_MESSAGE);
+		const link = parseLinkDetail(entry.detail);
+		const slotIds = link.slotIds;
+		await input.beforeWrite?.(tx);
 
 		// Only a recorded slot the linked membership STILL holds goes back, as
 		// `applyUndoGuestConversion` does for its own: one reassigned to another
@@ -3555,12 +3615,7 @@ export async function applyUnlinkGuestFromMember(
 			const moved = await tx
 				.update(roleSlots)
 				.set({ assignedMemberId: null, assignedGuestId: input.guestId })
-				.where(
-					and(
-						inArray(roleSlots.id, slotIds),
-						eq(roleSlots.assignedMemberId, guest.convertedMembershipId),
-					),
-				)
+				.where(returnableSlotsWhere(slotIds, guest.convertedMembershipId))
 				.returning({ id: roleSlots.id });
 			movedSlotIds = moved.map((m) => m.id);
 			// The guest holds these slots again: an open cover request on one is covered
@@ -3571,8 +3626,6 @@ export async function applyUnlinkGuestFromMember(
 			}
 		}
 
-		const recordedSpeeches = (entry.detail as { speechIds?: unknown } | null)
-			?.speechIds;
 		// The pointer matched `peek` under the row lock above, so `peekMember` is
 		// the Person the link handed the speeches to.
 		if (peekMember) {
@@ -3580,9 +3633,7 @@ export async function applyUnlinkGuestFromMember(
 				tx,
 				input.guestId,
 				peekMember.personId,
-				Array.isArray(recordedSpeeches)
-					? recordedSpeeches.filter((s): s is string => typeof s === "string")
-					: [],
+				link.speechIds,
 			);
 		}
 
@@ -3601,23 +3652,16 @@ export async function applyUnlinkGuestFromMember(
 		// Person looking untouched (`separateGuestFromMemberPerson`).
 		// The contact the guest had BEFORE the link, recorded by it, goes back onto
 		// the Person minted here (#1125).
-		const recordedContact = (
-			entry.detail as { guestContact?: { email?: unknown; phone?: unknown } }
-		).guestContact;
 		await clearRecordedGuestContact(tx, input.clubId, input.guestId);
 		// The recorded address goes back as the club's unconfirmed note on the guest
 		// row, never onto the fresh Person (#1157): an unlink does not vouch for an
 		// address, so an officer re-confirms it at convert or Edit guest. Fill-only
 		// (a note already on the row stays). The phone is not a sign-in key and
 		// stays on the Person.
-		const recordedEmail =
-			typeof recordedContact?.email === "string" ? recordedContact.email : null;
+		const recordedEmail = link.email;
 		await separateGuestFromMemberPerson(tx, input.guestId, {
 			email: null,
-			phone:
-				typeof recordedContact?.phone === "string"
-					? recordedContact.phone
-					: null,
+			phone: link.phone,
 		});
 		if (recordedEmail) {
 			await tx
@@ -3643,6 +3687,154 @@ export async function applyUnlinkGuestFromMember(
 	});
 }
 
+export interface UnlinkSlotLine {
+	slotId: string;
+	meetingId: string;
+	scheduledAt: Date;
+	roleName: string;
+}
+
+export type UnlinkPreviewBlock =
+	| "GUEST_NOT_IN_CLUB"
+	| "NOT_LINKED"
+	| "CONVERTED_FOR_REAL";
+
+export type UnlinkPreview =
+	| { ok: false; code: UnlinkPreviewBlock; message: string }
+	| {
+			ok: true;
+			guestName: string;
+			member: { id: string; name: string };
+			/** Recorded slots the member still holds: these go back to the guest. */
+			slotsReturned: UnlinkSlotLine[];
+			/** Recorded slots the member no longer holds: left where they are. */
+			slotsLeftAlone: UnlinkSlotLine[];
+			/** Speeches the unlink hands back to the guest. */
+			speechIds: string[];
+			/** The link recorded an address and the guest's note is empty: it returns as an unconfirmed note. */
+			restoresEmailNote: boolean;
+	  };
+
+export const UNLINK_CONVERTED_FOR_REAL_MESSAGE =
+	"This guest was converted to a member, not linked to one. Undo the conversion instead.";
+
+/**
+ * What `applyUnlinkGuestFromMember` would do to this guest right now, read-only
+ * (#1741). It reads the same link record (`findLinkRecord`) and applies the same
+ * rules the unlink does: a recorded slot goes back only while the linked
+ * membership still holds it (#1747), and a recorded speech only while the
+ * membership's Person owns it and no slot but a returned one carries it
+ * (`restoreGuestSpeeches`). Takes no lock: the unlink re-reads under its own, and
+ * the MCP tool's plan hash catches a change between preview and apply.
+ */
+export async function previewUnlinkGuestFromMember(
+	input: { clubId: string; guestId: string },
+	tx: DbOrTx = db,
+): Promise<UnlinkPreview> {
+	const [guest] = await tx
+		.select()
+		.from(guests)
+		.where(and(eq(guests.id, input.guestId), eq(guests.clubId, input.clubId)))
+		.limit(1);
+	if (!guest) {
+		return {
+			ok: false,
+			code: "GUEST_NOT_IN_CLUB",
+			message: "That guest is not in this club.",
+		};
+	}
+	const notLinked = {
+		ok: false as const,
+		code: "NOT_LINKED" as const,
+		message: UNLINK_NOT_LINKED_MESSAGE,
+	};
+	if (!guest.convertedMembershipId) return notLinked;
+	const entry = await findLinkRecord(
+		tx,
+		input.clubId,
+		input.guestId,
+		guest.convertedMembershipId,
+	);
+	if (!entry) {
+		// A pointer with no link record: a real convert (stage joined) set it.
+		if (guest.stage === "joined") {
+			return {
+				ok: false,
+				code: "CONVERTED_FOR_REAL",
+				message: UNLINK_CONVERTED_FOR_REAL_MESSAGE,
+			};
+		}
+		return notLinked;
+	}
+	const [member] = await tx
+		.select({ id: members.id, name: members.name, personId: members.personId })
+		.from(members)
+		.where(eq(members.id, guest.convertedMembershipId))
+		.limit(1);
+	if (!member) return notLinked;
+
+	const link = parseLinkDetail(entry.detail);
+
+	const slotsReturned: UnlinkSlotLine[] = [];
+	const slotsLeftAlone: UnlinkSlotLine[] = [];
+	if (link.slotIds.length > 0) {
+		const rows = await tx
+			.select({
+				id: roleSlots.id,
+				meetingId: roleSlots.meetingId,
+				scheduledAt: meetings.scheduledAt,
+				roleName: roleDefinitions.name,
+				// The writer's own predicate, evaluated per row.
+				returns: sql<boolean>`(${returnableSlotsWhere(link.slotIds, guest.convertedMembershipId)})`,
+			})
+			.from(roleSlots)
+			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+			.innerJoin(
+				roleDefinitions,
+				eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+			)
+			.where(inArray(roleSlots.id, link.slotIds))
+			.orderBy(asc(meetings.scheduledAt), asc(roleSlots.id));
+		for (const r of rows) {
+			(r.returns ? slotsReturned : slotsLeftAlone).push({
+				slotId: r.id,
+				meetingId: r.meetingId,
+				scheduledAt: r.scheduledAt,
+				roleName: r.roleName,
+			});
+		}
+	}
+
+	let speechIds: string[] = [];
+	if (link.speechIds.length > 0) {
+		const rows = await tx
+			.select({ id: speeches.id })
+			.from(speeches)
+			.where(
+				restorableSpeechesWhere(
+					tx,
+					input.guestId,
+					member.personId,
+					link.speechIds,
+					slotsReturned.map((s) => s.slotId),
+				),
+			)
+			.orderBy(asc(speeches.id));
+		speechIds = rows.map((r) => r.id);
+	}
+
+	return {
+		ok: true,
+		guestName: guest.name,
+		member: { id: member.id, name: member.name },
+		slotsReturned,
+		slotsLeftAlone,
+		speechIds,
+		// The unlink fills the note only while it is empty.
+		restoresEmailNote: link.email !== null && guest.bookEmail === null,
+	};
+}
+
 /**
  * Hand every speech the guest owns to `personId` and return their ids (#1523).
  * `speeches_single_owner` holds: person set, guest cleared in the one write.
@@ -3658,6 +3850,40 @@ async function reownGuestSpeeches(
 		.where(eq(speeches.guestId, guestId))
 		.returning({ id: speeches.id });
 	return moved.map((m) => m.id);
+}
+
+/**
+ * Which recorded speeches an unlink hands back: ONE predicate for the writer
+ * (`restoreGuestSpeeches`) and the preview. `returnedSlotIds` are slots the
+ * unlink is about to give the guest, which the preview has not yet written; the
+ * writer has, so it passes none.
+ */
+function restorableSpeechesWhere(
+	tx: DbOrTx,
+	guestId: string,
+	ownerPersonId: string,
+	ids: string[],
+	returnedSlotIds: string[] = [],
+) {
+	return and(
+		inArray(speeches.id, ids),
+		eq(speeches.personId, ownerPersonId),
+		notExists(
+			tx
+				.select({ one: sql`1` })
+				.from(roleSlots)
+				.where(
+					and(
+						eq(roleSlots.speechId, speeches.id),
+						notInArray(roleSlots.id, returnedSlotIds),
+						or(
+							isNull(roleSlots.assignedGuestId),
+							ne(roleSlots.assignedGuestId, guestId),
+						),
+					),
+				),
+		),
+	);
 }
 
 /**
@@ -3681,26 +3907,7 @@ async function restoreGuestSpeeches(
 	await tx
 		.update(speeches)
 		.set({ personId: null, guestId })
-		.where(
-			and(
-				inArray(speeches.id, ids),
-				eq(speeches.personId, ownerPersonId),
-				notExists(
-					tx
-						.select({ one: sql`1` })
-						.from(roleSlots)
-						.where(
-							and(
-								eq(roleSlots.speechId, speeches.id),
-								or(
-									isNull(roleSlots.assignedGuestId),
-									ne(roleSlots.assignedGuestId, guestId),
-								),
-							),
-						),
-				),
-			),
-		);
+		.where(restorableSpeechesWhere(tx, guestId, ownerPersonId, ids));
 }
 
 /**
