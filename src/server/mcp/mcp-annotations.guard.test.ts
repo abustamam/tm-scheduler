@@ -87,6 +87,7 @@ describe("MCP tool annotations", () => {
 			"set_my_attendance",
 			"set_my_contact_preference",
 			"set_my_speech_details",
+			"unlink_guest",
 			"update_meeting_schedule",
 		]);
 	});

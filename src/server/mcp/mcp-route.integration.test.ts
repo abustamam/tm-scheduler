@@ -246,6 +246,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"set_my_attendance",
 			"set_my_contact_preference",
 			"set_my_speech_details",
+			"unlink_guest",
 			"update_meeting_schedule",
 			"upsert_agendas",
 			"whoami",
@@ -867,6 +868,12 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 				absorbMemberId: mergeAbsorb!.id,
 			}),
 			toolsCall("convert_guest", {
+				clubId: seed.clubId,
+				guestId: dupe!.id,
+			}),
+			// #1741. A preview only: this guest is not linked, so the plan is one
+			// blocking item and names no contact detail.
+			toolsCall("unlink_guest", {
 				clubId: seed.clubId,
 				guestId: dupe!.id,
 			}),
