@@ -173,21 +173,45 @@ export function useWakeLock(active: boolean): void {
 			release();
 			return;
 		}
-		nav.wakeLock
-			.request("screen")
-			.then((lock) => {
-				// The request is async, so `active` may already have gone false — and
-				// on a fast pause it does. Without this the lock is acquired AFTER the
-				// cleanup ran and is never released.
-				if (cancelled) {
-					lock.release().catch(() => {});
-					return;
-				}
-				sentinel.current = lock;
-			})
-			.catch(() => {});
+		const wakeLock = nav.wakeLock;
+		// At most one request in flight: a visible event that lands while one is
+		// pending would otherwise take a second lock and orphan the first.
+		let pending = false;
+		const acquire = () => {
+			if (pending) return;
+			pending = true;
+			wakeLock
+				.request("screen")
+				.then((lock) => {
+					pending = false;
+					// The request is async, so `active` may already have gone false — and
+					// on a fast pause it does. Without this the lock is acquired AFTER the
+					// cleanup ran and is never released.
+					if (cancelled) {
+						lock.release().catch(() => {});
+						return;
+					}
+					sentinel.current = lock;
+				})
+				.catch(() => {
+					pending = false;
+				});
+		};
+		// The browser drops a screen lock when the page is hidden and does not
+		// give it back, and `active` does not change, so this effect would not run
+		// again: ask for it on every return to visible (#1784). The old sentinel is
+		// released first (a no-op if the browser already dropped it) so a lock that
+		// is somehow still held is not orphaned.
+		const onVisibility = () => {
+			if (document.visibilityState !== "visible") return;
+			release();
+			acquire();
+		};
+		document.addEventListener("visibilitychange", onVisibility);
+		acquire();
 		return () => {
 			cancelled = true;
+			document.removeEventListener("visibilitychange", onVisibility);
 			release();
 		};
 	}, [active]);

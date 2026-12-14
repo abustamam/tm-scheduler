@@ -498,6 +498,114 @@ describe("the wake lock", () => {
 		expect(screen.getByText("0:03")).toBeTruthy();
 	});
 
+	function setVisibility(state: "visible" | "hidden") {
+		Object.defineProperty(document, "visibilityState", {
+			configurable: true,
+			get: () => state,
+		});
+		document.dispatchEvent(new Event("visibilitychange"));
+	}
+
+	afterEach(() => {
+		Reflect.deleteProperty(document, "visibilityState");
+	});
+
+	it("is taken again when the page comes back to visible", async () => {
+		// protects=a Timer who switches apps mid-speech keeps the screen awake; fails_when=the visibilitychange listener is removed; no_claim=a real phone's screen stays on (jsdom has no wake lock)
+		const { request } = stubWakeLock();
+		await mount([row()]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("hidden"));
+		expect(request).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("visible"));
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	it("takes no lock on a visible event while the clock is idle or paused", async () => {
+		// protects=an idle or paused clock does not hold the screen awake; fails_when=the listener is added regardless of active; no_claim=the lock is released on pause (own test above)
+		const { request } = stubWakeLock();
+		await mount([row()]);
+		await act(async () => setVisibility("hidden"));
+		await act(async () => setVisibility("visible"));
+		expect(request).not.toHaveBeenCalled();
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Pause" }));
+		await act(async () => {});
+		request.mockClear();
+		await act(async () => setVisibility("hidden"));
+		await act(async () => setVisibility("visible"));
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it("takes no lock on a visible event after the clock stops, and releases the last one", async () => {
+		// protects=a stopped clock does not re-lock the screen; fails_when=the listener is not removed on cleanup; no_claim=none beyond jsdom
+		const { request, release } = stubWakeLock();
+		await mount([row()]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		expect(release).toHaveBeenCalled();
+		request.mockClear();
+		await act(async () => setVisibility("visible"));
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it("takes no lock on a visible event after unmount", async () => {
+		// protects=an unmounted Timer leaves no listener behind; fails_when=cleanup does not remove the listener; no_claim=none beyond jsdom
+		const { request } = stubWakeLock();
+		await mount([row()]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {});
+		cleanup();
+		await act(async () => {});
+		request.mockClear();
+		await act(async () => setVisibility("visible"));
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it("throws nothing on a visible event with no wakeLock API", async () => {
+		// protects=Safari without the API still gets a stopwatch; fails_when=the listener dereferences navigator.wakeLock unguarded; no_claim=none beyond jsdom
+		vi.stubGlobal("navigator", { ...navigator, wakeLock: undefined });
+		await mount([row()]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {});
+		expect(() => setVisibility("visible")).not.toThrow();
+	});
+
+	it("makes one request for two visible events before the first resolves, and releases every granted lock", async () => {
+		// protects=no orphaned lock from a double visible event; fails_when=the pending guard is removed; no_claim=none beyond jsdom
+		type Lock = { release: () => Promise<void> };
+		const releases: ReturnType<typeof vi.fn>[] = [];
+		const resolvers: Array<() => void> = [];
+		const request = vi.fn(() => {
+			const release = vi.fn(async () => {});
+			releases.push(release);
+			if (releases.length === 2) {
+				return new Promise<Lock>((res) => {
+					resolvers.push(() => res({ release }));
+				});
+			}
+			return Promise.resolve<Lock>({ release });
+		});
+		vi.stubGlobal("navigator", { ...navigator, wakeLock: { request } });
+		await mount([row()]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await act(async () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("visible"));
+		await act(async () => setVisibility("visible"));
+		expect(request).toHaveBeenCalledTimes(2);
+		await act(async () => resolvers[0]());
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		expect(releases).toHaveLength(2);
+		for (const r of releases) expect(r).toHaveBeenCalled();
+	});
+
 	it("survives a wakeLock request that rejects", async () => {
 		// A denied lock (a hidden tab, a policy) must be silent and non-fatal.
 		vi.stubGlobal("navigator", {
