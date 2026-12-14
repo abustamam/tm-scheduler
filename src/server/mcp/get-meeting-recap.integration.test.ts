@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	apiTokens,
 	guests,
+	meetingAttendance,
 	meetingAwards,
 	meetings,
 	members,
@@ -146,7 +147,24 @@ describe.skipIf(!hasTestDb)("get_meeting_recap (#1761)", () => {
 				status: "active",
 			})
 			.returning({ id: members.id });
-		const [tmDef, spDef] = await testDb
+		const benPerson = await seedPerson({ name: "Ben Lee" });
+		const calPerson = await seedPerson({ name: "Cal Ross" });
+		const [ben, cal] = await testDb
+			.insert(members)
+			.values(
+				[
+					[benPerson, "Ben Lee"],
+					[calPerson, "Cal Ross"],
+				].map(([personId, name]) => ({
+					clubId: seed.clubId,
+					personId: personId ?? "",
+					name: name ?? "",
+					clubRole: "member" as const,
+					status: "active" as const,
+				})),
+			)
+			.returning({ id: members.id });
+		const [tmDef, spDef, evDef] = await testDb
 			.insert(roleDefinitions)
 			.values([
 				{
@@ -162,8 +180,18 @@ describe.skipIf(!hasTestDb)("get_meeting_recap (#1761)", () => {
 					isSpeakerRole: true,
 					sortOrder: 2,
 				},
+				{
+					clubId: seed.clubId,
+					name: "Evaluator",
+					category: "evaluator",
+					sortOrder: 3,
+				},
 			])
 			.returning({ id: roleDefinitions.id });
+		const [calSpeech] = await testDb
+			.insert(speeches)
+			.values({ personId: calPerson, title: "Second Wind" })
+			.returning({ id: speeches.id });
 		const [speech] = await testDb
 			.insert(speeches)
 			.values({
@@ -188,6 +216,33 @@ describe.skipIf(!hasTestDb)("get_meeting_recap (#1761)", () => {
 				assignedGuestId: ivy,
 				speechId: speech?.id,
 			},
+			{
+				meetingId: seed.meetingId,
+				roleDefinitionId: spDef?.id ?? "",
+				status: "confirmed",
+				assignedMemberId: cal?.id,
+				speechId: calSpeech?.id,
+			},
+			{
+				meetingId: seed.meetingId,
+				roleDefinitionId: evDef?.id ?? "",
+				status: "confirmed",
+				assignedMemberId: ben?.id,
+			},
+		]);
+		// Roll: three members and two guests present, so the attendance line and
+		// its guest welcome render at non-zero counts.
+		await testDb.insert(meetingAttendance).values([
+			...[ana, ben, cal].map((m) => ({
+				meetingId: seed.meetingId,
+				memberId: m?.id,
+				status: "present" as const,
+			})),
+			...[fay, ivy].map((g) => ({
+				meetingId: seed.meetingId,
+				guestId: g,
+				status: "present" as const,
+			})),
 		]);
 		await testDb.insert(tableTopicsSpeakers).values([
 			{ meetingId: seed.meetingId, guestId: fay, sortOrder: 1 },
@@ -235,6 +290,12 @@ describe.skipIf(!hasTestDb)("get_meeting_recap (#1761)", () => {
 		expect(r.html).toBe(expected.html);
 		expect(r.text).toContain("Ana Diaz");
 		expect(r.text).toContain("Finding My Voice");
+		expect(r.text).toContain("Second Wind");
+		expect(r.text).toContain("Ben Lee");
+		// Seeded: 3 members and 2 guests present.
+		expect(r.text).toContain(
+			"3 members and 2 guests attended — welcome to our guests!",
+		);
 	});
 
 	// protects=an unfinished meeting says to complete it and a cancelled one is
@@ -275,6 +336,8 @@ describe.skipIf(!hasTestDb)("get_meeting_recap (#1761)", () => {
 		await seedEverySection();
 		const r = await call(adminToken);
 		expect(r.text).toContain("Fay");
+		// Ivy is the guest speaker: proves the surname check is about a rendered guest.
+		expect(r.text).toContain("Ivy");
 		for (const leaked of ["Gomez", "Zedwick", "secret.example", "+1555111"]) {
 			expect(r.text).not.toContain(leaked);
 			expect(r.html).not.toContain(leaked);
