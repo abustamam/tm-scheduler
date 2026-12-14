@@ -61,6 +61,7 @@ export const Route = createFileRoute("/signin")({
 // A courtesy delay on "Send it again", not a control: the server's limiter
 // (5 per 60 s on /sign-in/magic-link, `src/lib/auth.ts`) is what enforces.
 const RESEND_DELAY_SECONDS = 30;
+const GENERIC_ERROR = "Something went wrong. Please try again.";
 
 function SignIn() {
 	const search = Route.useSearch();
@@ -111,11 +112,17 @@ function SignIn() {
 		setAttempt((n) => n + 1);
 		// Escaped for Better Auth's double decode, or a signed OAuth query
 		// arrives with its `%2B`s turned into spaces (`#/lib/magic-link-callback`).
-		const { error } = await authClient.signIn.magicLink({
-			email,
-			callbackURL: magicLinkCallbackURL(redirect),
-		});
-		return error;
+		// The auth client reports HTTP errors as a value but lets a network
+		// failure throw; both become `{ message }` so a caller's cleanup runs.
+		try {
+			const { error } = await authClient.signIn.magicLink({
+				email,
+				callbackURL: magicLinkCallbackURL(redirect),
+			});
+			return error;
+		} catch {
+			return { message: GENERIC_ERROR };
+		}
 	}
 
 	async function onSubmit(e: React.FormEvent) {
@@ -127,7 +134,7 @@ function SignIn() {
 		if (id !== requestId.current) return;
 		if (error) {
 			setStatus("error");
-			setError(error.message ?? "Something went wrong. Please try again.");
+			setError(error.message ?? GENERIC_ERROR);
 			return;
 		}
 		setStatus("sent");
@@ -143,9 +150,7 @@ function SignIn() {
 		if (id !== requestId.current) return;
 		setResending(false);
 		if (error) {
-			setResendError(
-				error.message ?? "Something went wrong. Please try again.",
-			);
+			setResendError(error.message ?? GENERIC_ERROR);
 			return;
 		}
 		setResendNote("Sent again.");
@@ -211,7 +216,7 @@ function SignIn() {
 							<Button
 								type="button"
 								variant="outline"
-								className="min-h-11 w-full"
+								className="min-h-11 w-full tabular-nums"
 								disabled={resending || retryIn > 0}
 								onClick={onResend}
 							>
