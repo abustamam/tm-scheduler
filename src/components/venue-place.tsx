@@ -40,10 +40,10 @@ export function VenuePlace({
 						href={map}
 						target="_blank"
 						rel="noopener noreferrer"
-						className="inline-flex min-h-11 items-center gap-1 font-semibold text-primary underline underline-offset-2"
+						className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
 					>
+						<ExternalLink className="size-4" aria-hidden />
 						Directions
-						<ExternalLink className="size-3" aria-hidden />
 					</a>
 				) : null}
 			</div>
