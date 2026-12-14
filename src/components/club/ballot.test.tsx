@@ -931,4 +931,137 @@ describe("Ballot", () => {
 			expect(submitVote).toHaveBeenCalledTimes(1);
 		});
 	});
+
+	// #1783: one request in flight per category. `submitVote` is mocked, so none
+	// of this proves the server's ordering; it proves the phone never has two
+	// requests for one category out at once.
+	describe("one vote request at a time per category (#1783)", () => {
+		type Deferred = {
+			resolve: (v: unknown) => void;
+			reject: (e: unknown) => void;
+		};
+		/** Each call to `submitVote` gets its own deferred, in call order. */
+		function deferredCalls(): Deferred[] {
+			const calls: Deferred[] = [];
+			submitVote.mockImplementation(
+				() =>
+					new Promise((resolve, reject) => {
+						calls.push({ resolve, reject });
+					}),
+			);
+			return calls;
+		}
+		const sent = () =>
+			submitVote.mock.calls.map(
+				(c) =>
+					(c[0] as { data: { candidate: { id: string } } }).data.candidate.id,
+			);
+		const threeNames = () =>
+			getBallot.mockResolvedValue(
+				fixture({
+					best_speaker: open(["a", "Alice"], ["b", "Bob"], ["c", "Cara"]),
+					best_evaluator: open(["x", "Xavier"]),
+				}),
+			);
+		async function tap(name: string) {
+			await userEvent.click(await screen.findByRole("button", { name }));
+		}
+
+		it("sends only the first tap while it is in flight, then only the newest waiting tap", async () => {
+			// protects=two requests for one category never overlap, and the skipped middle tap is never sent; fails_when=vote() mutates on every tap, or a waiting tap is queued instead of replaced; no_claim=server ordering
+			threeNames();
+			const calls = deferredCalls();
+			renderBallot();
+			await tap("Alice");
+			await tap("Bob");
+			await tap("Cara");
+			expect(sent()).toEqual(["a"]);
+
+			await act(async () => {
+				calls[0].resolve({ ok: true });
+			});
+			await waitFor(() => expect(submitVote).toHaveBeenCalledTimes(2));
+			expect(sent()).toEqual(["a", "c"]);
+		});
+
+		it("reads 'Sending' while the waiting tap is in flight, then confirms the newest name", async () => {
+			// protects=the card does not claim a count between the first settle and the last; fails_when=the first response sets "recorded"; no_claim=server ordering
+			threeNames();
+			const calls = deferredCalls();
+			renderBallot();
+			await tap("Alice");
+			await tap("Cara");
+			await act(async () => {
+				calls[0].resolve({ ok: true });
+			});
+			await waitFor(() => expect(submitVote).toHaveBeenCalledTimes(2));
+			expect(screen.getByText(/sending your vote/i)).toBeTruthy();
+			expect(screen.queryByText(/Vote counted for/i)).toBeNull();
+
+			await act(async () => {
+				calls[1].resolve({ ok: true });
+			});
+			expect(await screen.findByText(/Vote counted for Cara/i)).toBeTruthy();
+		});
+
+		it("still sends the waiting tap when the first request fails, and shows no failure unless it fails too", async () => {
+			// protects=a dropped earlier request does not strand or fail the newest tap; fails_when=onError sets "failed" without checking for a waiting tap; no_claim=server ordering
+			threeNames();
+			const calls = deferredCalls();
+			renderBallot();
+			await tap("Alice");
+			await tap("Cara");
+			await act(async () => {
+				calls[0].reject(new Error("network"));
+			});
+			await waitFor(() => expect(submitVote).toHaveBeenCalledTimes(2));
+			expect(sent()).toEqual(["a", "c"]);
+			expect(screen.queryByText(/couldn't send that/i)).toBeNull();
+			expect(screen.getByText(/sending your vote/i)).toBeTruthy();
+
+			await act(async () => {
+				calls[1].resolve({ ok: true });
+			});
+			expect(await screen.findByText(/Vote counted for Cara/i)).toBeTruthy();
+		});
+
+		it("does not delay another category", async () => {
+			// protects=categories stay independent; fails_when=one global in-flight flag; no_claim=server ordering
+			threeNames();
+			deferredCalls();
+			renderBallot();
+			await tap("Alice");
+			await tap("Xavier");
+			expect(sent()).toEqual(["a", "x"]);
+		});
+
+		it("a single tap makes one call, then confirms", async () => {
+			// protects=the no-contention path is unchanged; fails_when=a lone tap is held back or sent twice; no_claim=server ordering
+			threeNames();
+			const calls = deferredCalls();
+			renderBallot();
+			await tap("Alice");
+			expect(submitVote).toHaveBeenCalledTimes(1);
+			await act(async () => {
+				calls[0].resolve({ ok: true });
+			});
+			expect(await screen.findByText(/Vote counted for Alice/i)).toBeTruthy();
+			expect(submitVote).toHaveBeenCalledTimes(1);
+		});
+
+		it("never sends a waiting tap after the ballot unmounts", async () => {
+			// protects=a waiting tap from a previous voter is dropped on remount; fails_when=unmount does not clear the waiting nominee; no_claim=server ordering
+			threeNames();
+			const calls = deferredCalls();
+			const { unmount } = renderBallot();
+			await tap("Alice");
+			await tap("Bob");
+			unmount();
+			await act(async () => {
+				calls[0].resolve({ ok: true });
+			});
+			await new Promise((r) => setTimeout(r, 20));
+			expect(submitVote).toHaveBeenCalledTimes(1);
+		});
+	});
 });
