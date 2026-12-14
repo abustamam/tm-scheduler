@@ -27,8 +27,15 @@ export default async function setup(): Promise<void> {
 	process.env.DATABASE_URL = testUrl;
 	try {
 		const { auth } = await import("#/lib/auth");
-		await auth.$context;
 		const { pool } = await import("#/db");
+		try {
+			await auth.$context;
+		} catch (initError) {
+			// Close the pool on the failure path too, but let the init error win:
+			// a pool.end() failure must not mask it.
+			await pool.end().catch(() => {});
+			throw initError;
+		}
 		await pool.end();
 	} finally {
 		if (hadUrl) process.env.DATABASE_URL = previous;
