@@ -79,6 +79,7 @@ import {
 	LINK_ALREADY_JOINED_MESSAGE,
 	LINK_MEMBER_NOT_IN_CLUB_MESSAGE,
 	UNDO_MEMBER_HAS_ACCOUNT_MESSAGE,
+	UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE,
 	UNDO_MEMBER_HAS_HISTORY_MESSAGE,
 	UNDO_MEMBER_NAME_HISTORY_MESSAGE,
 	UNDO_MEMBERSHIP_MERGED_MESSAGE,
@@ -5372,17 +5373,21 @@ export async function applyUndoGuestConversion(
 		// and no test can tell.
 		const touchesMembership =
 			record.createdMembership || record.reactivatedFrom || record.demotedFrom;
-		// A woken or demoted reuse that leaves the membership alone (`not_active`,
-		// `changed_since`) writes nothing to it either, so the account is no reason
-		// to refuse there (#1752). `other_guest` also writes nothing, but is kept
-		// refusing for a signed-in member until the maintainer says otherwise.
-		const writesMembership =
-			record.createdMembership ||
-			((record.reactivatedFrom || record.demotedFrom) &&
-				leftBecause !== "not_active" &&
-				leftBecause !== "changed_since");
-		if (writesMembership && person?.userId) {
-			throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+		// Whether the undo restores a woken or demoted reuse. It does not where it
+		// leaves the membership alone (`not_active`, `changed_since`), so the account
+		// is no reason to refuse there (#1752). `other_guest` also writes nothing,
+		// but is kept refusing for a signed-in member (maintainer decision, #1838).
+		const restoresReusedMembership =
+			(record.reactivatedFrom || record.demotedFrom) &&
+			leftBecause !== "not_active" &&
+			leftBecause !== "changed_since";
+		if (person?.userId) {
+			if (record.createdMembership) {
+				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+			}
+			if (restoresReusedMembership) {
+				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE);
+			}
 		}
 
 		// Slots the member holds that this conversion did NOT move. `notInArray`

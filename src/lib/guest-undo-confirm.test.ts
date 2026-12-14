@@ -11,10 +11,37 @@ describe("undoConversionConfirmText (#1748)", () => {
 		expect(t).not.toContain("stays on the roster");
 	});
 
-	it("says the member stays with their account when the conversion reused one", () => {
+	it("says the member stays on the roster when the conversion reused one", () => {
 		const t = undoConversionConfirmText("Ada", false);
-		expect(t).toContain("stays on the roster with their account");
+		expect(t).toContain("the member stays on the roster");
 		expect(t).not.toContain("removes the membership");
+	});
+
+	it("does not claim the reused member has an account, or keeps roles the conversion moved (#1752)", () => {
+		for (const created of [false, undefined]) {
+			const t = undoConversionConfirmText("Ada", created);
+			expect(t).not.toContain("with their account");
+			expect(t).not.toContain("keeps their roles");
+			expect(t).not.toContain("keep their roles");
+		}
+		expect(undoConversionConfirmText("Ada", false)).toContain(
+			"go back to the guest",
+		);
+	});
+
+	it("says a woken member is put back, and a signed-in one is refused (#1752)", () => {
+		const t = undoConversionConfirmText("Ada", false);
+		expect(t).toContain("made the member active again or changed their role");
+		expect(t).toContain(
+			"it cannot put it back for a member who has a sign-in account",
+		);
+		expect(t).toContain("is refused");
+	});
+
+	it("does not say that for a conversion that created the membership (#1752)", () => {
+		expect(undoConversionConfirmText("Ada", true)).not.toContain(
+			"sign-in account",
+		);
 	});
 
 	it("keeps the text covering both when the row does not say", () => {

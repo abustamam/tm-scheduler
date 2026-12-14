@@ -38,7 +38,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { guests, members, officerTerms, people, user } from "#/db/schema";
 import {
-	UNDO_MEMBER_HAS_ACCOUNT_MESSAGE,
+	UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE,
 	UNDO_MEMBER_HAS_HISTORY_MESSAGE,
 } from "#/lib/guest-convert";
 import {
@@ -229,7 +229,7 @@ describe.skipIf(!hasTestDb)("convert onto a lapsed membership: access", () => {
 				guestId,
 				actorMemberId: seed.adminMemberId,
 			}),
-		).rejects.toThrow(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+		).rejects.toThrow(UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE);
 
 		// Refused whole, so the convert's own writes stand — including the
 		// demotion. A failed undo must not be a back door to the access the
@@ -326,7 +326,7 @@ describe.skipIf(!hasTestDb)("convert onto a lapsed membership: access", () => {
 		// vacated.
 		//
 		// The returnee here holds no sign-in account on purpose: without that,
-		// `UNDO_MEMBER_HAS_ACCOUNT_MESSAGE` fires first and this would pass while
+		// `UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE` fires first and this would pass while
 		// proving nothing about officer terms at all.
 		const [p] = await testDb
 			.insert(people)
