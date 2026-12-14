@@ -3925,6 +3925,147 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 			expect(req?.coveredAt).not.toBeNull();
 		});
 
+		describe("unlink leaves a recorded slot the member no longer holds (#1747)", () => {
+			async function slotHolders(id: string) {
+				const [row] = await testDb
+					.select({
+						memberId: roleSlots.assignedMemberId,
+						guestId: roleSlots.assignedGuestId,
+					})
+					.from(roleSlots)
+					.where(eq(roleSlots.id, id));
+				return row;
+			}
+
+			async function linkedGuestWithTwoSlots() {
+				const guestId = await seedGuest(seed.clubId, "Moved Guest");
+				const memberId = await memberRow("Moved Guest");
+				const past = await seedPastMeeting(seed.clubId);
+				const kept = await seedGuestRoleSlot(
+					past,
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const changed = await seedGuestRoleSlot(
+					seed.meetingId,
+					seed.roleDefinitionId,
+					guestId,
+				);
+				await applyLinkGuestToMember({
+					clubId: seed.clubId,
+					guestId,
+					memberId,
+					actorMemberId: seed.adminMemberId,
+				});
+				return { guestId, memberId, past, kept, changed };
+			}
+
+			async function lastUnlinkDetail() {
+				const [row] = await testDb
+					.select({ detail: activityLog.detail })
+					.from(activityLog)
+					.where(
+						and(
+							eq(activityLog.clubId, seed.clubId),
+							eq(activityLog.action, "member_merge"),
+							sql`${activityLog.detail}->>'unlinkedGuestId' is not null`,
+						),
+					)
+					.orderBy(desc(activityLog.createdAt), desc(activityLog.id))
+					.limit(1);
+				return row?.detail as { slotIds?: string[] } | null;
+			}
+
+			it("a slot reassigned to a second member stays theirs; the ids returned and logged are the moved slot only", async () => {
+				// protects=an unlink never takes a slot from a member who was given it
+				//   after the link
+				// fails_when=the unlink's restore stops requiring the linked membership
+				//   to still hold the slot
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				const second = await memberRow("Second Holder");
+				await testDb
+					.update(roleSlots)
+					.set({ assignedMemberId: second })
+					.where(eq(roleSlots.id, changed));
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				expect(await slotHolders(changed)).toEqual({
+					memberId: second,
+					guestId: null,
+				});
+				expect(await slotHolders(kept)).toEqual({
+					memberId: null,
+					guestId,
+				});
+				expect(res.slotIds).toEqual([kept]);
+				expect((await lastUnlinkDetail())?.slotIds).toEqual([kept]);
+			});
+
+			it("a slot emptied since the link stays open", async () => {
+				// protects=an unlink does not fill a slot the club emptied on purpose
+				// fails_when=the unlink's restore stops requiring the linked membership
+				//   to still hold the slot
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				await testDb
+					.update(roleSlots)
+					.set({ assignedMemberId: null, status: "open" })
+					.where(eq(roleSlots.id, changed));
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				expect(await slotHolders(changed)).toEqual({
+					memberId: null,
+					guestId: null,
+				});
+				expect(res.slotIds).toEqual([kept]);
+			});
+
+			it("an open cover request on a reassigned recorded slot stays open", async () => {
+				// protects=a cover request is closed only on a slot the unlink handed back
+				// fails_when=the cover-request close loops over the recorded ids instead
+				//   of the moved ones
+				const { guestId, past, changed } = await linkedGuestWithTwoSlots();
+				const second = await memberRow("Second Cover Holder");
+				await testDb
+					.update(roleSlots)
+					.set({ assignedMemberId: second })
+					.where(eq(roleSlots.id, changed));
+				await testDb.insert(slotCoverRequests).values({
+					clubId: seed.clubId,
+					meetingId: past,
+					slotId: changed,
+					releasedByMemberId: seed.adminMemberId,
+					kind: "dropped",
+					priorStatus: "claimed",
+				});
+
+				await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				const [req] = await testDb
+					.select({
+						coveredGuestId: slotCoverRequests.coveredGuestId,
+						coveredAt: slotCoverRequests.coveredAt,
+					})
+					.from(slotCoverRequests)
+					.where(eq(slotCoverRequests.slotId, changed));
+				expect(req?.coveredGuestId).toBeNull();
+				expect(req?.coveredAt).toBeNull();
+			});
+		});
+
 		it("refuses a member from another club", async () => {
 			const other = await seedClub();
 			try {

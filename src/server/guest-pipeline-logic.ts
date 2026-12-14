@@ -3455,10 +3455,10 @@ export interface UnlinkGuestInput {
  * themselves, and a dedicated column or table would be a heavier answer to a
  * question the log already stores.
  *
- * Deliberately narrow: it restores the recorded slots and nothing else. A slot
- * the member was assigned to AFTER the link is not the guest's and is left
- * alone, which is why the recorded id list — not "every slot this member holds"
- * — is the thing replayed.
+ * Deliberately narrow: it restores the recorded slots the linked member still
+ * holds and nothing else. A slot the member was assigned to AFTER the link is
+ * not the guest's and is left alone, as is a recorded slot since reassigned or
+ * emptied (#1747); the returned and logged ids are the slots actually moved.
  */
 export async function applyUnlinkGuestFromMember(
 	input: UnlinkGuestInput,
@@ -3544,17 +3544,29 @@ export async function applyUnlinkGuestFromMember(
 			: [];
 		if (!entry) throw new Error(UNLINK_NOT_LINKED_MESSAGE);
 
-		// Empty is legitimate: a guest who held no slots when linked. Guard anyway,
+		// Only a recorded slot the linked membership STILL holds goes back, as
+		// `applyUndoGuestConversion` does for its own: one reassigned to another
+		// member stays with them, one emptied stays open (#1747). Empty is
+		// legitimate (a guest who held no slots when linked); guard anyway,
 		// because drizzle compiles `inArray(col, [])` to `false` and the UPDATE
 		// would be a silent no-op that reads identical to success.
+		let movedSlotIds: string[] = [];
 		if (slotIds.length > 0) {
-			await tx
+			const moved = await tx
 				.update(roleSlots)
 				.set({ assignedMemberId: null, assignedGuestId: input.guestId })
-				.where(inArray(roleSlots.id, slotIds));
+				.where(
+					and(
+						inArray(roleSlots.id, slotIds),
+						eq(roleSlots.assignedMemberId, guest.convertedMembershipId),
+					),
+				)
+				.returning({ id: roleSlots.id });
+			movedSlotIds = moved.map((m) => m.id);
 			// The guest holds these slots again: an open cover request on one is covered
-			// by that guest, as every other fill closes it (#1438).
-			for (const slotId of slotIds) {
+			// by that guest, as every other fill closes it (#1438). A slot left alone
+			// keeps its request.
+			for (const slotId of movedSlotIds) {
 				await closeCoverRequest(tx, slotId, { guestId: input.guestId });
 			}
 		}
@@ -3623,11 +3635,11 @@ export async function applyUnlinkGuestFromMember(
 			detail: {
 				unlinkedGuestId: input.guestId,
 				guestName: guest.name,
-				slotIds,
+				slotIds: movedSlotIds,
 			},
 		});
 
-		return { ok: true as const, slotIds };
+		return { ok: true as const, slotIds: movedSlotIds };
 	});
 }
 
