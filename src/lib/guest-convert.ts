@@ -266,6 +266,15 @@ export const UNDO_MEMBER_HAS_ACCOUNT_MESSAGE =
 	"That member is a signed-in account and can't be removed.";
 
 /**
+ * Refusal when the undo would put a signed-in member's status or role back
+ * (#1752). Nothing is removed there: the membership stays, and what is refused
+ * is the restore, so "can't be removed" would name the wrong thing.
+ */
+export const UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE =
+	"That member is a signed-in account, so the undo can't put back the " +
+	"status or role the conversion changed.";
+
+/**
  * Refusal when the membership acquired something of its own since converting.
  *
  * Named rather than generic: the admin is being told they cannot use the one

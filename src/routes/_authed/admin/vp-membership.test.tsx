@@ -1235,7 +1235,7 @@ describe("VP Membership guest card — ⋯ menu writes", () => {
 		// The confirm text names the case, so the admin is told before they click.
 		expect(confirm).toHaveBeenCalledWith(
 			expect.stringContaining(
-				"the member stays as set and keeps their roles, and only the guest card returns to Following up",
+				"If it used an existing member, the membership is not deleted.",
 			),
 		);
 	});

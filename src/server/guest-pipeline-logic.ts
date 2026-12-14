@@ -79,6 +79,7 @@ import {
 	LINK_ALREADY_JOINED_MESSAGE,
 	LINK_MEMBER_NOT_IN_CLUB_MESSAGE,
 	UNDO_MEMBER_HAS_ACCOUNT_MESSAGE,
+	UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE,
 	UNDO_MEMBER_HAS_HISTORY_MESSAGE,
 	UNDO_MEMBER_NAME_HISTORY_MESSAGE,
 	UNDO_MEMBERSHIP_MERGED_MESSAGE,
@@ -5303,23 +5304,95 @@ export async function applyUndoGuestConversion(
 			}
 		}
 
+		// Whether a reused membership's wake-up / demotion restore will run, decided
+		// BEFORE the account check below and read-only, under the locks taken above
+		// (#1752). Set only when the restore declines to write, so the record can say
+		// what the undo left alone, and why. The write itself is further down.
+		let statusLeftAs: (typeof members.$inferSelect)["status"] | undefined;
+		let leftBecause: "not_active" | "other_guest" | "changed_since" | undefined;
+		if (
+			!record.createdMembership &&
+			(record.reactivatedFrom || record.demotedFrom)
+		) {
+			if (membership.status !== "active") {
+				statusLeftAs = membership.status;
+				leftBecause = "not_active";
+			} else if (
+				(
+					await otherGuestsAttachedSince(
+						tx,
+						input.clubId,
+						membershipId,
+						input.guestId,
+						entry?.createdAt ?? null,
+					)
+				).length > 0
+			) {
+				// Another guest came to depend on the membership being active AFTER this
+				// conversion: it was converted onto the member (the wake-up already
+				// done, so it wrote no status) or linked to them, and linking to a
+				// former member is prohibited. Putting the lapse back would leave that
+				// guest `joined` against a membership that no longer takes part (#1322).
+				// A guest already on it BEFORE the conversion coexisted with the lapse
+				// (linking refuses only `former`), so it does not count: the restore
+				// returns the membership to the state it shared with that guest.
+				statusLeftAs = membership.status;
+				leftBecause = "other_guest";
+			} else if (
+				(await membershipStatusEditedSince(
+					tx,
+					input.clubId,
+					membershipId,
+					entry?.createdAt ?? null,
+				)) ||
+				(await membershipHasMergeHistory(
+					tx,
+					input.clubId,
+					membershipId,
+					memberPersonId,
+					entry?.createdAt ?? null,
+				))
+			) {
+				statusLeftAs = membership.status;
+				leftBecause = "changed_since";
+			}
+		}
+
 		const [person] = await tx
 			.select({ userId: people.userId })
 			.from(people)
 			.where(eq(people.id, memberPersonId))
 			.limit(1);
-		// Only where the undo can change the membership: the delete (created) or the
-		// wake-up restore (reactivated / demoted), which the privilege suite pins as
-		// unreachable for anyone who signs in. A PURE reuse (an active member the
-		// convert only moved slots onto, #1748) writes nothing to the membership, so
-		// a sign-in account is no reason to refuse; it is the common case.
+		// Where the conversion made the membership (the undo may delete it) or woke
+		// or demoted a reused one (the undo may restore it). A PURE reuse (an
+		// active member the convert only moved slots onto, #1748) writes nothing to
+		// the membership, so a sign-in account is no reason to refuse; it is the
+		// common case. This is a property of the RECORD, not of what the undo ends
+		// up writing: it stays truthy for a woken member later marked former, where
+		// the undo writes nothing to the membership (`not_active`). Only the
+		// account refusal below narrows it by `leftBecause`.
 		// `demotedFrom` is defensive: convert records it only together with
 		// `reactivatedFrom`, so dropping that arm alone changes no reachable case
 		// and no test can tell.
 		const touchesMembership =
 			record.createdMembership || record.reactivatedFrom || record.demotedFrom;
-		if (touchesMembership && person?.userId) {
-			throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+		// Whether a signed-in member is still refused for a woken or demoted reuse.
+		// False where the undo leaves the membership alone for a reason an admin
+		// caused (`not_active`, `changed_since`), so the account is no reason to
+		// refuse there (#1752). It is TRUE for `other_guest` even though no restore
+		// runs there (that branch writes nothing either): kept so a signed-in
+		// member is still refused (maintainer decision, #1838).
+		const restoresReusedMembership =
+			(record.reactivatedFrom || record.demotedFrom) &&
+			leftBecause !== "not_active" &&
+			leftBecause !== "changed_since";
+		if (person?.userId) {
+			if (record.createdMembership) {
+				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+			}
+			if (restoresReusedMembership) {
+				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE);
+			}
 		}
 
 		// Slots the member holds that this conversion did NOT move. `notInArray`
@@ -5506,10 +5579,6 @@ export async function applyUndoGuestConversion(
 		// What the delete blanks without refusing (#1322): counted just before it,
 		// under the locks, and named on the `member_remove` record below.
 		let blanked: Record<string, number> = {};
-		// Set only when the gate below declines to write, so the record can say
-		// what the undo left alone, and why.
-		let statusLeftAs: (typeof members.$inferSelect)["status"] | undefined;
-		let leftBecause: "not_active" | "other_guest" | "changed_since" | undefined;
 		if (record.createdMembership) {
 			blanked = await countBlankedKeys(tx, membershipId);
 			await tx.delete(members).where(eq(members.id, membershipId));
@@ -5552,48 +5621,7 @@ export async function applyUndoGuestConversion(
 			// created path does: nothing is deleted here, so no guest is stranded and
 			// no data goes. The guest is detached below either way, so the undo still
 			// finishes what the admin asked for; it just does not touch the member.
-			if (membership.status !== "active") {
-				statusLeftAs = membership.status;
-				leftBecause = "not_active";
-			} else if (
-				(
-					await otherGuestsAttachedSince(
-						tx,
-						input.clubId,
-						membershipId,
-						input.guestId,
-						entry?.createdAt ?? null,
-					)
-				).length > 0
-			) {
-				// Another guest came to depend on the membership being active AFTER this
-				// conversion: it was converted onto the member (the wake-up already
-				// done, so it wrote no status) or linked to them, and linking to a
-				// former member is prohibited. Putting the lapse back would leave that
-				// guest `joined` against a membership that no longer takes part (#1322).
-				// A guest already on it BEFORE the conversion coexisted with the lapse
-				// (linking refuses only `former`), so it does not count: the restore
-				// returns the membership to the state it shared with that guest.
-				statusLeftAs = membership.status;
-				leftBecause = "other_guest";
-			} else if (
-				(await membershipStatusEditedSince(
-					tx,
-					input.clubId,
-					membershipId,
-					entry?.createdAt ?? null,
-				)) ||
-				(await membershipHasMergeHistory(
-					tx,
-					input.clubId,
-					membershipId,
-					memberPersonId,
-					entry?.createdAt ?? null,
-				))
-			) {
-				statusLeftAs = membership.status;
-				leftBecause = "changed_since";
-			} else {
+			if (leftBecause === undefined) {
 				await tx
 					.update(members)
 					.set({

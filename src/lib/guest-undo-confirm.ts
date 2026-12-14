@@ -11,30 +11,40 @@ export function undoConversionConfirmText(
 	guestName: string,
 	createdMembership: boolean | undefined,
 ): string {
-	const tail =
-		`If an admin has changed the member's status or role since, the member ` +
-		`stays as set and keeps their roles, and only the guest card returns to ` +
-		`Following up.`;
 	if (createdMembership === true) {
 		return (
-			`Undo ${guestName}'s conversion? This removes the membership it ` +
-			`created and returns them to Following up, with any roles they hold ` +
-			`going back to the guest. ${tail}`
+			`Undo ${guestName}'s conversion? This returns them to Following up. ` +
+			`If an admin has changed the membership's status, club role or end ` +
+			`date since, the membership and the roles it holds are left as they ` +
+			`are. Otherwise the undo removes the membership the conversion ` +
+			`created, handing back the roles it gave them that are still the ` +
+			`member's. Either way the undo is refused if the membership has been ` +
+			`merged with another record; the removal is also refused if the ` +
+			`member has a sign-in account, and can be refused if the membership ` +
+			`has picked up history of its own.`
 		);
 	}
 	if (createdMembership === false) {
 		return (
-			`Undo ${guestName}'s conversion? It used an existing member, so that ` +
-			`member stays on the roster with their account. Only the roles the ` +
-			`conversion moved go back to the guest, who returns to Following up. ${tail}`
+			`Undo ${guestName}'s conversion? It used an existing member, so the ` +
+			`membership is not deleted; the guest card returns to Following up. ` +
+			`Which of the roles and speeches the conversion moved go back to the ` +
+			`guest, and whether a status or role it changed is put back, depends ` +
+			`on what has changed since. Where the conversion changed the ` +
+			`member's status or role, the undo can be refused for a member who ` +
+			`has a sign-in account.`
 		);
 	}
 	return (
-		`Undo ${guestName}'s conversion? This returns them to Following up, ` +
-		`with any roles the conversion moved going back to the guest. If the ` +
-		`conversion created the membership, it is removed. If it used an ` +
-		`existing member, that member stays on the roster and keeps their ` +
-		`account. ${tail}`
+		`Undo ${guestName}'s conversion? This returns them to Following up. If ` +
+		`the conversion created the membership: when an admin has changed its ` +
+		`status, club role or end date since, the membership and the roles it ` +
+		`holds are left as they are; otherwise the undo removes it, and can ` +
+		`be refused if it has picked up history of its own. If it used an ` +
+		`existing member, the membership is not deleted. Which roles and speeches go ` +
+		`back to the guest, and whether a status or role the conversion ` +
+		`changed is put back, depends on what has changed since, and the undo ` +
+		`can be refused for a member who has a sign-in account.`
 	);
 }
 
