@@ -13,11 +13,15 @@ export function undoConversionConfirmText(
 ): string {
 	if (createdMembership === true) {
 		return (
-			`Undo ${guestName}'s conversion? This returns them to Following up ` +
-			`and removes the membership the conversion created, handing back the ` +
-			`roles it gave them that are still the member's. If an admin has ` +
-			`changed the membership since, the membership is left as it is, and ` +
-			`if it has picked up other history the undo is refused.`
+			`Undo ${guestName}'s conversion? This returns them to Following up. ` +
+			`If an admin has changed the membership's status, club role or end ` +
+			`date since, the membership and the roles it holds are left as they ` +
+			`are. Otherwise the undo removes the membership the conversion ` +
+			`created, handing back the roles it gave them that are still the ` +
+			`member's. Either way the undo is refused if the membership has been ` +
+			`merged with another record; the removal is also refused if the ` +
+			`member has a sign-in account or the membership has picked up other ` +
+			`history.`
 		);
 	}
 	if (createdMembership === false) {
@@ -26,19 +30,21 @@ export function undoConversionConfirmText(
 			`membership is not deleted; the guest card returns to Following up. ` +
 			`Which of the roles and speeches the conversion moved go back to the ` +
 			`guest, and whether a status or role it changed is put back, depends ` +
-			`on what has changed since. The undo is refused for a member who has ` +
-			`a sign-in account when it would have to change their membership.`
+			`on what has changed since. Where the conversion changed the ` +
+			`member's status or role, the undo can be refused for a member who ` +
+			`has a sign-in account.`
 		);
 	}
 	return (
 		`Undo ${guestName}'s conversion? This returns them to Following up. If ` +
-		`the conversion created the membership, the undo removes it unless an ` +
-		`admin has changed it since or the undo is refused. If it used an ` +
-		`existing member, the membership is not deleted. Which roles and ` +
-		`speeches go back to the guest, and whether a status or role the ` +
-		`conversion changed is put back, depends on what has changed since; the ` +
-		`undo is refused when it would have to change a signed-in member's ` +
-		`membership.`
+		`the conversion created the membership: when an admin has changed its ` +
+		`status, club role or end date since, the membership and the roles it ` +
+		`holds are left as they are; otherwise the undo removes it, and is ` +
+		`refused if it has picked up other history. If it used an existing ` +
+		`member, the membership is not deleted. Which roles and speeches go ` +
+		`back to the guest, and whether a status or role the conversion ` +
+		`changed is put back, depends on what has changed since, and the undo ` +
+		`can be refused for a member who has a sign-in account.`
 	);
 }
 

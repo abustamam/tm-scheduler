@@ -7,17 +7,25 @@ import {
 describe("undoConversionConfirmText (#1748, #1752)", () => {
 	// Every sentence is true in every case `applyUndoGuestConversion` can reach:
 	// where the outcome varies the text says so rather than promising one.
-	it("says the created membership is removed, and what an admin edit does", () => {
+	it("says the created membership is removed, and names the fields an admin edit must touch", () => {
 		const t = undoConversionConfirmText("Ada", true);
 		expect(t).toContain("removes the membership the conversion created");
-		expect(t).toContain("left as it is");
+		// Exactly what `membershipStatusEditedSince` reads: a rename is not one.
+		expect(t).toContain("status, club role or end date");
+		expect(t).toContain(
+			"the membership and the roles it holds are left as they are",
+		);
+		expect(t).not.toContain("changed the membership since");
 	});
 
-	it("does not promise a created membership is removed after an admin change", () => {
+	it("scopes the history refusal to the removal, not the whole undo", () => {
 		const t = undoConversionConfirmText("Ada", true);
+		expect(t).toContain("the removal is also refused");
+		expect(t).toContain("merged with another record");
 		expect(t).not.toContain(
-			"changed the membership or its roles since, the undo is refused",
+			", and if it has picked up other history the undo is refused",
 		);
+		expect(t).not.toContain("only when");
 	});
 
 	it("says a reused membership is not deleted, and promises no specific outcome", () => {
@@ -27,23 +35,38 @@ describe("undoConversionConfirmText (#1748, #1752)", () => {
 		expect(t).not.toContain("removes the membership");
 		for (const promise of [
 			"stays on the roster",
-			"with their account",
-			"keep their roles",
-			"keeps their roles",
 			"unless an admin has changed",
 			"go back to the guest, except",
 			"put back, unless",
+			"only when",
 		]) {
 			expect(t).not.toContain(promise);
 		}
 	});
 
-	it("says a signed-in member can be refused only where the membership would change", () => {
+	it("never says a reused member keeps their account or roles, in any variant", () => {
+		for (const created of [false, undefined]) {
+			const t = undoConversionConfirmText("Ada", created);
+			for (const phrase of [
+				"with their account",
+				"keeps their roles",
+				"keep their roles",
+				"stays on the roster with",
+			]) {
+				expect(t).not.toContain(phrase);
+			}
+		}
+	});
+
+	it("says a signed-in member can be refused where the conversion changed their status or role", () => {
+		// Also refused for a woken member another guest depends on, where no restore
+		// is scheduled, so the text claims no "only when".
 		const t = undoConversionConfirmText("Ada", false);
 		expect(t).toContain("sign-in account");
-		expect(t).toContain("would have to change their membership");
-		expect(undoConversionConfirmText("Ada", true)).not.toContain(
-			"sign-in account",
+		expect(t).toContain("changed the member's status or role");
+		expect(t).not.toContain("only when");
+		expect(undoConversionConfirmText("Ada", true)).toContain(
+			"member has a sign-in account",
 		);
 	});
 
