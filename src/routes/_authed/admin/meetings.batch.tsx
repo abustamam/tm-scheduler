@@ -166,8 +166,13 @@ function BatchMeetings() {
 			const skipMsg = result.skippedDates.length
 				? `, skipped ${result.skippedDates.length} already scheduled`
 				: "";
-			toast.success(`Created ${result.createdCount} meetings${skipMsg}.`);
-			await router.navigate({ to: "/roster" });
+			toast.success(
+				`Created ${result.createdCount} ${result.createdCount === 1 ? "meeting" : "meetings"}${skipMsg}.`,
+			);
+			await router.navigate({
+				to: "/schedule",
+				search: { view: "members", count: "all" },
+			});
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Something went wrong.");
 			setSubmitting(false);
