@@ -1217,7 +1217,7 @@ function MeetingView() {
 				</div>
 				{/* The venue is a two-line block (label, address, Directions), so it
 				    takes its own row beneath the single-line items above rather than
-				    sharing their line box (DESIGN.md "A metadata row"). It is a
+				    sharing their line box (DESIGN.md, Do's and Don'ts, metadata row). It is a
 				    vertical stack: the single-line video link sits on its own line
 				    below the venue block, never beside its first line. */}
 				<div className="flex flex-col items-start gap-1 text-sm text-muted-foreground">

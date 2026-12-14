@@ -65,7 +65,7 @@ Dispatch both sub-agents with `model: "opus"`: review is judgement work (CLAUDE.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
 - The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
 
-When the diff touches `src/components/**` or `src/routes/**` `.tsx` files, also give the Standards sub-agent `DESIGN.md` as a standards source and have it flag departures from it. A PR that changes a page's layout and whose body lacks the 375px + 1280px visual checklist (`.claude/agents/implementer.md`) is a blocking finding.
+When the diff touches `src/components/**` or `src/routes/**` `.tsx` files, also give the Standards sub-agent `DESIGN.md` as a standards source and have it flag departures from it. A PR that changes a page's layout and whose body lacks the 375px + 1280px visual checklist (`.claude/agents/implementer.md`) is a blocking finding; the orchestrator passes the PR body (or, with no PR, says there is none) into the Standards prompt so it can check.
 
 **Spec sub-agent prompt** should include:
 

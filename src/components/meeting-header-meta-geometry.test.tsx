@@ -39,44 +39,70 @@ const ROUTE = readFileSync(
 	"utf8",
 );
 
+/** Index of `needle` in `hay` at or after `from`; the test fails if it is gone. */
+function at(hay: string, needle: string, from = 0): number {
+	const i = hay.indexOf(needle, from);
+	expect(i, `route source lost ${needle}`).not.toBe(-1);
+	return i;
+}
+
+/** First capture group of `re` over `text`; the test fails if it is absent. */
+function capture(re: RegExp, text: string, what: string): string {
+	const m = re.exec(text);
+	expect(m, `route source lost ${what}`).not.toBeNull();
+	const value = m?.[1];
+	expect(value, `${what} is empty`).toBeTruthy();
+	return value ?? "";
+}
+
 /** The header's meta block: from the title's `<header>` to the room strip. */
-const HEADER = ROUTE.slice(
-	ROUTE.indexOf('<header className="space-y-2 pt-2">'),
-	ROUTE.indexOf("<MeetingRoomStrip"),
-);
+function headerSource(): string {
+	const from = at(ROUTE, '<header className="space-y-2 pt-2">');
+	return ROUTE.slice(from, at(ROUTE, "<MeetingRoomStrip", from));
+}
 
 function metaRow() {
-	const open = HEADER.indexOf('<div className="');
-	if (open < 0) throw new Error("the meta row div is gone from the header");
-	const rowClass = /<div className="([^"]+)"/.exec(HEADER.slice(open))?.[1];
+	const header = headerSource();
+	const open = at(header, '<div className="');
+	const rowClass = capture(
+		/<div className="([^"]+)"/,
+		header.slice(open),
+		"the meta row class",
+	);
 	// The row holds spans and anchors only, so its first `</div>` closes it.
-	const close = HEADER.indexOf("</div>", open);
-	const body = HEADER.slice(open, close);
-	const venueAt = HEADER.indexOf("<VenuePlace");
-	if (venueAt < 0) throw new Error("the header no longer renders VenuePlace");
+	const close = at(header, "</div>", open);
+	const body = header.slice(open, close);
+	const venueAt = at(header, "<VenuePlace");
 	const itemClasses = [
 		...new Set([...body.matchAll(/"(flex [^"]*)"/g)].map((m) => m[1])),
-	];
-	const venueClass = /<VenuePlace[\s\S]*?className="([^"]+)"/.exec(
-		HEADER.slice(venueAt),
-	)?.[1];
+	].filter((c) => c !== rowClass);
+	const venueClass = capture(
+		/<VenuePlace[\s\S]*?className="([^"]+)"/,
+		header.slice(venueAt),
+		"VenuePlace's className",
+	);
 	// The container `<VenuePlace>` sits in: the nearest `<div className=` before
 	// it. The join link is the first `<a` after it, in the same container.
-	const containerAt = HEADER.lastIndexOf('<div className="', venueAt);
-	const stackClass = /<div className="([^"]+)"/.exec(
-		HEADER.slice(containerAt),
-	)?.[1];
-	const afterVenue = HEADER.slice(venueAt);
-	const joinClass = /<a\s[^>]*?className="([^"]+)"/.exec(
-		afterVenue.slice(afterVenue.indexOf("/>")),
-	)?.[1];
+	const containerAt = header.lastIndexOf('<div className="', venueAt);
+	expect(containerAt, "VenuePlace has no container div").not.toBe(-1);
+	const stackClass = capture(
+		/<div className="([^"]+)"/,
+		header.slice(containerAt),
+		"the venue stack class",
+	);
+	const afterVenue = header.slice(venueAt);
+	const joinClass = capture(
+		/<a\s[^>]*?className="([^"]+)"/,
+		afterVenue.slice(at(afterVenue, "/>")),
+		"the join link class",
+	);
 	return {
-		rowClass: rowClass as string,
+		rowClass,
 		itemClasses,
 		venueInRow: venueAt > open && venueAt < close,
-		venueClass: venueClass ?? "text-sm",
-		stackClass: stackClass as string,
-		joinClass: joinClass as string,
+		venueClass,
+		stackClass,
+		joinClass,
 	};
 }
 
@@ -136,8 +162,15 @@ describe.skipIf(!hasChrome)(
 			);
 			const venueHtml = container.innerHTML;
 			const icon = '<svg class="size-4" width="16" height="16"></svg>';
+			// The first item's icon box is twice the height of the others', so a row
+			// that does not centre its items puts the centres at different heights.
+			const tallIcon =
+				'<svg class="size-4" width="16" height="32" style="height:32px"></svg>';
 			const items = row.itemClasses
-				.map((c) => `<span data-meta-item class="${c}">${icon}7:00 PM</span>`)
+				.map(
+					(c, i) =>
+						`<span data-meta-item class="${c}">${i === 0 ? tallIcon : icon}7:00 PM</span>`,
+				)
 				.join("");
 			const join = `<a data-join href="#" class="${row.joinClass}">${icon.replace("size-4", "size-4 join-icon")}Join the video call</a>`;
 			const inRow = row.venueInRow ? venueHtml + join : "";
@@ -156,7 +189,8 @@ describe.skipIf(!hasChrome)(
 
 		// protects=every single-line item in the meta row sharing one vertical
 		// centre at 1280px, and the multi-line venue block on its own row below
-		// them; fails_when=the row loses `items-center`, or `<VenuePlace>` moves
+		// them; fails_when=the row aligns its items to start or baseline instead of centre (a stretch
+		// row reads the same, each item centring its own content), or `<VenuePlace>` moves
 		// back into the row of single-line items, or the frame is not 1280 wide;
 		// no_claim=the 375px layout, the RSVP page.
 		it("keeps single-line items on one line and the venue on its own row at 1280px", () => {
@@ -169,8 +203,8 @@ describe.skipIf(!hasChrome)(
 		});
 
 		// protects=the single-line video link on its own line BELOW the multi-line
-		// venue block, in the same left column, at 1280px (DESIGN.md "A metadata
-		// row"); fails_when=the container goes back to a wrapping row
+		// venue block, in the same left column, at 1280px (DESIGN.md Do's and
+		// Don'ts, metadata row); fails_when=the container goes back to a wrapping row
 		// (`flex-wrap`, no `flex-col`) so the link rides beside the venue's first
 		// line; no_claim=375px, the RSVP variant's text.
 		it("stacks the join link under the venue, left-aligned, at 1280px", () => {

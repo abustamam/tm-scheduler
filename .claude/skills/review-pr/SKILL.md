@@ -165,6 +165,9 @@ sub-agent briefs, the side-by-side aggregation) with these substitutions:
 - The Standards source is `CODING_STANDARDS.md` at the repo root, plus the short bullets under
   CLAUDE.md's `## Conventions` (import alias, Biome style, strict TS). Everything longer was moved
   into the standards file on 2026-09-05 so it stops riding in every agent's context.
+- For a diff touching `src/components/**` or `src/routes/**` `.tsx` files, `DESIGN.md` is also a
+  Standards source, and the PR body from step 1 goes into the Standards prompt so it can check the
+  375/1280 visual checklist.
 
 ### 5. Report
 
