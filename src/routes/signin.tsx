@@ -1,5 +1,5 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "#/components/brand-mark";
 import { Button } from "#/components/ui/button";
 import {
@@ -14,6 +14,7 @@ import { Label } from "#/components/ui/label";
 import { authClient } from "#/lib/auth-client";
 import { TOASTMASTERS_DISCLAIMER } from "#/lib/brand";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
+import { MAGIC_LINK_EXPIRY_SECONDS } from "#/lib/magic-link-email";
 import {
 	isOAuthAuthorizeTarget,
 	isSignedOAuthQuery,
@@ -57,6 +58,11 @@ export const Route = createFileRoute("/signin")({
 	}),
 });
 
+// A courtesy delay on "Send it again", not a control: the server's limiter
+// (5 per 60 s on /sign-in/magic-link, `src/lib/auth.ts`) is what enforces.
+const RESEND_DELAY_SECONDS = 30;
+const GENERIC_ERROR = "Something went wrong. Please try again.";
+
 function SignIn() {
 	const search = Route.useSearch();
 	const router = useRouter();
@@ -75,10 +81,26 @@ function SignIn() {
 	);
 	const [error, setError] = useState<string | null>(null);
 
-	async function onSubmit(e: React.FormEvent) {
-		e.preventDefault();
-		setStatus("sending");
-		setError(null);
+	// A counter, not a flag: a response is applied only when it belongs to the
+	// newest request AND the page is still in the sent state ("Use a different
+	// email" bumps it, which orphans whatever is in flight).
+	const requestId = useRef(0);
+	const [resending, setResending] = useState(false);
+	const [resendNote, setResendNote] = useState<string | null>(null);
+	const [resendError, setResendError] = useState<string | null>(null);
+	const [retryIn, setRetryIn] = useState(0);
+	// Bumped on every attempt so the interval restarts on a whole second.
+	const [attempt, setAttempt] = useState(0);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` only restarts the interval
+	useEffect(() => {
+		if (retryIn <= 0) return;
+		const t = setInterval(() => setRetryIn((n) => Math.max(0, n - 1)), 1000);
+		return () => clearInterval(t);
+	}, [retryIn > 0, attempt]);
+
+	// The one place the redirect and the OAuth continuation are computed; the
+	// form submit and the resend both go through it.
+	async function requestLink() {
 		// Where the magic link lands. For an OAuth prompt that is the authorize
 		// request replayed — so the flow resumes in whichever browser opens the
 		// link — and it goes through `safeRedirect` like any other target.
@@ -86,19 +108,61 @@ function SignIn() {
 		const redirect =
 			search.redirect ??
 			(continuation ? safeRedirect(continuation) : safeRedirect(undefined));
+		setRetryIn(RESEND_DELAY_SECONDS);
+		setAttempt((n) => n + 1);
 		// Escaped for Better Auth's double decode, or a signed OAuth query
 		// arrives with its `%2B`s turned into spaces (`#/lib/magic-link-callback`).
-		const { error } = await authClient.signIn.magicLink({
-			email,
-			callbackURL: magicLinkCallbackURL(redirect),
-		});
+		// The auth client reports HTTP errors as a value but lets a network
+		// failure throw; both become `{ message }` so a caller's cleanup runs.
+		try {
+			const { error } = await authClient.signIn.magicLink({
+				email,
+				callbackURL: magicLinkCallbackURL(redirect),
+			});
+			return error;
+		} catch {
+			return { message: GENERIC_ERROR };
+		}
+	}
+
+	async function onSubmit(e: React.FormEvent) {
+		e.preventDefault();
+		const id = ++requestId.current;
+		setStatus("sending");
+		setError(null);
+		const error = await requestLink();
+		if (id !== requestId.current) return;
 		if (error) {
 			setStatus("error");
-			setError(error.message ?? "Something went wrong. Please try again.");
+			setError(error.message ?? GENERIC_ERROR);
 			return;
 		}
 		setStatus("sent");
 		void router.invalidate();
+	}
+
+	async function onResend() {
+		const id = ++requestId.current;
+		setResending(true);
+		setResendNote(null);
+		setResendError(null);
+		const error = await requestLink();
+		if (id !== requestId.current) return;
+		setResending(false);
+		if (error) {
+			setResendError(error.message ?? GENERIC_ERROR);
+			return;
+		}
+		setResendNote("Sent again.");
+	}
+
+	function onChangeEmail() {
+		requestId.current++;
+		setStatus("idle");
+		setError(null);
+		setResending(false);
+		setResendNote(null);
+		setResendError(null);
 	}
 
 	return (
@@ -130,11 +194,46 @@ function SignIn() {
 									won't move on by itself.
 								</p>
 							) : null}
+							<p className="text-muted-foreground">
+								The link works for {MAGIC_LINK_EXPIRY_SECONDS / 60} minutes. Not
+								there? Check your spam folder.
+							</p>
 							{import.meta.env.DEV ? (
 								<p className="text-muted-foreground">
 									(Dev: the link is printed in the server console.)
 								</p>
 							) : null}
+							{resendError ? (
+								<p className="text-sm text-destructive" role="alert">
+									{resendError}
+								</p>
+							) : null}
+							{resendNote ? (
+								<output className="block text-muted-foreground">
+									{resendNote}
+								</output>
+							) : null}
+							<Button
+								type="button"
+								variant="outline"
+								className="min-h-11 w-full tabular-nums"
+								disabled={resending || retryIn > 0}
+								onClick={onResend}
+							>
+								{resending
+									? "Sending…"
+									: retryIn > 0
+										? `Send again in ${retryIn}s`
+										: "Send it again"}
+							</Button>
+							<Button
+								type="button"
+								variant="ghost"
+								className="min-h-11"
+								onClick={onChangeEmail}
+							>
+								Use a different email
+							</Button>
 						</div>
 					) : (
 						<form onSubmit={onSubmit} className="space-y-4">
