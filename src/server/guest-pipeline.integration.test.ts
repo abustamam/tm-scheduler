@@ -4051,11 +4051,9 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 				});
 				expect(pv.ok).toBe(true);
 				if (!pv.ok) return;
-				expect(pv.slotsReturned.map((x) => x.slotId)).toEqual(
-					expect.arrayContaining([kept]),
-				);
+				expect(pv.slotsReturned.map((x) => x.slotId)).toEqual([kept]);
 				expect(pv.slotsLeftAlone.map((x) => x.slotId)).toEqual([changed]);
-				expect(pv.speechesReturned).toBe(0);
+				expect(pv.speechIds).toEqual([]);
 
 				const res = await applyUnlinkGuestFromMember({
 					clubId: seed.clubId,

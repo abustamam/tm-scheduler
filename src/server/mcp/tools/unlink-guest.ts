@@ -12,8 +12,11 @@
  * replays and follows its rules (a recorded slot returns only while the member
  * still holds it, #1747), so the two cannot disagree. The hash covers the plan
  * as shown, so a listed slot that changed hands since the preview is
- * `PLAN_STALE` with a fresh plan. A change committed between that comparison and
- * the writer's own locks is not caught here; the writer re-reads under its locks.
+ * `PLAN_STALE` with a fresh plan. The comparison is repeated INSIDE the writer's
+ * locked transaction (`beforeWrite`, the `confirm_roles` pattern): the plan is
+ * recomputed on the locked transaction and its hash compared with the approved
+ * one, so an unlink + re-link to another member between the first check and the
+ * lock is stale, not applied.
  *
  * Refusals (not linked, converted for real, a guest in another club) are
  * `blocking` items in the plan; an apply against one writes nothing (`BLOCKED`).
@@ -64,6 +67,13 @@ const slotLine = (s: UnlinkSlotLine): SlotLine => ({
 	roleName: s.roleName,
 });
 
+/** Thrown from the writer's `beforeWrite`: the plan under the lock is not the approved one. */
+class StalePlan extends Error {
+	constructor(readonly plan: Plan) {
+		super("PLAN_STALE");
+	}
+}
+
 interface Plan {
 	guest: { id: string; name: string } | null;
 	/** The member the guest detaches from. */
@@ -73,6 +83,8 @@ interface Plan {
 	/** Recorded slots the member no longer holds: left where they are. */
 	slotsLeftAlone: SlotLine[];
 	speechesReturned: number;
+	/** Which speeches go back; the hash covers the ids, not just the count. */
+	speechIds: string[];
 	willSay: string[];
 	blocking: { code: string; message: string }[];
 }
@@ -109,11 +121,13 @@ export const unlinkGuestTool: McpToolDefinition = {
 		const { club, user } = await authorizeToken(ctx, args.clubId);
 		const guestId = args.guestId.toLowerCase();
 
-		const buildPlan = async (): Promise<Plan> => {
-			const pv = await previewUnlinkGuestFromMember({
-				clubId: club.clubId,
-				guestId,
-			});
+		const buildPlan = async (
+			tx?: Parameters<typeof previewUnlinkGuestFromMember>[1],
+		): Promise<Plan> => {
+			const pv = await previewUnlinkGuestFromMember(
+				{ clubId: club.clubId, guestId },
+				tx,
+			);
 			if (!pv.ok) {
 				return {
 					guest: null,
@@ -121,6 +135,7 @@ export const unlinkGuestTool: McpToolDefinition = {
 					slotsReturned: [],
 					slotsLeftAlone: [],
 					speechesReturned: 0,
+					speechIds: [],
 					willSay: [],
 					blocking: [{ code: pv.code, message: pv.message }],
 				};
@@ -128,9 +143,9 @@ export const unlinkGuestTool: McpToolDefinition = {
 			const willSay = [
 				`${pv.guestName} returns to Following up and is no longer marked joined.`,
 				`${pv.member.name} stays a member and keeps everything not listed here.`,
-				pv.slotsReturned.length === 0 && pv.speechesReturned === 0
+				pv.slotsReturned.length === 0 && pv.speechIds.length === 0
 					? "Nothing moves: no role slot or speech goes back to the guest."
-					: `${pv.slotsReturned.length} role slot${pv.slotsReturned.length === 1 ? "" : "s"} and ${pv.speechesReturned} speech${pv.speechesReturned === 1 ? "" : "es"} go back to the guest.`,
+					: `${pv.slotsReturned.length} role slot${pv.slotsReturned.length === 1 ? "" : "s"} and ${pv.speechIds.length} speech${pv.speechIds.length === 1 ? "" : "es"} go back to the guest.`,
 			];
 			if (pv.slotsLeftAlone.length > 0) {
 				willSay.push(
@@ -147,7 +162,8 @@ export const unlinkGuestTool: McpToolDefinition = {
 				member: pv.member,
 				slotsReturned: pv.slotsReturned.map(slotLine),
 				slotsLeftAlone: pv.slotsLeftAlone.map(slotLine),
-				speechesReturned: pv.speechesReturned,
+				speechesReturned: pv.speechIds.length,
+				speechIds: pv.speechIds,
 				willSay,
 				blocking: [],
 			};
@@ -185,6 +201,12 @@ export const unlinkGuestTool: McpToolDefinition = {
 				clubId: club.clubId,
 				guestId,
 				actorMemberId: club.membershipId,
+				// Under the writer's locks: the plan as it is NOW must be the plan
+				// the officer approved.
+				beforeWrite: async (tx) => {
+					const fresh = await buildPlan(tx);
+					if (hashOf(fresh) !== args.planHash) throw new StalePlan(fresh);
+				},
 			});
 			return {
 				applied: true,
@@ -200,8 +222,20 @@ export const unlinkGuestTool: McpToolDefinition = {
 						blocking: [{ code: "NOT_LINKED", message: e.message }],
 					});
 				}
+				if (e instanceof StalePlan) {
+					throw new McpError("PLAN_STALE", PLAN_STALE_MESSAGE, {
+						plan: withClub(e.plan),
+						planHash: hashOf(e.plan),
+					});
+				}
 				if (e.message === RECORD_CHANGED_MESSAGE) {
-					throw new McpError("PLAN_STALE", PLAN_STALE_MESSAGE);
+					// The guest's pointer moved between the writer's peek and its
+					// lock: plan again, outside the aborted transaction.
+					const fresh = await buildPlan();
+					throw new McpError("PLAN_STALE", PLAN_STALE_MESSAGE, {
+						plan: withClub(fresh),
+						planHash: hashOf(fresh),
+					});
 				}
 			}
 			throw e;
