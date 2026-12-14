@@ -14,7 +14,7 @@ export default defineRailway(() => {
     env: { DATABASE_URL: preserve() },
   });
   const gavelup = service("gavelup", {
-    source: github("abustamam/tm-scheduler", { checkSuites: false }),
+    source: github("abustamam/tm-scheduler", { checkSuites: true }),
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
     healthcheck: "/api/health",
     replicas: { "sfo": 1 },

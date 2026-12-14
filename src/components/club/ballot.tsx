@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import {
@@ -162,28 +162,48 @@ export function Ballot({
 		// Keyed by CATEGORY, not by "the last mutation", because two categories can
 		// be open at once and a phone can have both in flight. Each mutation carries
 		// its own variables into these callbacks, so the states never cross.
+		//
+		// At most one request per category is ever in flight (#1783), so a settle
+		// here is always for the request this phone sent last, unless a newer tap
+		// is waiting, in which case that tap is sent and this outcome is dropped.
 		onSuccess: (_r, v) => {
+			if (settleInFlight(v.category)) return;
 			setCast((s) => ({ ...s, [v.category]: "recorded" }));
 			setRefused((r) => ({ ...r, [v.category]: null }));
 		},
 		onError: (e, v) => {
+			if (settleInFlight(v.category)) return;
 			setCast((s) => ({ ...s, [v.category]: "failed" }));
 			setRefused((r) => ({ ...r, [v.category]: refusalOf(e) }));
 		},
 	});
 
-	/** Tap-to-cast: the vote goes the moment a name is tapped, and the card says
-	 *  "sending" until the server answers. There is deliberately no state in which
-	 *  a chosen name is sitting unsent behind a Submit button (#722).
-	 *
-	 *  One `nominee` in, both derivations here: the local selection key and the
-	 *  wire payload. Neither call site computes either. */
-	function vote(category: CategoryKey, nominee: Nominee) {
-		setPicked((p) => ({
-			...p,
-			[category]: { id: selectionKey(nominee), name: nominee.name },
-		}));
-		setCast((s) => ({ ...s, [category]: "sending" }));
+	// Per category: is a request out, and the newest nominee tapped since it left.
+	// Refs, because `vote()` and the settle callbacks read them synchronously.
+	const inFlight = useRef<Partial<Record<CategoryKey, true>>>({});
+	const waiting = useRef<Partial<Record<CategoryKey, Nominee>>>({});
+	useEffect(() => {
+		return () => {
+			// The ballot remounts when the picked voter changes. A tap still waiting
+			// belongs to the previous voter and must never be sent; the request
+			// already out is left to finish.
+			waiting.current = {};
+		};
+	}, []);
+
+	/** A request for `category` settled. Returns true when a waiting tap was
+	 *  sent in its place (so the caller leaves the card on "sending"). */
+	function settleInFlight(category: CategoryKey): boolean {
+		delete inFlight.current[category];
+		const next = waiting.current[category];
+		if (!next) return false;
+		delete waiting.current[category];
+		dispatch(category, next);
+		return true;
+	}
+
+	function dispatch(category: CategoryKey, nominee: Nominee) {
+		inFlight.current[category] = true;
 		send.mutate({
 			category,
 			// A write-in posts the NAME, never the folded key: the server re-derives
@@ -195,6 +215,26 @@ export function Ballot({
 					? { kind: "writeIn", name: nominee.name }
 					: { kind: nominee.kind, id: nominee.id },
 		});
+	}
+
+	/** Tap-to-cast: the vote goes the moment a name is tapped, and the card says
+	 *  "sending" until the server answers. There is deliberately no state in which
+	 *  a chosen name is sitting unsent behind a Submit button (#722).
+	 *
+	 *  One `nominee` in, both derivations here: the local selection key and the
+	 *  wire payload. Neither call site computes either.
+	 *
+	 *  One request per category (#1783): a tap made while one is out replaces any
+	 *  earlier waiting tap and goes when that request settles, so the last tap is
+	 *  the vote kept. */
+	function vote(category: CategoryKey, nominee: Nominee) {
+		setPicked((p) => ({
+			...p,
+			[category]: { id: selectionKey(nominee), name: nominee.name },
+		}));
+		setCast((s) => ({ ...s, [category]: "sending" }));
+		if (inFlight.current[category]) waiting.current[category] = nominee;
+		else dispatch(category, nominee);
 	}
 
 	// #770, before the waiting panel below, which would otherwise tell a phone
