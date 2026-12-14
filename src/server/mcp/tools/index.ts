@@ -38,6 +38,7 @@ import { getAgendaTool } from "./get-agenda";
 import { getAttendanceTool } from "./get-attendance";
 import { getImportReportTool } from "./get-import-report";
 import { getLineupBlastTool } from "./get-lineup-blast";
+import { getMeetingRecapTool } from "./get-meeting-recap";
 import { getMyFeedbackTool } from "./get-my-feedback";
 import { getMyScheduleTool } from "./get-my-schedule";
 import { listAgendaTemplatesTool } from "./list-agenda-templates";
@@ -73,6 +74,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	getAgendaTool,
 	getAttendanceTool,
 	getLineupBlastTool,
+	getMeetingRecapTool,
 	getImportReportTool,
 	getMyFeedbackTool,
 	getMyScheduleTool,
