@@ -31,6 +31,19 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+type BatchResult = Awaited<ReturnType<typeof batchCreateMeetings>>;
+
+function result(createdCount: number, skippedDates: string[]): BatchResult {
+	return {
+		createdCount,
+		created: Array.from({ length: createdCount }, (_, i) => ({
+			meetingId: `00000000-0000-4000-8000-00000000000${i}`,
+			date: "2027-02-03",
+		})),
+		skippedDates,
+	};
+}
+
 const CLUB_ID = "11111111-1111-4111-8111-111111111111";
 
 async function renderAndCreate() {
@@ -78,23 +91,20 @@ async function renderAndCreate() {
 describe("/admin/meetings/batch create outcome (#1785)", () => {
 	it("navigates to /schedule, not /roster", async () => {
 		// protects=landing where new meetings appear; fails_when=navigate targets /roster; no_claim=server fn mocked, no meetings created
-		vi.mocked(batchCreateMeetings).mockResolvedValue({
-			createdCount: 3,
-			skippedDates: [],
-		} as never);
+		vi.mocked(batchCreateMeetings).mockResolvedValue(result(3, []));
 		const navigate = await renderAndCreate();
 		await waitFor(() => expect(navigate).toHaveBeenCalled());
 		expect(navigate).toHaveBeenCalledWith(
-			expect.objectContaining({ to: "/schedule" }),
+			expect.objectContaining({
+				to: "/schedule",
+				search: { view: "members", count: "all" },
+			}),
 		);
 	});
 
 	it("says '1 meeting' for one created", async () => {
 		// protects=singular count; fails_when=toast reads 'Created 1 meetings'; no_claim=server fn mocked
-		vi.mocked(batchCreateMeetings).mockResolvedValue({
-			createdCount: 1,
-			skippedDates: [],
-		} as never);
+		vi.mocked(batchCreateMeetings).mockResolvedValue(result(1, []));
 		await renderAndCreate();
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith("Created 1 meeting."),
@@ -103,10 +113,9 @@ describe("/admin/meetings/batch create outcome (#1785)", () => {
 
 	it("appends the skipped count before the full stop", async () => {
 		// protects=plural plus skip message; fails_when=skipMsg dropped or misplaced; no_claim=server fn mocked
-		vi.mocked(batchCreateMeetings).mockResolvedValue({
-			createdCount: 3,
-			skippedDates: ["2027-01-06", "2027-01-13"],
-		} as never);
+		vi.mocked(batchCreateMeetings).mockResolvedValue(
+			result(3, ["2027-01-06", "2027-01-13"]),
+		);
 		await renderAndCreate();
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith(
