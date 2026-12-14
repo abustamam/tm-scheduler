@@ -54,7 +54,10 @@ they cite.
 ## Deployment target
 
 **Railway** (managed container PaaS) — see `docs/adr/0007-railway-managed-paas.md` (supersedes
-ADR-0003). Push to `main` auto-deploys; env vars are set in the Railway dashboard; Postgres is
+ADR-0003). Push to `main` auto-deploys, but only after CI on that commit has finished and passed
+(`gavelup` has `checkSuites: true` in `.railway/railway.ts`, Railway's "Wait for CI"; #1807). A red
+run on `main` means that commit is not deployed; the fix is a new commit or a re-run of the failed
+workflow. `db-backup` still deploys without waiting. Env vars are set in the Railway dashboard; Postgres is
 Railway's managed plugin (provides `DATABASE_URL`). This keeps the **single Node-server model**:
 the Nitro `node-server` build (`.output/server/index.mjs`) and the `node-postgres` pool in
 `src/db/index.ts` are unchanged. **Migrations apply at container startup**: `bun run build`
