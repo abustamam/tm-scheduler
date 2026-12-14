@@ -21,6 +21,7 @@ import {
 } from "#/lib/meeting-recurrence";
 import { navDestination } from "#/lib/nav-destinations";
 import { workspaceTitle } from "#/lib/page-title";
+import { plural } from "#/lib/plural";
 import {
 	batchCreateMeetings,
 	getClubMeetingDates,
@@ -166,8 +167,13 @@ function BatchMeetings() {
 			const skipMsg = result.skippedDates.length
 				? `, skipped ${result.skippedDates.length} already scheduled`
 				: "";
-			toast.success(`Created ${result.createdCount} meetings${skipMsg}.`);
-			await router.navigate({ to: "/roster" });
+			toast.success(
+				`Created ${plural(result.createdCount, "meeting")}${skipMsg}.`,
+			);
+			await router.navigate({
+				to: "/schedule",
+				search: { view: "members", count: "all" },
+			});
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Something went wrong.");
 			setSubmitting(false);
