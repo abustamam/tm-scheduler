@@ -1235,7 +1235,7 @@ describe("VP Membership guest card — ⋯ menu writes", () => {
 		// The confirm text names the case, so the admin is told before they click.
 		expect(confirm).toHaveBeenCalledWith(
 			expect.stringContaining(
-				"the member stays as set and keeps their roles, and only the guest card returns to Following up",
+				"that member stays on the roster, and any status or role the conversion changed is put back unless an admin has changed it since",
 			),
 		);
 	});

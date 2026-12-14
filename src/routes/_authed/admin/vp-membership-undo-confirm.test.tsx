@@ -109,9 +109,10 @@ describe("Undo conversion confirm text (#1748)", () => {
 		);
 	});
 
-	it("says a reused member stays on the roster with their account", async () => {
+	it("says a reused member stays on the roster, without claiming an account", async () => {
 		const t = await confirmTextFor(false);
-		expect(t).toContain("stays on the roster with their account");
+		expect(t).toContain("the member stays on the roster");
+		expect(t).not.toContain("with their account");
 		expect(t).not.toContain("removes the membership");
 	});
 });
