@@ -243,12 +243,12 @@ export const NAV_DESTINATIONS = [
 	},
 	{
 		key: "pathways-sync",
-		to: "/admin/sync-tokens",
+		to: "/admin/pathways-sync",
 		label: "Pathways sync",
 		group: "setup",
 		grant: "officer",
 		icon: RefreshCw,
-		alsoActiveOn: ["/admin/pathways-sync"],
+		alsoActiveOn: ["/admin/sync-tokens"],
 	},
 
 	{
