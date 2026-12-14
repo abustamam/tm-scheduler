@@ -54,4 +54,12 @@ describe("buildOfficerHome", () => {
 		expect(sections.map((s) => s.position)).toEqual(["treasurer"]);
 		expect(sections[0]?.tasks.some((t) => t.to === "/admin/dues")).toBe(true);
 	});
+
+	// protects=the VP Education "Keep Pathways progress current." task opens the paste page (#1786); fails_when=its link goes back to /admin/sync-tokens or the task is dropped; no_claim=any other task link
+	it("links the VP Education Pathways task to the paste page", () => {
+		const task = OFFICER_TASKS.vp_education.find(
+			(t) => t.description === "Keep Pathways progress current.",
+		);
+		expect(task?.to).toBe("/admin/pathways-sync");
+	});
 });
