@@ -28,6 +28,16 @@ describe("undoConversionConfirmText (#1748, #1752)", () => {
 		expect(t).not.toContain("only when");
 	});
 
+	it("says a history refusal can apply, never that it always does", () => {
+		for (const created of [true, undefined]) {
+			const t = undoConversionConfirmText("Ada", created);
+			expect(t).toContain("can be refused if");
+			expect(t).toContain("history of its own");
+			expect(t).not.toContain("other history");
+			expect(t).not.toContain("is refused if it has picked up");
+		}
+	});
+
 	it("says a reused membership is not deleted, and promises no specific outcome", () => {
 		const t = undoConversionConfirmText("Ada", false);
 		expect(t).toContain("the membership is not deleted");
@@ -78,6 +88,15 @@ describe("undoConversionConfirmText (#1748, #1752)", () => {
 		expect(t).toContain("depends on what has changed since");
 		expect(t).not.toContain("with the roles the conversion moved going back");
 		expect(t).not.toContain("is put back unless");
+	});
+
+	it("names the fields and scopes the removal refusal in the fallback text", () => {
+		const t = undoConversionConfirmText("Ada", undefined);
+		expect(t).toContain("status, club role or end date");
+		expect(t).toContain(
+			"otherwise the undo removes it, and can be refused if it has picked up history of its own",
+		);
+		expect(t).not.toContain("unless an admin has changed it since");
 	});
 });
 

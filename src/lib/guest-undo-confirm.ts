@@ -20,8 +20,8 @@ export function undoConversionConfirmText(
 			`created, handing back the roles it gave them that are still the ` +
 			`member's. Either way the undo is refused if the membership has been ` +
 			`merged with another record; the removal is also refused if the ` +
-			`member has a sign-in account or the membership has picked up other ` +
-			`history.`
+			`member has a sign-in account, and can be refused if the membership ` +
+			`has picked up history of its own.`
 		);
 	}
 	if (createdMembership === false) {
@@ -39,9 +39,9 @@ export function undoConversionConfirmText(
 		`Undo ${guestName}'s conversion? This returns them to Following up. If ` +
 		`the conversion created the membership: when an admin has changed its ` +
 		`status, club role or end date since, the membership and the roles it ` +
-		`holds are left as they are; otherwise the undo removes it, and is ` +
-		`refused if it has picked up other history. If it used an existing ` +
-		`member, the membership is not deleted. Which roles and speeches go ` +
+		`holds are left as they are; otherwise the undo removes it, and can ` +
+		`be refused if it has picked up history of its own. If it used an ` +
+		`existing member, the membership is not deleted. Which roles and speeches go ` +
 		`back to the guest, and whether a status or role the conversion ` +
 		`changed is put back, depends on what has changed since, and the undo ` +
 		`can be refused for a member who has a sign-in account.`
