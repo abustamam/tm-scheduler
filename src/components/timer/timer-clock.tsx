@@ -200,8 +200,9 @@ export function useWakeLock(active: boolean): void {
 		// The browser drops a screen lock when the page is hidden and does not
 		// give it back, and `active` does not change, so this effect would not run
 		// again: ask for it on every return to visible (#1784). The old sentinel is
-		// released first (a no-op if the browser already dropped it) so a lock that
-		// is somehow still held is not orphaned.
+		// released first because two visible events in a row (no hidden between
+		// them) leave the first lock held, and overwriting `sentinel.current` with
+		// a second one would orphan it. A no-op if the browser already dropped it.
 		const onVisibility = () => {
 			if (document.visibilityState !== "visible") return;
 			release();

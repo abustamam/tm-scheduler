@@ -567,13 +567,31 @@ describe("the wake lock", () => {
 		expect(request).not.toHaveBeenCalled();
 	});
 
-	it("throws nothing on a visible event with no wakeLock API", async () => {
-		// protects=Safari without the API still gets a stopwatch; fails_when=the listener dereferences navigator.wakeLock unguarded; no_claim=none beyond jsdom
+	it("registers no visibility listener and reports no error with no wakeLock API", async () => {
+		// protects=Safari without the API still gets a stopwatch and no stray listener; fails_when=a visibilitychange listener is registered before the wakeLock guard (it then dereferences navigator.wakeLock and throws, which jsdom reports on window "error" rather than rethrowing); no_claim=none beyond jsdom
 		vi.stubGlobal("navigator", { ...navigator, wakeLock: undefined });
-		await mount([row()]);
-		await tap(screen.getByRole("button", { name: "Start" }));
-		await act(async () => {});
-		expect(() => setVisibility("visible")).not.toThrow();
+		const add = vi.spyOn(document, "addEventListener");
+		const errors: unknown[] = [];
+		const onError = (e: ErrorEvent) => {
+			e.preventDefault();
+			errors.push(e.error);
+		};
+		window.addEventListener("error", onError);
+		try {
+			await mount([row()]);
+			await tap(screen.getByRole("button", { name: "Start" }));
+			await act(async () => {});
+			await act(async () => setVisibility("visible"));
+			expect(
+				add.mock.calls.filter(([type]) => type === "visibilitychange"),
+			).toHaveLength(0);
+			expect(errors).toEqual([]);
+			await advance(3_000);
+			expect(screen.getByText("0:03")).toBeTruthy();
+		} finally {
+			window.removeEventListener("error", onError);
+			add.mockRestore();
+		}
 	});
 
 	it("makes one request for two visible events before the first resolves, and releases every granted lock", async () => {
