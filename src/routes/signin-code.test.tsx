@@ -4,7 +4,6 @@
 // your account" card asks for the claim landing. The server function, the auth
 // client and the navigation seam are mocked at the module edge: this proves the
 // target `/signin` hands the code field, not that Better Auth signs anyone in.
-import { resolve } from "node:path";
 import {
 	createMemoryHistory,
 	createRootRoute,
@@ -22,22 +21,27 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/lib/auth-client", () => ({
-	authClient: { signIn: { emailOtp: vi.fn() } },
+	authClient: {
+		signIn: { emailOtp: vi.fn() },
+		useSession: () => ({ data: null, isPending: false }),
+	},
 }));
 vi.mock("#/lib/browser-location", () => ({
 	assignLocation: vi.fn(),
 	replaceLocation: vi.fn(),
 	reloadLocation: vi.fn(),
 }));
+// The club home route imports server modules that open the database client.
+vi.mock("#/db", () => ({ db: {} }));
 vi.mock("#/server/sign-in-request", () => ({ requestSignIn: vi.fn() }));
 
 import { authClient } from "#/lib/auth-client";
 import { assignLocation } from "#/lib/browser-location";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
 import { oauthAuthorizeContinuation } from "#/lib/oauth-continuation";
+import { ClaimAccountCard } from "#/routes/club.$clubId.index";
 import { Route } from "#/routes/signin";
 import { requestSignIn } from "#/server/sign-in-request";
-import { readSource } from "#/test/guard-source";
 
 const emailOtp = vi.mocked(authClient.signIn.emailOtp);
 const assign = vi.mocked(assignLocation);
@@ -127,18 +131,75 @@ describe("/signin: the code's landing", () => {
 });
 
 describe("ClaimAccountCard", () => {
+	async function sendFromCard() {
+		render(<ClaimAccountCard member={{ id: "p-7", name: "Ada Lovelace" }} />);
+		fireEvent.change(screen.getByLabelText("Your email"), {
+			target: { value: "ada@example.com" },
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+		});
+	}
+
 	// protects=the card's email request, and the code typed after it, both
 	// target /claim?person=<id>, so a code lands where the link would; fails_when=
-	// either target drifts from the other or from the claim path; no_claim=a
-	// rendered card: the component is private to the club home route, so this is a
-	// source check, and the integration suite proves the claim target round-trips.
-	it("asks for, and lands on, /claim?person=<id>", () => {
-		const source = readSource(resolve(__dirname, "club.$clubId.index.tsx"));
-		expect(source).toContain(
-			"const claimTarget = `/claim?person=${member.id}`",
-		);
-		expect(source).toContain("callbackURL: claimTarget");
-		expect(source).toContain('surface: "claim"');
-		expect(source).toContain("target={() => claimTarget}");
+	// either target drifts from the other or from the claim path; no_claim=Better
+	// Auth signs anyone in (the integration suite proves the claim target
+	// round-trips).
+	it("asks for, and lands on, /claim?person=<id>", async () => {
+		await sendFromCard();
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(request.mock.calls[0]?.[0]).toEqual({
+			data: {
+				email: "ada@example.com",
+				callbackURL: "/claim?person=p-7",
+				surface: "claim",
+			},
+		});
+		fireEvent.change(screen.getByLabelText(/6-digit code/), {
+			target: { value: "493027" },
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+		});
+		expect(emailOtp).toHaveBeenCalledWith({
+			email: "ada@example.com",
+			otp: "493027",
+		});
+		expect(assign).toHaveBeenCalledWith("/claim?person=p-7");
+	});
+
+	// protects=a member whose code expired or who used its 3 attempts can ask for
+	// a new email from the card's sent state (the code field's errors say so);
+	// fails_when=the sent state has no resend control or it does not call
+	// requestSignIn again with the same claim target; no_claim=a send cooldown
+	// (the server's per-address limiter is its own test).
+	it("offers to send the email again from the sent state", async () => {
+		await sendFromCard();
+		request.mockClear();
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Send it again" }));
+		});
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(request.mock.calls[0]?.[0]).toEqual({
+			data: {
+				email: "ada@example.com",
+				callbackURL: "/claim?person=p-7",
+				surface: "claim",
+			},
+		});
+		expect(screen.getByText("Sent again.")).toBeTruthy();
+	});
+
+	// protects=a failed resend says so and leaves the code field in place;
+	// fails_when=the failure is swallowed or the sent state is dropped.
+	it("reports a failed resend and keeps the sent state", async () => {
+		await sendFromCard();
+		request.mockResolvedValueOnce({ ok: false, message: "Too many tries." });
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Send it again" }));
+		});
+		expect(screen.getByRole("alert").textContent).toBe("Too many tries.");
+		expect(screen.getByLabelText(/6-digit code/)).toBeTruthy();
 	});
 });

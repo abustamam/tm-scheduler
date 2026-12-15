@@ -332,7 +332,7 @@ function ClubHome() {
  * name is only attached when the verified email matches, so this can't hijack a
  * name that belongs to someone else.
  */
-function ClaimAccountCard({ member }: { member: StoredMember }) {
+export function ClaimAccountCard({ member }: { member: StoredMember }) {
 	const { data: session, isPending } = authClient.useSession();
 	// Where the link, and the code, land: finishing the claim for this person.
 	const claimTarget = `/claim?person=${member.id}`;
@@ -341,15 +341,15 @@ function ClaimAccountCard({ member }: { member: StoredMember }) {
 		"idle",
 	);
 	const [error, setError] = useState<string | null>(null);
+	const [resending, setResending] = useState(false);
+	const [resendNote, setResendNote] = useState<string | null>(null);
+	const [resendError, setResendError] = useState<string | null>(null);
 
 	// Only offer this to visitors who aren't already signed in.
 	if (isPending || session) return null;
 
-	async function onSubmit(e: React.FormEvent) {
-		e.preventDefault();
-		if (!email.trim() || status === "sending") return;
-		setStatus("sending");
-		setError(null);
+	/** The one place the email is requested; the form and the resend share it. */
+	async function requestEmail(): Promise<string | null> {
 		let result: Awaited<ReturnType<typeof requestSignIn>>;
 		try {
 			result = await requestSignIn({
@@ -365,12 +365,35 @@ function ClaimAccountCard({ member }: { member: StoredMember }) {
 				message: "Something went wrong. Please try again.",
 			};
 		}
-		if (!result.ok) {
+		return result.ok ? null : result.message;
+	}
+
+	async function onSubmit(e: React.FormEvent) {
+		e.preventDefault();
+		if (!email.trim() || status === "sending") return;
+		setStatus("sending");
+		setError(null);
+		const message = await requestEmail();
+		if (message) {
 			setStatus("error");
-			setError(result.message);
+			setError(message);
 			return;
 		}
 		setStatus("sent");
+	}
+
+	async function onResend() {
+		if (resending) return;
+		setResending(true);
+		setResendNote(null);
+		setResendError(null);
+		const message = await requestEmail();
+		setResending(false);
+		if (message) {
+			setResendError(message);
+			return;
+		}
+		setResendNote("Sent again.");
 	}
 
 	if (status === "sent") {
@@ -390,6 +413,25 @@ function ClaimAccountCard({ member }: { member: StoredMember }) {
 						to your account.
 					</p>
 					<SignInCodeField email={email.trim()} target={() => claimTarget} />
+					{resendError ? (
+						<p className="text-sm text-destructive" role="alert">
+							{resendError}
+						</p>
+					) : null}
+					{resendNote ? (
+						<output className="block text-muted-foreground">
+							{resendNote}
+						</output>
+					) : null}
+					<Button
+						type="button"
+						variant="outline"
+						className="min-h-11 w-full sm:w-auto"
+						disabled={resending}
+						onClick={onResend}
+					>
+						{resending ? "Sending…" : "Send it again"}
+					</Button>
 				</div>
 			</div>
 		);

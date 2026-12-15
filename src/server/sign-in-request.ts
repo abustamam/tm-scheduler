@@ -16,7 +16,8 @@ export const requestSignIn = createServerFn({ method: "POST" })
 		z
 			.object({
 				email: z.string().trim().min(1).max(320),
-				callbackURL: z.string().max(4096),
+				// 2048 (`safeRedirect`'s limit) plus the `%` -> `%25` escaping, at most 3x.
+				callbackURL: z.string().max(6144),
 				surface: z.enum(["signin", "claim", "one-tap"]),
 			})
 			.parse(i),

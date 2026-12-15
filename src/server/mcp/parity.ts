@@ -569,6 +569,13 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("members", "bulkImportMembers", "admin", { tool: "add_members" }),
 	row("account-invite", "inviteMember", "admin", { gap: true }),
 	row("account-invite", "inviteAllMembers", "admin", { gap: true }),
+	row("sign-in-request", "requestSignIn", "public", {
+		notOnConnector: {
+			category: "sign-in flow",
+			reason:
+				"sign-in is a browser flow, and a connector caller is already authenticated",
+		},
+	}),
 	row("account-invite", "finishAccountClaim", "self", {
 		notOnConnector: {
 			category: "sign-in flow",

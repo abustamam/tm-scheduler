@@ -2,6 +2,7 @@ import { isAPIError } from "better-auth/api";
 import { sendEmail } from "#/lib/email";
 import { buildSignInEmail } from "#/lib/magic-link-email";
 import {
+	describeError,
 	runWithSignInCapture,
 	type SignInSurface,
 	signInRequestedLine,
@@ -41,6 +42,11 @@ export interface RequestSignInInput {
 	surface: SignInSurface;
 }
 
+/** The inverse of `magicLinkCallbackURL`: every `%` in the original is `%25`. */
+function unescapeCallbackURL(callbackURL: string): string {
+	return callbackURL.replaceAll("%25", "%");
+}
+
 export type RequestSignInResult = { ok: true } | { ok: false; message: string };
 
 /**
@@ -74,8 +80,11 @@ export async function sendSignInEmail(
 ): Promise<RequestSignInResult> {
 	const email = input.email.trim();
 	// `callbackURL` goes into a link that mints a session, so it is checked here
-	// as `/signin` checks its own target: an on-origin path or nothing.
-	if (safeRedirect(input.callbackURL, "") === "") {
+	// as `/signin` checks its own target: an on-origin path or nothing. It
+	// arrives ESCAPED (`magicLinkCallbackURL` writes every `%` as `%25`), so the
+	// check runs on the target `/signin` validated, not on the escaped form:
+	// escaping can grow a 2048-character target past `safeRedirect`'s limit.
+	if (safeRedirect(unescapeCallbackURL(input.callbackURL), "") === "") {
 		return { ok: false, message: SIGN_IN_GENERIC_ERROR };
 	}
 
@@ -117,7 +126,7 @@ export async function sendSignInEmail(
 		if (isAPIError(err) && err.statusCode === 400 && err.message) {
 			return { ok: false, message: err.message };
 		}
-		console.error("sign-in email failed", err);
+		console.error("sign-in email failed", describeError(err));
 		return { ok: false, message: SIGN_IN_GENERIC_ERROR };
 	}
 	console.info(signInRequestedLine(input.surface));

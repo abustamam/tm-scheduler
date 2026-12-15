@@ -39,6 +39,8 @@ const EXEMPT: Record<string, string> = {
 	"__root.tsx": "the app shell (providers, <head>), not a page",
 	"_authed.tsx": "the signed-in layout; <AppShell> carries the disclaimer",
 	"signin.tsx": "conversion surface with its own chrome; out of scope for #865",
+	"signin_.continue.tsx":
+		"conversion surface with its own chrome, like signin.tsx; out of scope for #865",
 	"claim.tsx": "conversion surface with its own chrome; out of scope for #865",
 	"oauth.consent.tsx":
 		"transactional surface with its own chrome; out of scope for #865",

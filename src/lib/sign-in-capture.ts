@@ -62,3 +62,16 @@ export function signInRequestedLine(surface: SignInSurface): string {
 export function signInCompletedLine(method: SignInMethod): string {
 	return `signin.completed ${JSON.stringify({ method })}`;
 }
+
+/**
+ * What may be logged about a failure: its class and, for a Postgres error, its
+ * code. Never `err.message` or the error object: a Drizzle error carries its
+ * query and bound params (an address, a code, a token).
+ */
+export function describeError(err: unknown): string {
+	if (!(err instanceof Error)) return "non-error thrown";
+	const code = (err as { code?: unknown }).code;
+	return typeof code === "string" && /^[A-Za-z0-9_]{1,16}$/.test(code)
+		? `${err.name} (${code})`
+		: err.name;
+}

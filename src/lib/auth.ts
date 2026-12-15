@@ -41,6 +41,7 @@ import {
 	SESSION_REFRESH_SECONDS,
 } from "#/lib/session-lifetime";
 import {
+	describeError,
 	openSignInCaptureFor,
 	signInCompletedLine,
 } from "#/lib/sign-in-capture";
@@ -124,7 +125,7 @@ export const auth = betterAuth({
 					try {
 						await finishSignIn(session.userId, context?.path);
 					} catch (err) {
-						console.error("sign-in cleanup failed", err);
+						console.error("sign-in cleanup failed", describeError(err));
 					}
 					try {
 						await linkPersonToUser(session.userId);
@@ -340,6 +341,9 @@ export const auth = betterAuth({
 			otpLength: 6,
 			expiresIn: SIGN_IN_EXPIRY_SECONDS,
 			allowedAttempts: 3,
+			// The row holds a hash, not the code: a database read does not yield a
+			// usable code. The mail is the only place the code exists in clear.
+			storeOTP: "hashed",
 			sendVerificationOTP: async ({ email, otp, type }) => {
 				if (type !== "sign-in") return;
 				const capture = openSignInCaptureFor(email);

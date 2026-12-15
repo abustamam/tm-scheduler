@@ -126,3 +126,18 @@ describe("/signin/continue", () => {
 		expect(screen.getByRole("alert").textContent).toContain("incomplete");
 	});
 });
+
+describe("/signin/continue response headers", () => {
+	// protects=the page that holds a session-minting token in its URL is not
+	// framed, does not leak the URL as a Referer, and is not cached;
+	// fails_when=any of the four headers is dropped or loosened; no_claim=the
+	// headers reach the wire (Start serves `headers()` for the route; the
+	// consent page's test pins the same pattern).
+	it("is served unframed, with no referrer and no cache", () => {
+		const headers = (Route.options.headers as () => Record<string, string>)();
+		expect(headers["Content-Security-Policy"]).toBe("frame-ancestors 'none'");
+		expect(headers["X-Frame-Options"]).toBe("DENY");
+		expect(headers["Referrer-Policy"]).toBe("no-referrer");
+		expect(headers["Cache-Control"]).toBe("no-store");
+	});
+});

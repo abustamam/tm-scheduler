@@ -30,7 +30,7 @@ import {
 	type MockInstance,
 	vi,
 } from "vitest";
-import { user, verification } from "#/db/schema";
+import { session as sessionTable, user, verification } from "#/db/schema";
 import { hasTestDb, testDb } from "#/test/db";
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
@@ -285,23 +285,79 @@ describe.skipIf(!hasTestDb)("one email, a code and a link (#1861)", () => {
 		);
 	});
 
-	// protects=a GET of the emailed URL reaches no auth endpoint, so it creates no
-	// session and spends neither credential; the click (its rewrite to the verify
-	// URL) then signs in; fails_when=the emailed URL is an /api/auth path, or the
-	// credentials are consumed before the click; no_claim=the page does nothing on
-	// load: signin.continue.test.tsx renders it and watches the location.
-	it("AC4: the emailed URL spends nothing; the tap signs in", async () => {
-		const email = addr("continue");
-		const { code, links } = await request(email);
-		const emailed = new URL(links[0] as string);
-		expect(emailed.pathname).toBe("/signin/continue");
-		// A scanner's GET of that page never touches the credentials.
-		expect(await codeRows(email)).toBe(1);
-		expect(await linkRows(email)).toBe(1);
-		// The code still works at this point: check it before tapping? It would
-		// spend the link too (one email, one sign-in), so only the tap is run.
-		expect(code).toMatch(/^\d{6}$/);
-		const tapped = await tapContinue(links[0] as string);
+	/**
+	 * A scanner's visit: GET the emailed URL, once through the auth handler (it
+	 * is not an auth route, so it must answer nothing that signs in) and once as
+	 * the page the app serves, server-rendered from the same URL.
+	 */
+	async function scannerGet(emailedUrl: string, email: string) {
+		const viaHandler = await loaded.handler(
+			new Request(emailedUrl, { headers: { "x-real-ip": freshIp() } }),
+		);
+		const { createElement } = await import("react");
+		const { renderToString } = await import("react-dom/server");
+		const {
+			createMemoryHistory,
+			createRootRoute,
+			createRoute,
+			createRouter,
+			RouterProvider,
+		} = await import("@tanstack/react-router");
+		const { Route } = await import("#/routes/signin_.continue");
+		const root = createRootRoute();
+		const page = createRoute({
+			getParentRoute: () => root,
+			path: "/signin/continue",
+			validateSearch: Route.options.validateSearch,
+			component: Route.options.component,
+		});
+		const url = new URL(emailedUrl);
+		const router = createRouter({
+			routeTree: root.addChildren([page]),
+			history: createMemoryHistory({
+				initialEntries: [`${url.pathname}${url.search}`],
+			}),
+		});
+		await router.load();
+		const html = renderToString(createElement(RouterProvider, { router }));
+		const people = await testDb
+			.select({ id: user.id })
+			.from(user)
+			.where(eq(user.email, email));
+		return { viaHandler, html, signedIn: people.length > 0 };
+	}
+
+	// protects=a GET of the emailed URL (what a mail scanner does) creates no
+	// session and spends neither credential: afterwards the code signs in on one
+	// send and the link signs in on another; fails_when=the emailed URL is an
+	// /api/auth path, the page's render verifies, or the credentials are spent by
+	// the visit; no_claim=the page does nothing in a browser on load:
+	// signin.continue.test.tsx renders it and watches the location.
+	it("AC4: a GET of the emailed URL spends nothing; the code and the tap both still sign in", async () => {
+		const byCode = addr("continue-code");
+		const sentCode = await request(byCode);
+		const gotCode = await scannerGet(sentCode.links[0] as string, byCode);
+		expect(new URL(sentCode.links[0] as string).pathname).toBe(
+			"/signin/continue",
+		);
+		expect(gotCode.viaHandler.headers.getSetCookie()).toHaveLength(0);
+		expect(gotCode.viaHandler.status).not.toBe(302);
+		expect(gotCode.html).toContain("Continue to GavelUp");
+		expect(gotCode.signedIn).toBe(false);
+		expect(await codeRows(byCode)).toBe(1);
+		expect(await linkRows(byCode)).toBe(1);
+		const typed = await typeCode(byCode, sentCode.code);
+		expect(typed.status).toBe(200);
+		expect(typed.headers.getSetCookie().length).toBeGreaterThan(0);
+
+		const byLink = addr("continue-link");
+		const sentLink = await request(byLink);
+		const gotLink = await scannerGet(sentLink.links[0] as string, byLink);
+		expect(gotLink.viaHandler.headers.getSetCookie()).toHaveLength(0);
+		expect(gotLink.signedIn).toBe(false);
+		expect(await codeRows(byLink)).toBe(1);
+		expect(await linkRows(byLink)).toBe(1);
+		const tapped = await tapContinue(sentLink.links[0] as string);
 		expect(tapped.status).toBe(302);
 		expect(tapped.headers.getSetCookie().length).toBeGreaterThan(0);
 	});
@@ -503,25 +559,136 @@ describe.skipIf(!hasTestDb)("one email, a code and a link (#1861)", () => {
 	});
 
 	// protects=the code plugin's other routes are not a way around that limiter:
-	// a POST to send-verification-otp over HTTP is refused, mails nothing and
-	// writes no code; fails_when=the route answers; no_claim=every plugin route
-	// (they share the one prefix check).
-	it("refuses the code plugin's send route over HTTP", async () => {
+	// a POST to either arm of the refusal (`/email-otp/*` and
+	// `/forget-password/email-otp`) over HTTP is refused, mails nothing and
+	// writes no code; fails_when=either route answers; no_claim=the other
+	// `/email-otp/*` routes, which share the first arm's prefix with the send route.
+	it.each([
+		["/email-otp/send-verification-otp", { type: "sign-in" }],
+		["/forget-password/email-otp", {}],
+	])("refuses %s over HTTP", async (route, extra) => {
 		const email = addr("http");
 		const res = await loaded.handler(
-			new Request(`${oauth.TEST_ISSUER}/email-otp/send-verification-otp`, {
+			new Request(`${oauth.TEST_ISSUER}${route}`, {
 				method: "POST",
 				headers: {
 					"content-type": "application/json",
 					origin: oauth.TEST_ORIGIN,
 					"x-real-ip": freshIp(),
 				},
-				body: JSON.stringify({ email, type: "sign-in" }),
+				body: JSON.stringify({ email, ...extra }),
 			}),
 		);
 		expect(res.status).toBe(404);
 		expect(sent).not.toHaveBeenCalled();
 		expect(await codeRows(email)).toBe(0);
+	});
+
+	// protects=a continuation `/signin` accepted (up to `safeRedirect`'s 2048
+	// characters) still sends once its `%` are escaped to `%25`, which can grow it
+	// past 2048; fails_when=the server checks the length of the ESCAPED
+	// callbackURL; no_claim=a target over 2048 unescaped: that one is refused, as
+	// `/signin` refuses it.
+	it("sends for a 2048-character continuation whose escaping grows past 2048", async () => {
+		const email = addr("long");
+		const target = `/oauth2/authorize?${"a%41".repeat(Math.floor((2048 - 18) / 4))}`;
+		expect(target.length).toBeLessThanOrEqual(2048);
+		expect(target.length).toBeGreaterThan(2040);
+		const callbackURL = magicLinkCallbackURL(target);
+		expect(callbackURL.length).toBeGreaterThan(2048);
+		const result = await sendSignInEmail(
+			{ email, callbackURL, surface: "signin" },
+			headersFor(),
+		);
+		expect(result).toEqual({ ok: true });
+		expect(mailTo(email)).toHaveLength(1);
+		const tooLong = await sendSignInEmail(
+			{
+				email: addr("longer"),
+				callbackURL: magicLinkCallbackURL(`${target}aaaaaaaa`),
+				surface: "signin",
+			},
+			headersFor(),
+		);
+		expect(tooLong.ok).toBe(false);
+	});
+
+	// protects=a failure in the send logs a class and a code, not the error: a
+	// Drizzle error carries its bound params (the address, a code, a token);
+	// fails_when=the line logs the error object, its message, or the address;
+	// no_claim=the shape of Better Auth's own logs.
+	it("logs no address or parameter when the send fails", async () => {
+		const email = addr("logfail");
+		const boom = Object.assign(new Error(`Postgres said: ${email} 123456`), {
+			code: "23505",
+		});
+		sent.mockRejectedValueOnce(boom);
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const result = await sendSignInEmail(
+				{
+					email,
+					callbackURL: magicLinkCallbackURL("/officers"),
+					surface: "signin",
+				},
+				headersFor(),
+			);
+			expect(result.ok).toBe(false);
+			const logged = err.mock.calls.map((c) => c.map(String).join(" "));
+			expect(logged).toHaveLength(1);
+			expect(logged[0]).toContain("sign-in email failed");
+			expect(logged[0]).not.toContain("@");
+			expect(logged[0]).not.toContain("123456");
+			expect(logged[0]).not.toContain("Postgres said");
+		} finally {
+			err.mockRestore();
+		}
+	});
+
+	// protects=same for the cleanup that runs when a session is created: the
+	// delete fails with a params-carrying error and the sign-in still succeeds,
+	// logging neither the address nor the code; fails_when=the cleanup line logs
+	// the error; no_claim=the other two hooks' lines (they log their own errors).
+	it("logs no address or parameter when the cleanup fails, and signs in anyway", async () => {
+		const email = addr("cleanfail");
+		const { code } = await request(email);
+		// Better Auth's own deletes (consuming the code) come first; the cleanup in
+		// `finishSignIn` runs after the session row is inserted, so only a delete
+		// issued after that insert is made to fail.
+		const realDelete = testDb.delete.bind(testDb);
+		const realInsert = testDb.insert.bind(testDb);
+		let sessionInserted = false;
+		const ins = vi.spyOn(testDb, "insert").mockImplementation(((
+			...args: Parameters<typeof realInsert>
+		) => {
+			if (args[0] === sessionTable) sessionInserted = true;
+			return realInsert(...args);
+		}) as typeof realInsert);
+		const del = vi.spyOn(testDb, "delete").mockImplementation(((
+			...args: Parameters<typeof realDelete>
+		) => {
+			if (!sessionInserted) return realDelete(...args);
+			throw Object.assign(
+				new Error(`delete from verification where id = ${email} -- ${code}`),
+				{ code: "57014" },
+			);
+		}) as typeof realDelete);
+		const err = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const res = await typeCode(email, code);
+			expect(res.status).toBe(200);
+			const logged = err.mock.calls
+				.map((c) => c.map(String).join(" "))
+				.filter((l) => l.includes("sign-in cleanup failed"));
+			expect(logged).toHaveLength(1);
+			expect(logged[0]).not.toContain("@");
+			expect(logged[0]).not.toContain(code);
+			expect(logged[0]).not.toContain("delete from");
+		} finally {
+			del.mockRestore();
+			ins.mockRestore();
+			err.mockRestore();
+		}
 	});
 
 	// protects=a callbackURL that is not an on-origin path is never put into a
