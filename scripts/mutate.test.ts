@@ -97,4 +97,33 @@ describe("scripts/mutate.sh", () => {
 		expect(r.out).not.toMatch(/KILLED|SURVIVED/);
 		expect(readFileSync(TARGET, "utf8")).toBe(TARGET_SRC);
 	}, 120_000);
+
+	it("reports the TOTAL failed count across several test files, not the first file's", () => {
+		const t2 = join(DIR, "second.test.ts");
+		writeFileSync(
+			t2,
+			`import { expect, it } from "vitest";
+import { add } from "./target";
+it("adds again", () => expect(add(4, 5)).toBe(9));
+`,
+		);
+		const r = mutate([TARGET, "--literal", "a + b", "a - b", "flip add", TEST, t2]);
+		expect(r.out).toContain("KILLED (2 failed)");
+		expect(readFileSync(TARGET, "utf8")).toBe(TARGET_SRC);
+	}, 120_000);
+
+	it("refuses a red baseline without reporting a verdict", () => {
+		const red = join(DIR, "red.test.ts");
+		writeFileSync(
+			red,
+			`import { expect, it } from "vitest";
+it("is red before any mutation", () => expect(1).toBe(2));
+`,
+		);
+		const r = mutate([TARGET, "--literal", "a + b", "a - b", "red base", red]);
+		expect(r.code).not.toBe(0);
+		expect(r.out).toContain("baseline is already RED");
+		expect(r.out).not.toMatch(/KILLED|SURVIVED/);
+		expect(readFileSync(TARGET, "utf8")).toBe(TARGET_SRC);
+	}, 120_000);
 });
