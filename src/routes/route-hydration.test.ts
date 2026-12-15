@@ -140,6 +140,10 @@ const COVERED: Record<string, { who: Who; url: (f: Fixture) => string }> = {
 	"/districts": { who: "signed-out", url: () => "/districts" },
 	"/request-access": { who: "signed-out", url: () => "/request-access" },
 	"/signin": { who: "signed-out", url: () => "/signin" },
+	"/signin/continue": {
+		who: "signed-out",
+		url: () => "/signin/continue?token=sweep&callbackURL=%2F",
+	},
 	"/tour": { who: "signed-out", url: () => "/tour" },
 	"/timer": { who: "signed-out", url: () => "/timer" },
 	"/unsubscribe": { who: "signed-out", url: () => "/unsubscribe" },

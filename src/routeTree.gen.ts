@@ -21,6 +21,7 @@ import { Route as AboutRouteImport } from './routes/about'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ResourcesIndexRouteImport } from './routes/resources.index'
+import { Route as SigninContinueRouteImport } from './routes/signin_.continue'
 import { Route as ResourcesWhichPathRouteImport } from './routes/resources.which-path'
 import { Route as ResourcesEvaluationResourcesRouteImport } from './routes/resources.evaluation-resources'
 import { Route as ResourcesSlugRouteImport } from './routes/resources.$slug'
@@ -159,6 +160,11 @@ const IndexRoute = IndexRouteImport.update({
 const ResourcesIndexRoute = ResourcesIndexRouteImport.update({
   id: '/resources/',
   path: '/resources/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SigninContinueRoute = SigninContinueRouteImport.update({
+  id: '/signin_/continue',
+  path: '/signin/continue',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ResourcesWhichPathRoute = ResourcesWhichPathRouteImport.update({
@@ -619,6 +625,7 @@ export interface FileRoutesByFullPath {
   '/resources/$slug': typeof ResourcesSlugRoute
   '/resources/evaluation-resources': typeof ResourcesEvaluationResourcesRoute
   '/resources/which-path': typeof ResourcesWhichPathRoute
+  '/signin/continue': typeof SigninContinueRoute
   '/resources/': typeof ResourcesIndexRoute
   '/admin/action-items': typeof AuthedAdminActionItemsRoute
   '/admin/agendas': typeof AuthedAdminAgendasRoute
@@ -710,6 +717,7 @@ export interface FileRoutesByTo {
   '/resources/$slug': typeof ResourcesSlugRoute
   '/resources/evaluation-resources': typeof ResourcesEvaluationResourcesRoute
   '/resources/which-path': typeof ResourcesWhichPathRoute
+  '/signin/continue': typeof SigninContinueRoute
   '/resources': typeof ResourcesIndexRoute
   '/admin/action-items': typeof AuthedAdminActionItemsRoute
   '/admin/agendas': typeof AuthedAdminAgendasRoute
@@ -805,6 +813,7 @@ export interface FileRoutesById {
   '/resources/$slug': typeof ResourcesSlugRoute
   '/resources/evaluation-resources': typeof ResourcesEvaluationResourcesRoute
   '/resources/which-path': typeof ResourcesWhichPathRoute
+  '/signin_/continue': typeof SigninContinueRoute
   '/resources/': typeof ResourcesIndexRoute
   '/_authed/admin/action-items': typeof AuthedAdminActionItemsRoute
   '/_authed/admin/agendas': typeof AuthedAdminAgendasRoute
@@ -900,6 +909,7 @@ export interface FileRouteTypes {
     | '/resources/$slug'
     | '/resources/evaluation-resources'
     | '/resources/which-path'
+    | '/signin/continue'
     | '/resources/'
     | '/admin/action-items'
     | '/admin/agendas'
@@ -991,6 +1001,7 @@ export interface FileRouteTypes {
     | '/resources/$slug'
     | '/resources/evaluation-resources'
     | '/resources/which-path'
+    | '/signin/continue'
     | '/resources'
     | '/admin/action-items'
     | '/admin/agendas'
@@ -1085,6 +1096,7 @@ export interface FileRouteTypes {
     | '/resources/$slug'
     | '/resources/evaluation-resources'
     | '/resources/which-path'
+    | '/signin_/continue'
     | '/resources/'
     | '/_authed/admin/action-items'
     | '/_authed/admin/agendas'
@@ -1169,6 +1181,7 @@ export interface RootRouteChildren {
   ResourcesSlugRoute: typeof ResourcesSlugRoute
   ResourcesEvaluationResourcesRoute: typeof ResourcesEvaluationResourcesRoute
   ResourcesWhichPathRoute: typeof ResourcesWhichPathRoute
+  SigninContinueRoute: typeof SigninContinueRoute
   ResourcesIndexRoute: typeof ResourcesIndexRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiPathwaysIngestRoute: typeof ApiPathwaysIngestRoute
@@ -1279,6 +1292,13 @@ declare module '@tanstack/react-router' {
       path: '/resources'
       fullPath: '/resources/'
       preLoaderRoute: typeof ResourcesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/signin_/continue': {
+      id: '/signin_/continue'
+      path: '/signin/continue'
+      fullPath: '/signin/continue'
+      preLoaderRoute: typeof SigninContinueRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/resources/which-path': {
@@ -1994,6 +2014,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResourcesSlugRoute: ResourcesSlugRoute,
   ResourcesEvaluationResourcesRoute: ResourcesEvaluationResourcesRoute,
   ResourcesWhichPathRoute: ResourcesWhichPathRoute,
+  SigninContinueRoute: SigninContinueRoute,
   ResourcesIndexRoute: ResourcesIndexRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiPathwaysIngestRoute: ApiPathwaysIngestRoute,

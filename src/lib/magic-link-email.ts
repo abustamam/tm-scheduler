@@ -4,11 +4,13 @@ import {
 	EMAIL_CHANGE_LINK_LIFETIME_SECONDS,
 } from "#/lib/member-email-change";
 
-// Single source of truth for the magic-link TTL: src/lib/auth.ts imports this
-// for the magicLink `expiresIn`, and the email copy below derives its wording
-// from it, so the displayed duration can never drift from the actual TTL.
-export const MAGIC_LINK_EXPIRY_SECONDS = 60 * 5;
-const EXPIRY_MINUTES = MAGIC_LINK_EXPIRY_SECONDS / 60;
+// Single source of truth for how long a sign-in credential lives (#1861): the
+// magic link and the 6-digit code from the same email share it. src/lib/auth.ts
+// imports it for both plugins' `expiresIn`, and the email copy below derives
+// its wording from it, so the displayed duration can never drift from the
+// actual TTL. Roster invites use the same link, so they inherit it.
+export const SIGN_IN_EXPIRY_SECONDS = 60 * 15;
+const EXPIRY_MINUTES = SIGN_IN_EXPIRY_SECONDS / 60;
 
 export interface MagicLinkEmail {
 	subject: string;
@@ -50,6 +52,63 @@ export function buildMagicLinkEmail(url: string): MagicLinkEmail {
       </p>
       <p style="font-size:13px;line-height:1.5;color:#a1a1aa;margin:24px 0 0;">
         This link expires in ${EXPIRY_MINUTES} minutes. If you didn't request it, you can safely ignore this email.
+      </p>
+    </div>
+  </body>
+</html>`;
+
+	return { subject, html, text };
+}
+
+/**
+ * Build the ONE email a member-requested sign-in sends (#1861): the 6-digit
+ * code first and large, then a "Sign in" button, then the lifetime line.
+ *
+ * `continueUrl` is the `/signin/continue` page, never Better Auth's verify
+ * URL: a mail scanner or link preview that fetches it must not sign anyone in.
+ * The code is digits and the URL is built by the server, so neither needs
+ * escaping beyond the attribute quoting below.
+ */
+export function buildSignInEmail(
+	continueUrl: string,
+	code: string,
+): MagicLinkEmail {
+	const subject = `${code} is your GavelUp sign-in code`;
+
+	const text = [
+		"Sign in to GavelUp",
+		"",
+		"Type this code into the page where you asked to sign in:",
+		"",
+		code,
+		"",
+		"Or open this link to sign in. No password needed.",
+		"",
+		continueUrl,
+		"",
+		`The code and the link expire in ${EXPIRY_MINUTES} minutes. Either one signs you in once. If you didn't request this, you can safely ignore this email.`,
+	].join("\n");
+
+	const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+  </head>
+  <body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <div style="max-width:480px;margin:0 auto;padding:32px 24px;">
+      <h1 style="font-size:20px;color:#18181b;margin:0 0 16px;">Sign in to GavelUp</h1>
+      <p style="font-size:15px;line-height:1.5;color:#3f3f46;margin:0 0 8px;">
+        Type this code into the page where you asked to sign in:
+      </p>
+      <p style="font-size:36px;line-height:1.2;font-weight:700;letter-spacing:8px;color:#18181b;margin:0 0 24px;">${code}</p>
+      <p style="font-size:15px;line-height:1.5;color:#3f3f46;margin:0 0 16px;">
+        Or tap the button to sign in. No password needed.
+      </p>
+      <a href="${continueUrl}" style="display:inline-block;background:#18181b;color:#ffffff;text-decoration:none;font-size:15px;font-weight:600;padding:12px 20px;border-radius:8px;">
+        Sign in
+      </a>
+      <p style="font-size:13px;line-height:1.5;color:#a1a1aa;margin:24px 0 0;">
+        The code and the link expire in ${EXPIRY_MINUTES} minutes. Either one signs you in once. If you didn't request this, you can safely ignore this email.
       </p>
     </div>
   </body>

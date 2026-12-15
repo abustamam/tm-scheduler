@@ -8,9 +8,11 @@ import {
 	getSessionFromCtx,
 	isAPIError,
 } from "better-auth/api";
-import { jwt, magicLink } from "better-auth/plugins";
+import { emailOTP, jwt, magicLink } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
+import { eq, or, sql } from "drizzle-orm";
 import { db } from "#/db";
+import { user as userTable, verification } from "#/db/schema";
 import { recordAuthInitFailure } from "#/lib/auth-init-status";
 import { memberEmailChange } from "#/lib/change-email-plugin";
 import { throttleJwksFetches } from "#/lib/cimd-jwks-throttle";
@@ -20,7 +22,7 @@ import { sendEmail } from "#/lib/email";
 import {
 	buildInviteEmail,
 	buildMagicLinkEmail,
-	MAGIC_LINK_EXPIRY_SECONDS,
+	SIGN_IN_EXPIRY_SECONDS,
 } from "#/lib/magic-link-email";
 import {
 	CIMD_ALLOWED_CLIENT_IDS,
@@ -38,6 +40,10 @@ import {
 	SESSION_LIFETIME_SECONDS,
 	SESSION_REFRESH_SECONDS,
 } from "#/lib/session-lifetime";
+import {
+	openSignInCaptureFor,
+	signInCompletedLine,
+} from "#/lib/sign-in-capture";
 import { isSuperadminUser, reconcileSuperadminFlag } from "#/lib/superadmin";
 import {
 	AUTH_CONSENT_PATH,
@@ -47,6 +53,53 @@ import {
 } from "#/lib/well-known-forward";
 import { linkPersonToUser } from "#/server/account-link-logic";
 import { mayUseConnector } from "#/server/connector-eligibility";
+
+/** The code plugin's routes, other than `/sign-in/email-otp`; see `hooks.before`. */
+const EMAIL_OTP_HTTP_ONLY_REFUSED =
+	/^\/(email-otp\/|forget-password\/email-otp)/;
+
+/**
+ * Run when a session is created: log how the person got in, and retire the
+ * unused half of the email they used (#1861).
+ *
+ * One sign-in email carries a link AND a code, and either one signs in once. The
+ * other must stop working, or a forwarded or scanned copy stays live for the
+ * rest of its window. The `verification` rows left for this address are the
+ * unused code (`sign-in-otp-<email>`) and any unused magic-link tokens (value
+ * `{"email":…}`); the one just used is already consumed.
+ *
+ * The log line holds the method and nothing else: no address, no user id.
+ */
+async function finishSignIn(
+	userId: string,
+	path: string | undefined,
+): Promise<void> {
+	const method =
+		path === "/sign-in/email-otp"
+			? "code"
+			: path === "/magic-link/verify"
+				? "link"
+				: null;
+	if (!method) return;
+	const [row] = await db
+		.select({ email: userTable.email })
+		.from(userTable)
+		.where(eq(userTable.id, userId))
+		.limit(1);
+	if (row) {
+		const email = row.email.toLowerCase();
+		const linkPrefix = `{"email":${JSON.stringify(email)}`.toLowerCase();
+		await db
+			.delete(verification)
+			.where(
+				or(
+					eq(verification.identifier, `sign-in-otp-${email}`),
+					sql`starts_with(lower(${verification.value}), ${linkPrefix})`,
+				),
+			);
+	}
+	console.info(signInCompletedLine(method));
+}
 
 export const auth = betterAuth({
 	database: drizzleAdapter(db, { provider: "pg" }),
@@ -67,7 +120,12 @@ export const auth = betterAuth({
 	databaseHooks: {
 		session: {
 			create: {
-				after: async (session) => {
+				after: async (session, context) => {
+					try {
+						await finishSignIn(session.userId, context?.path);
+					} catch (err) {
+						console.error("sign-in cleanup failed", err);
+					}
 					try {
 						await linkPersonToUser(session.userId);
 					} catch (err) {
@@ -119,6 +177,14 @@ export const auth = betterAuth({
 					error: "invalid_client",
 					error_description: "unknown client",
 				});
+			}
+			// #1861 — the code plugin's own endpoints are for `requestSignIn` (a
+			// server call) and `/sign-in/email-otp` (typing the code). Every other
+			// route it mounts would let a caller start a code that bypasses the
+			// per-address limiter in `requestSignIn`, so none is reachable over HTTP.
+			// `ctx.request` is set only for a request that came through the handler.
+			if (ctx.request && EMAIL_OTP_HTTP_ONLY_REFUSED.test(ctx.path ?? "")) {
+				throw new APIError("NOT_FOUND");
 			}
 			if (ctx.path !== "/oauth2/consent") return;
 			const session = await getSessionFromCtx(ctx);
@@ -230,8 +296,18 @@ export const auth = betterAuth({
 		magicLink({
 			// Magic links are the only way in — keep the window short. Shares one
 			// constant with the email copy so the displayed duration can't drift.
-			expiresIn: MAGIC_LINK_EXPIRY_SECONDS,
+			expiresIn: SIGN_IN_EXPIRY_SECONDS,
 			sendMagicLink: async ({ email, url, metadata }) => {
+				// #1861 — a member-requested sign-in goes out as ONE email carrying
+				// this link and a code. `requestSignIn` opens a capture around the
+				// two plugin calls; while it is open the link is recorded for it to
+				// mail, not mailed here. An invite never takes this path.
+				const capture =
+					metadata?.kind === "invite" ? undefined : openSignInCaptureFor(email);
+				if (capture) {
+					capture.magicLinkUrl = url;
+					return;
+				}
 				// Dev-login (local e2e) completes sign-in without an inbox by
 				// redirecting to this same verify URL — stash it. Inert in prod.
 				if (isDevLoginEnabled()) {
@@ -249,6 +325,25 @@ export const auth = betterAuth({
 					? buildInviteEmail(url, clubName)
 					: buildMagicLinkEmail(url);
 				await sendEmail({ to: email, subject, html, text });
+			},
+		}),
+		// #1861 — the 6-digit code that rides in the same email as the link. It is
+		// registered after `magicLink` and before `tanstackStartCookies()`, which
+		// must stay last. Codes live in the existing `verification` table.
+		//
+		// `sendVerificationOTP` mails nothing of its own: a code is only ever sent
+		// with the link, by `requestSignIn`, which captures it here. With no
+		// capture open (a direct call to the plugin's endpoint, which the
+		// `hooks.before` above refuses over HTTP anyway) there is nothing to send,
+		// so the row it wrote is never usable by anyone.
+		emailOTP({
+			otpLength: 6,
+			expiresIn: SIGN_IN_EXPIRY_SECONDS,
+			allowedAttempts: 3,
+			sendVerificationOTP: async ({ email, otp, type }) => {
+				if (type !== "sign-in") return;
+				const capture = openSignInCaptureFor(email);
+				if (capture) capture.code = otp;
 			},
 		}),
 		// #1091 / ADR-0030 — a member bound to a Person changes their own
