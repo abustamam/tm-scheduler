@@ -6,6 +6,7 @@ import {
 	Scripts,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
+import { Toaster } from "#/components/ui/sonner";
 import { shareMeta } from "#/lib/share-meta";
 import { InstallHint } from "../components/install-hint";
 import { RouteProgress } from "../components/route-progress";
@@ -99,6 +100,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			<body>
 				<RouteProgress />
 				{children}
+				<Toaster position="top-center" />
 				<ServiceWorkerManager />
 				<InstallHint />
 				<TanStackDevtools

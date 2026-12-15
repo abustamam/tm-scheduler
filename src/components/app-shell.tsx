@@ -22,7 +22,6 @@ import { ThemeToggle } from "#/components/club/theme-toggle";
 import { ViewAsBanner } from "#/components/club/view-as-banner";
 import { KeyboardShortcuts } from "#/components/keyboard-shortcuts";
 import { Sheet, SheetContent, SheetTitle } from "#/components/ui/sheet";
-import { Toaster } from "#/components/ui/sonner";
 import {
 	NewBadge,
 	useIsNew,
@@ -472,7 +471,6 @@ export function AppShell({
 						{TOASTMASTERS_DISCLAIMER}
 					</footer>
 				</main>
-				<Toaster position="top-center" />
 				<KeyboardShortcuts
 					grants={{ hasOffice, isOfficer, isSuperadmin }}
 					pathname={pathname}

@@ -6,7 +6,6 @@ import { ThemeToggle } from "#/components/club/theme-toggle";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
-import { Toaster } from "#/components/ui/sonner";
 
 /**
  * The public guest-book page chrome: brand header, a centred column, the
@@ -40,7 +39,6 @@ export function GuestBookShell({
 				{children}
 			</main>
 			{footer}
-			<Toaster position="top-center" />
 		</div>
 	);
 }
