@@ -2,7 +2,6 @@ import { LogOut, Network, ShieldCheck, Users } from "lucide-react";
 import type { AreaNavEntry } from "#/components/app-shell";
 import { BrandMark } from "#/components/brand-mark";
 import { Button } from "#/components/ui/button";
-import { Toaster } from "#/components/ui/sonner";
 import { TOASTMASTERS_DISCLAIMER } from "#/lib/brand";
 
 /**
@@ -174,7 +173,6 @@ export function ClublessFrame({
 			<ScreenFrame onSignOut={onSignOut}>
 				<main className="min-w-0 flex-1">{children}</main>
 			</ScreenFrame>
-			<Toaster position="top-center" />
 		</>
 	);
 }

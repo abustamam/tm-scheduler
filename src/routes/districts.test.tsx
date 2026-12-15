@@ -78,15 +78,17 @@ describe("/districts (#868)", () => {
 		expect(text).not.toMatch(/\bD\d{1,3}\b/);
 	});
 
-	// MarketingShell owns the page's one toast container; the share block's copy
-	// toasts render there, and a second container would show each toast twice.
-	it("has exactly one toast container, the shell's", async () => {
+	// protects=the root route owns the one toast container, so the marketing
+	//   shell must not render a second (every toast would show twice);
+	// fails_when=the shell or the share block renders a Notifications region;
+	// no_claim=a toast is visible: the root mount is the source guard's
+	//   (toaster-mount.guard.test.ts).
+	it("renders no toast container of its own (the root owns it)", async () => {
 		await mount("57");
-		await waitFor(() =>
-			expect(
-				document.querySelectorAll('section[aria-label^="Notifications"]'),
-			).toHaveLength(1),
-		);
+		await waitFor(() => expect(screen.getByTestId("share-blurb")).toBeTruthy());
+		expect(
+			document.querySelectorAll('section[aria-label^="Notifications"]'),
+		).toHaveLength(0);
 	});
 
 	it("points 'Talk to us' at the district request form", async () => {

@@ -14,7 +14,6 @@ import { IdentityGateProvider } from "#/components/club/identity-gate";
 import { ThemeToggle } from "#/components/club/theme-toggle";
 import { PublicFooter } from "#/components/public-footer";
 import { Button } from "#/components/ui/button";
-import { Toaster } from "#/components/ui/sonner";
 import { authClient } from "#/lib/auth-client";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { publicShellDecision } from "#/lib/public-shell";
@@ -179,7 +178,6 @@ function ClubShell() {
 			    footer here covers every nested public club route (the sign-up sheet
 			    index and the meeting agenda). */}
 			<PublicFooter />
-			<Toaster position="top-center" />
 		</div>
 	);
 }
