@@ -3478,14 +3478,76 @@ function parseLinkDetail(detail: unknown): {
 }
 
 /**
- * The recorded slots the linked membership STILL holds (#1747): the ONE
- * predicate the unlink's UPDATE and its preview's SELECT both use.
+ * The recorded slots the linked membership STILL holds, and has not made its own
+ * since the link (#1747, #1850): the ONE predicate the unlink's UPDATE and its
+ * preview's SELECT both use. A held slot stays with the member when either
+ * witness fires:
+ *
+ * - SPEECH: it carries a speech that this unlink does not hand back (not in the
+ *   link record's `speechIds`), so it is the member's own;
+ * - ACTIVITY: `touchedSlotIds` (`slotsTouchedSince`) names it: it was claimed,
+ *   released or reassigned after the link.
+ *
+ * The activity witness is read first and passed in as ids, not written as a
+ * correlated subquery: an UPDATE's columns are unqualified, so a subquery over
+ * `activity_log` could resolve `id` to its own.
  */
-function returnableSlotsWhere(slotIds: string[], membershipId: string) {
+function returnableSlotsWhere(
+	slotIds: string[],
+	membershipId: string,
+	witnesses: { speechIds: string[]; touchedSlotIds: string[] },
+) {
 	return and(
 		inArray(roleSlots.id, slotIds),
 		eq(roleSlots.assignedMemberId, membershipId),
+		// Behaviour-neutral: `or(isNull(c), false)` is `isNull(c)`. The guard only
+		// avoids emitting a literal `false` (`inArray(col, [])`) into the SQL.
+		witnesses.speechIds.length > 0
+			? or(
+					isNull(roleSlots.speechId),
+					inArray(roleSlots.speechId, witnesses.speechIds),
+				)
+			: isNull(roleSlots.speechId),
+		witnesses.touchedSlotIds.length > 0
+			? notInArray(roleSlots.id, witnesses.touchedSlotIds)
+			: undefined,
 	);
+}
+
+/**
+ * Of `slotIds`, those with a `claim` / `release` / `reassign` activity row after
+ * the link record was written: the witness `recordedSlotsChangedSince` uses,
+ * without its snapshot half (a link record has no `slotStates`).
+ */
+async function slotsTouchedSince(
+	tx: DbOrTx,
+	clubId: string,
+	slotIds: string[],
+	since: Date,
+): Promise<string[]> {
+	if (slotIds.length === 0) return [];
+	const rows = await tx
+		.select({ id: activityLog.targetId })
+		.from(activityLog)
+		.where(
+			and(
+				eq(activityLog.clubId, clubId),
+				eq(activityLog.targetType, "slot"),
+				inArray(activityLog.targetId, slotIds),
+				inArray(activityLog.action, ["claim", "release", "reassign"]),
+				// A role CONFIRMATION is logged as a `claim` with `confirmed: true`
+				// (`confirmSlotCore`) but does not change the holder; an officer's
+				// "confirm roles" writes one per slot. Not a witness. A claim with no
+				// detail or no `confirmed` key still counts.
+				or(
+					ne(activityLog.action, "claim"),
+					isNull(sql`${activityLog.detail}->>'confirmed'`),
+					ne(sql`${activityLog.detail}->>'confirmed'`, "true"),
+				),
+				gt(activityLog.createdAt, since),
+			),
+		);
+	return rows.flatMap((r) => (r.id ? [r.id] : []));
 }
 
 /**
@@ -3505,7 +3567,7 @@ async function findLinkRecord(
 	membershipId: string,
 ) {
 	const [entry] = await tx
-		.select({ detail: activityLog.detail })
+		.select({ detail: activityLog.detail, createdAt: activityLog.createdAt })
 		.from(activityLog)
 		.where(
 			and(
@@ -3602,20 +3664,40 @@ export async function applyUnlinkGuestFromMember(
 		if (!entry) throw new Error(UNLINK_NOT_LINKED_MESSAGE);
 		const link = parseLinkDetail(entry.detail);
 		const slotIds = link.slotIds;
+		// Lock EVERY recorded slot, in id order, BEFORE the MCP plan re-check
+		// (`beforeWrite`) and the activity witness, as `recordedSlotsChangedSince`
+		// does (#1754 risk review): a claim, release or reassign that committed is
+		// seen by both reads, and one in flight makes this wait, so neither the
+		// re-check nor the UPDATE below runs against rows somebody can still change.
+		// Taken after the club, membership, Person and guest locks, the order
+		// `applyUndoGuestConversion` takes them in. The preview stays unlocked: it
+		// writes nothing. Empty is legitimate (a guest who held no slots when
+		// linked); guard anyway, because drizzle compiles `inArray(col, [])` to
+		// `false` and the UPDATE would be a silent no-op that reads identical to success.
+		if (slotIds.length > 0) {
+			await selectSlotStates(tx, slotIds, { lock: true });
+		}
 		await input.beforeWrite?.(tx);
 
-		// Only a recorded slot the linked membership STILL holds goes back, as
-		// `applyUndoGuestConversion` does for its own: one reassigned to another
-		// member stays with them, one emptied stays open (#1747). Empty is
-		// legitimate (a guest who held no slots when linked); guard anyway,
-		// because drizzle compiles `inArray(col, [])` to `false` and the UPDATE
-		// would be a silent no-op that reads identical to success.
+		// Only a recorded slot the linked membership STILL holds, and did not make
+		// its own since the link, goes back (#1747, #1850).
 		let movedSlotIds: string[] = [];
 		if (slotIds.length > 0) {
+			const touchedSlotIds = await slotsTouchedSince(
+				tx,
+				input.clubId,
+				slotIds,
+				entry.createdAt,
+			);
 			const moved = await tx
 				.update(roleSlots)
 				.set({ assignedMemberId: null, assignedGuestId: input.guestId })
-				.where(returnableSlotsWhere(slotIds, guest.convertedMembershipId))
+				.where(
+					returnableSlotsWhere(slotIds, guest.convertedMembershipId, {
+						speechIds: link.speechIds,
+						touchedSlotIds,
+					}),
+				)
 				.returning({ id: roleSlots.id });
 			movedSlotIds = moved.map((m) => m.id);
 			// The guest holds these slots again: an open cover request on one is covered
@@ -3707,7 +3789,7 @@ export type UnlinkPreview =
 			member: { id: string; name: string };
 			/** Recorded slots the member still holds: these go back to the guest. */
 			slotsReturned: UnlinkSlotLine[];
-			/** Recorded slots the member no longer holds: left where they are. */
+			/** Recorded slots the unlink leaves where they are: the member no longer holds them, or made them their own since the link. */
 			slotsLeftAlone: UnlinkSlotLine[];
 			/** Speeches the unlink hands back to the guest. */
 			speechIds: string[];
@@ -3778,6 +3860,12 @@ export async function previewUnlinkGuestFromMember(
 	const slotsReturned: UnlinkSlotLine[] = [];
 	const slotsLeftAlone: UnlinkSlotLine[] = [];
 	if (link.slotIds.length > 0) {
+		const touchedSlotIds = await slotsTouchedSince(
+			tx,
+			input.clubId,
+			link.slotIds,
+			entry.createdAt,
+		);
 		const rows = await tx
 			.select({
 				id: roleSlots.id,
@@ -3785,7 +3873,7 @@ export async function previewUnlinkGuestFromMember(
 				scheduledAt: meetings.scheduledAt,
 				roleName: roleDefinitions.name,
 				// The writer's own predicate, evaluated per row.
-				returns: sql<boolean>`(${returnableSlotsWhere(link.slotIds, guest.convertedMembershipId)})`,
+				returns: sql<boolean>`(${returnableSlotsWhere(link.slotIds, guest.convertedMembershipId, { speechIds: link.speechIds, touchedSlotIds })})`,
 			})
 			.from(roleSlots)
 			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
