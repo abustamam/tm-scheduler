@@ -12,7 +12,14 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiTokens, guests, meetings, roleSlots, speeches } from "#/db/schema";
+import {
+	apiTokens,
+	guests,
+	meetings,
+	members,
+	roleSlots,
+	speeches,
+} from "#/db/schema";
 import {
 	cleanup,
 	hasTestDb,
@@ -231,6 +238,40 @@ describe.skipIf(!hasTestDb)("unlink_guest (#1741)", () => {
 		await unlink(token, { ...input, planHash: p.planHash });
 		expect(await holder(kept)).toEqual({ m: null, g: guestId });
 		expect(await holder(gone)).toEqual({ m: s.adminMemberId, g: null });
+	});
+
+	it("a slot the member made their own since the link is left alone in the plan, and the apply leaves it (#1850)", async () => {
+		const { s, token } = await setup();
+		const guestId = await mkGuest(s.clubId, "Owned Slot");
+		const kept = await mkSlot(s, guestId, 20);
+		const own = await mkSlot(s, guestId, 10);
+		await link(s, guestId);
+		const [m] = await testDb
+			.select({ personId: members.personId })
+			.from(members)
+			.where(eq(members.id, s.memberId));
+		const [sp] = await testDb
+			.insert(speeches)
+			.values({ personId: m!.personId, title: "Mine" })
+			.returning({ id: speeches.id });
+		await testDb
+			.update(roleSlots)
+			.set({ speechId: sp!.id })
+			.where(eq(roleSlots.id, own));
+		const input = { clubId: s.clubId, guestId };
+		const p = (await unlink(token, input)) as Preview;
+		expect(
+			p.plan.slotsReturned.map((x: { slotId: string }) => x.slotId),
+		).toEqual([kept]);
+		expect(
+			p.plan.slotsLeftAlone.map((x: { slotId: string }) => x.slotId),
+		).toEqual([own]);
+		const r = (await unlink(token, { ...input, planHash: p.planHash })) as {
+			movedSlotCount: number;
+		};
+		expect(r.movedSlotCount).toBe(1);
+		expect(await holder(kept)).toEqual({ m: null, g: guestId });
+		expect(await holder(own)).toEqual({ m: s.memberId, g: null });
 	});
 
 	it("a listed slot that changed hands since the preview is PLAN_STALE with a fresh plan, and nothing is written", async () => {

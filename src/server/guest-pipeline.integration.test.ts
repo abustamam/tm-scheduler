@@ -4070,6 +4070,237 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 				expect(after?.guestId).toBeNull();
 			});
 
+			async function logSlotActivity(
+				slotId: string,
+				action: "claim" | "release" | "reassign",
+			) {
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action,
+					targetType: "slot",
+					targetId: slotId,
+					createdAt: new Date(Date.now() + 5000),
+				});
+			}
+
+			async function slotSpeech(id: string) {
+				const [row] = await testDb
+					.select({ speechId: roleSlots.speechId })
+					.from(roleSlots)
+					.where(eq(roleSlots.id, id));
+				return row?.speechId ?? null;
+			}
+
+			it("a slot carrying a speech the member made while linked stays with the member (#1850)", async () => {
+				// protects=an unlink never hands the guest a slot pointing at the
+				//   member's own speech
+				// fails_when=returnableSlotsWhere drops the speech witness
+				const { guestId, memberId, kept, changed } =
+					await linkedGuestWithTwoSlots();
+				const [memberPerson] = await testDb
+					.select({ personId: members.personId })
+					.from(members)
+					.where(eq(members.id, memberId));
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ personId: memberPerson!.personId, title: "Mine" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: sp!.id })
+					.where(eq(roleSlots.id, changed));
+
+				const pv = await previewUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+				});
+				expect(pv.ok).toBe(true);
+				if (!pv.ok) return;
+				expect(pv.slotsReturned.map((x) => x.slotId)).toEqual([kept]);
+				expect(pv.slotsLeftAlone.map((x) => x.slotId)).toEqual([changed]);
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([kept]);
+				expect(await slotHolders(changed)).toEqual({
+					memberId,
+					guestId: null,
+				});
+				expect(await slotSpeech(changed)).toBe(sp!.id);
+				const [after] = await testDb
+					.select({ personId: speeches.personId, guestId: speeches.guestId })
+					.from(speeches)
+					.where(eq(speeches.id, sp!.id));
+				expect(after).toEqual({
+					personId: memberPerson!.personId,
+					guestId: null,
+				});
+			});
+
+			it("a slot whose speech the link moved from the guest returns with it", async () => {
+				// protects=the speech witness spares only speeches the link did not move
+				// fails_when=the witness treats any speech on the slot as the member's
+				const guestId = await seedGuest(seed.clubId, "Speech Guest");
+				const memberId = await memberRow("Speech Guest");
+				const slot = await seedGuestRoleSlot(
+					seed.meetingId,
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Theirs" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: sp!.id })
+					.where(eq(roleSlots.id, slot));
+				await applyLinkGuestToMember({
+					clubId: seed.clubId,
+					guestId,
+					memberId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([slot]);
+				expect(await slotHolders(slot)).toEqual({ memberId: null, guestId });
+				expect(await slotSpeech(slot)).toBe(sp!.id);
+				const [after] = await testDb
+					.select({ guestId: speeches.guestId, personId: speeches.personId })
+					.from(speeches)
+					.where(eq(speeches.id, sp!.id));
+				expect(after).toEqual({ guestId, personId: null });
+			});
+
+			it("with a recorded guest speech too, the member's own speech still keeps its slot (#1850)", async () => {
+				// protects=the speech witness holds when the link record lists speeches
+				// fails_when=the nonempty-record branch lets any speech return
+				const guestId = await seedGuest(seed.clubId, "Two Speech Guest");
+				const memberId = await memberRow("Two Speech Guest");
+				const theirs = await seedGuestRoleSlot(
+					seed.meetingId,
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const own = await seedGuestRoleSlot(
+					await seedPastMeeting(seed.clubId),
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const [gsp] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Theirs" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: gsp!.id })
+					.where(eq(roleSlots.id, theirs));
+				await applyLinkGuestToMember({
+					clubId: seed.clubId,
+					guestId,
+					memberId,
+					actorMemberId: seed.adminMemberId,
+				});
+				const [mp] = await testDb
+					.select({ personId: members.personId })
+					.from(members)
+					.where(eq(members.id, memberId));
+				const [msp] = await testDb
+					.insert(speeches)
+					.values({ personId: mp!.personId, title: "Mine" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: msp!.id })
+					.where(eq(roleSlots.id, own));
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([theirs]);
+				expect(await slotHolders(own)).toEqual({ memberId, guestId: null });
+				expect(await slotHolders(theirs)).toEqual({
+					memberId: null,
+					guestId,
+				});
+			});
+
+			for (const action of ["release", "reassign", "claim"] as const) {
+				it(`a slot with a ${action} logged after the link stays with the member (#1850)`, async () => {
+					// protects=a slot the member released and re-claimed, or an admin
+					//   reassigned away and back, is the member's own
+					// fails_when=returnableSlotsWhere drops the activity witness
+					const { guestId, memberId, kept, changed } =
+						await linkedGuestWithTwoSlots();
+					await logSlotActivity(changed, action);
+
+					const pv = await previewUnlinkGuestFromMember({
+						clubId: seed.clubId,
+						guestId,
+					});
+					expect(pv.ok).toBe(true);
+					if (!pv.ok) return;
+					expect(pv.slotsReturned.map((x) => x.slotId)).toEqual([kept]);
+					expect(pv.slotsLeftAlone.map((x) => x.slotId)).toEqual([changed]);
+
+					const res = await applyUnlinkGuestFromMember({
+						clubId: seed.clubId,
+						guestId,
+						actorMemberId: seed.adminMemberId,
+					});
+					expect(res.slotIds).toEqual([kept]);
+					expect(await slotHolders(changed)).toEqual({
+						memberId,
+						guestId: null,
+					});
+					expect(await slotHolders(kept)).toEqual({ memberId: null, guestId });
+				});
+			}
+
+			it("an activity row on a slot BEFORE the link, or on another slot, does not keep a slot", async () => {
+				// protects=the activity witness is per slot and after the link only
+				// fails_when=the witness ignores createdAt or the slot id
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				const [other] = await testDb
+					.insert(activityLog)
+					.values({
+						clubId: seed.clubId,
+						actorMemberId: seed.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: randomUUID(),
+						createdAt: new Date(Date.now() + 5000),
+					})
+					.returning({ id: activityLog.id });
+				expect(other?.id).toBeTruthy();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "claim",
+					targetType: "slot",
+					targetId: changed,
+					createdAt: new Date(Date.now() - 3_600_000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
 			it("a slot emptied since the link stays open", async () => {
 				// protects=an unlink does not fill a slot the club emptied on purpose
 				// fails_when=the unlink's restore stops requiring the linked membership

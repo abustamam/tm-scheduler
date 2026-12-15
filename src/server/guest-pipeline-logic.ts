@@ -3478,14 +3478,67 @@ function parseLinkDetail(detail: unknown): {
 }
 
 /**
- * The recorded slots the linked membership STILL holds (#1747): the ONE
- * predicate the unlink's UPDATE and its preview's SELECT both use.
+ * The recorded slots the linked membership STILL holds, and has not made its own
+ * since the link (#1747, #1850): the ONE predicate the unlink's UPDATE and its
+ * preview's SELECT both use. A held slot stays with the member when either
+ * witness fires:
+ *
+ * - SPEECH: it carries a speech that this unlink does not hand back (not in the
+ *   link record's `speechIds`), so it is the member's own;
+ * - ACTIVITY: `touchedSlotIds` (`slotsTouchedSince`) names it: it was claimed,
+ *   released or reassigned after the link.
+ *
+ * The activity witness is read first and passed in as ids, not written as a
+ * correlated subquery: an UPDATE's columns are unqualified, so a subquery over
+ * `activity_log` could resolve `id` to its own.
  */
-function returnableSlotsWhere(slotIds: string[], membershipId: string) {
+function returnableSlotsWhere(
+	slotIds: string[],
+	membershipId: string,
+	witnesses: { speechIds: string[]; touchedSlotIds: string[] },
+) {
 	return and(
 		inArray(roleSlots.id, slotIds),
 		eq(roleSlots.assignedMemberId, membershipId),
+		// `inArray(col, [])` compiles to `false`: guard, so an empty record keeps
+		// "no speech" as the only unwitnessed state.
+		witnesses.speechIds.length > 0
+			? or(
+					isNull(roleSlots.speechId),
+					inArray(roleSlots.speechId, witnesses.speechIds),
+				)
+			: isNull(roleSlots.speechId),
+		witnesses.touchedSlotIds.length > 0
+			? notInArray(roleSlots.id, witnesses.touchedSlotIds)
+			: undefined,
 	);
+}
+
+/**
+ * Of `slotIds`, those with a `claim` / `release` / `reassign` activity row after
+ * the link record was written: the witness `recordedSlotsChangedSince` uses,
+ * without its snapshot half (a link record has no `slotStates`).
+ */
+async function slotsTouchedSince(
+	tx: DbOrTx,
+	clubId: string,
+	slotIds: string[],
+	since: Date,
+): Promise<string[]> {
+	if (slotIds.length === 0) return [];
+	const rows = await tx
+		.select({ id: activityLog.targetId })
+		.from(activityLog)
+		.where(
+			and(
+				eq(activityLog.clubId, clubId),
+				eq(activityLog.targetType, "slot"),
+				inArray(activityLog.targetId, slotIds),
+				inArray(activityLog.action, ["claim", "release", "reassign"]),
+				gt(activityLog.createdAt, since),
+			),
+		);
+	return rows.flatMap((r) => (r.id ? [r.id] : []));
 }
 
 /**
@@ -3505,7 +3558,7 @@ async function findLinkRecord(
 	membershipId: string,
 ) {
 	const [entry] = await tx
-		.select({ detail: activityLog.detail })
+		.select({ detail: activityLog.detail, createdAt: activityLog.createdAt })
 		.from(activityLog)
 		.where(
 			and(
@@ -3612,10 +3665,21 @@ export async function applyUnlinkGuestFromMember(
 		// would be a silent no-op that reads identical to success.
 		let movedSlotIds: string[] = [];
 		if (slotIds.length > 0) {
+			const touchedSlotIds = await slotsTouchedSince(
+				tx,
+				input.clubId,
+				slotIds,
+				entry.createdAt,
+			);
 			const moved = await tx
 				.update(roleSlots)
 				.set({ assignedMemberId: null, assignedGuestId: input.guestId })
-				.where(returnableSlotsWhere(slotIds, guest.convertedMembershipId))
+				.where(
+					returnableSlotsWhere(slotIds, guest.convertedMembershipId, {
+						speechIds: link.speechIds,
+						touchedSlotIds,
+					}),
+				)
 				.returning({ id: roleSlots.id });
 			movedSlotIds = moved.map((m) => m.id);
 			// The guest holds these slots again: an open cover request on one is covered
@@ -3778,6 +3842,12 @@ export async function previewUnlinkGuestFromMember(
 	const slotsReturned: UnlinkSlotLine[] = [];
 	const slotsLeftAlone: UnlinkSlotLine[] = [];
 	if (link.slotIds.length > 0) {
+		const touchedSlotIds = await slotsTouchedSince(
+			tx,
+			input.clubId,
+			link.slotIds,
+			entry.createdAt,
+		);
 		const rows = await tx
 			.select({
 				id: roleSlots.id,
@@ -3785,7 +3855,7 @@ export async function previewUnlinkGuestFromMember(
 				scheduledAt: meetings.scheduledAt,
 				roleName: roleDefinitions.name,
 				// The writer's own predicate, evaluated per row.
-				returns: sql<boolean>`(${returnableSlotsWhere(link.slotIds, guest.convertedMembershipId)})`,
+				returns: sql<boolean>`(${returnableSlotsWhere(link.slotIds, guest.convertedMembershipId, { speechIds: link.speechIds, touchedSlotIds })})`,
 			})
 			.from(roleSlots)
 			.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
