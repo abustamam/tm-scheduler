@@ -286,6 +286,10 @@ export function buildTemplateSlideDeck({
 			segmentFor(r.roleKey) === "tableTopics",
 	);
 
+	// Trimmed once, so a whitespace-only field is blank, as on the standard deck.
+	const wodWord = meeting.wordOfTheDay?.trim() || null;
+	const wodDefinition = meeting.wodDefinition?.trim() || null;
+
 	for (const row of rows) {
 		if (row.section) {
 			// A round divider. `who` carries the band title on a section row — see
@@ -346,6 +350,9 @@ export function buildTemplateSlideDeck({
 			// Once, on the segment — see `notesRow` above.
 			notes:
 				row === notesRow ? tableTopicsNoteLines(meeting.tableTopicsNotes) : [],
+			// The Word of the Day rides exactly where `notes` rides (#355).
+			word: row === notesRow ? wodWord : null,
+			definition: row === notesRow && wodWord ? wodDefinition : null,
 			// The holder rides in `label` (the header), not the body, so the (V) key
 			// is the ROW's flag, set from the slot (#1164).
 			...visitingFlag(row),

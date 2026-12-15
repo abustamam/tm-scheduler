@@ -598,11 +598,14 @@ export function slideLayout(
 				// would say nothing about how long it runs.
 				items.push(`Time: ${slide.minutes} min`);
 			}
+			// Last, as on the standard Table Topics slide (#355), so the definition
+			// below it reads as belonging to it.
+			if (slide.word) items.push(`Word of the Day: “${slide.word}”`);
 			return page(slide.label, {
 				form: "bullets",
 				items,
 				link: null,
-				note: null,
+				note: slide.word ? slide.definition : null,
 				// The Table Topics notes (#880) on the governed segment of a materialised
 				// meeting — the same `detail` the standard slide carries them in.
 				detail: slide.notes,
