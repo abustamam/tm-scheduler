@@ -122,10 +122,11 @@ function SignIn() {
 		// A refusal comes back as a value; a network failure throws. Both become
 		// `{ message }` so a caller's cleanup runs.
 		try {
+			const redirect = signInTarget();
 			const result = await requestSignIn({
 				data: {
 					email,
-					callbackURL: magicLinkCallbackURL(signInTarget()),
+					callbackURL: magicLinkCallbackURL(redirect),
 					surface: "signin",
 				},
 			});
