@@ -3516,8 +3516,9 @@ function returnableSlotsWhere(
 
 /**
  * Of `slotIds`, those with a `claim` / `release` / `reassign` activity row after
- * the link record was written: the witness `recordedSlotsChangedSince` uses,
- * without its snapshot half (a link record has no `slotStates`).
+ * `since` (the link record or the conversion): the activity witness shared by the
+ * unlink and `recordedSlotsChangedSince`, without the snapshot half (a link
+ * record has no `slotStates`). A confirmation is not counted (see below).
  */
 async function slotsTouchedSince(
 	tx: DbOrTx,
@@ -4007,7 +4008,9 @@ async function restoreGuestSpeeches(
  *   convert. Catches a release and re-claim (release nulls `claimed_at`, the
  *   claim stamps it anew) and a speech attached since;
  * - a `claim` / `release` / `reassign` activity row targets the slot after the
- *   conversion's own row. Needed because `reassignSlotCore` deliberately keeps
+ *   conversion's own row (`slotsTouchedSince`, shared with the unlink, so a role
+ *   CONFIRMATION, a `claim` row with `confirmed: true`, is no witness in either:
+ *   it does not change the holder, #1858). Needed because `reassignSlotCore` deliberately keeps
  *   `claimed_at`, so an admin reassign away and back leaves the snapshot equal;
  *   every slot write that changes the holder logs one of those three.
  *
@@ -4058,23 +4061,12 @@ async function recordedSlotsChangedSince(
 			),
 		);
 	const touched = new Set(
-		(
-			await tx
-				.select({ id: activityLog.targetId })
-				.from(activityLog)
-				.where(
-					and(
-						eq(activityLog.clubId, args.clubId),
-						eq(activityLog.targetType, "slot"),
-						inArray(
-							activityLog.targetId,
-							held.map((s) => s.id),
-						),
-						inArray(activityLog.action, ["claim", "release", "reassign"]),
-						gt(activityLog.createdAt, args.convertedAt),
-					),
-				)
-		).map((r) => r.id),
+		await slotsTouchedSince(
+			tx,
+			args.clubId,
+			held.map((s) => s.id),
+			args.convertedAt,
+		),
 	);
 	const snapshot = new Map(record.slotStates.map((s) => [s.id, s]));
 	return held
