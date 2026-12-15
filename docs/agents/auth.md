@@ -58,3 +58,4 @@ Moved verbatim out of `CLAUDE.md` on 2026-10-05 so it stops riding in every sess
   Magic-link delivery goes through **Resend** (`src/lib/email.ts`, `src/lib/magic-link-email.ts`) when `RESEND_API_KEY` is set; with no key it falls back to logging the URL to the server console (dev). The React client is
   `src/lib/auth-client.ts` (`authClient.useSession()` / `signOut()`, see
   `src/routes/_authed.tsx`).
+- A session lasts 90 days and slides forward on use (#1860): `src/lib/session-lifetime.ts` holds the two constants `auth.ts` passes as `session.expiresIn` and `session.updateAge`.
