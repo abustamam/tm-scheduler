@@ -63,8 +63,14 @@ const { hashApiToken } = await import("#/server/api-tokens-logic");
 const { isDeadlock } = await import("#/server/pg-errors");
 const { mergePeople } = await import("#/server/people-merge-logic");
 
-/** How long a racing writer may take to show up blocked on the parked End. */
-const RACE_WAIT_MS = 10_000;
+/**
+ * The attach test's whole budget for seeing its racer blocked on the parked
+ * End, shared by every retry. Vitest's `testTimeout` is 15 s, so the attach
+ * test sets its own 20 s: this 10 s, plus fixtures and releases (well under
+ * 1 s an attempt), fits with room to spare.
+ */
+const ATTACH_RACE_BUDGET_MS = 10_000;
+const ATTACH_TEST_TIMEOUT_MS = 20_000;
 
 /** A foreign `ALTER TABLE` queued behind the parked End; see `waitBehindHolder`. */
 class ForeignDdlStall extends Error {
@@ -175,49 +181,62 @@ describe.skipIf(!hasTestDb)("ending a membership vs its races (#1327)", () => {
 	 * Start `start`, prove it is blocked BY `holder` (a statement whose text
 	 * contains `match`, on the lock graph, never a timer), let the holder go, and
 	 * return what `start` threw (null if nothing). The one shape every "a writer
-	 * queued behind X" case here has.
+	 * queued behind X" case here has. With `stallBudgetMs` the wait also gives up
+	 * with `ForeignDdlStall` (see `waitBehindHolder`); only the caller wrapped in
+	 * `retryOnForeignDdl` passes it.
 	 */
 	async function raceBehind(
 		holder: Holder,
 		match: string,
 		start: () => Promise<unknown>,
+		stallBudgetMs?: number,
 	): Promise<unknown> {
 		let racer: Promise<unknown> | undefined;
+		let waitFailed = false;
+		let waitError: unknown;
 		try {
 			racer = start();
 			racer.catch(() => {});
-			await waitBehindHolder(match, holder.pid);
+			if (stallBudgetMs === undefined) {
+				await waitForLockWait(match, holder.pid);
+			} else {
+				await waitBehindHolder(match, holder.pid, stallBudgetMs);
+			}
 		} catch (e) {
-			// A stall: let the End go and let the racer finish before the caller
-			// tries again on a fresh End.
-			await holder.release();
-			await settle(racer as Promise<unknown>);
-			throw e;
+			waitFailed = true;
+			waitError = e;
 		}
-		await holder.release();
-		return settle(racer as Promise<unknown>);
+		let thrown: unknown = null;
+		try {
+			await holder.release();
+		} finally {
+			// Always let the racer finish, so nothing outlives the test.
+			if (racer) thrown = await settle(racer);
+		}
+		if (waitFailed) throw waitError;
+		return thrown;
 	}
 
 	/**
-	 * `waitForLockWait`, in short slices, that gives up at once when the lock
-	 * graph shows the race cannot be set up this time: a foreign `ALTER TABLE`
-	 * is queued behind `holderPid` (#1868).
+	 * `waitForLockWait`, in short slices, that throws `ForeignDdlStall` at once
+	 * when a foreign `ALTER TABLE` is queued behind `holderPid` (#1868).
 	 *
 	 * Other suites run in this database (`role-identity-fold` and
 	 * `unordered-role-slots-backfill` drop a CHECK on `role_definitions` inside a
 	 * transaction they roll back). That ALTER wants ACCESS EXCLUSIVE, so it
 	 * queues behind the parked End, which has touched `role_definitions`, and
 	 * every later reader of that table queues behind IT. The speech attach joins
-	 * `role_definitions` in its first statement, so it waits on the ALTER's
-	 * backend, never on the End: the probe never matches and the test times out
-	 * 10 s later with nothing wrong in the code under test. The ALTER cannot
-	 * finish until the End is released, so waiting longer cannot help.
+	 * `role_definitions` in its second statement (the first reads `speeches`),
+	 * before it takes the member lock, so it waits on the ALTER's backend, never
+	 * on the End: the probe never matches. The ALTER cannot finish until the End
+	 * is released, so waiting longer cannot help.
 	 */
 	async function waitBehindHolder(
 		match: string,
 		holderPid: number,
+		budgetMs: number,
 	): Promise<void> {
-		const deadline = Date.now() + RACE_WAIT_MS;
+		const deadline = Date.now() + budgetMs;
 		while (Date.now() < deadline) {
 			try {
 				await waitForLockWait(match, holderPid, 250);
@@ -233,16 +252,24 @@ describe.skipIf(!hasTestDb)("ending a membership vs its races (#1327)", () => {
 				if (res.rows.length > 0) throw new ForeignDdlStall();
 			}
 		}
-		await waitForLockWait(match, holderPid, 1);
+		throw new Error(
+			`timed out waiting for a statement matching ${match} to block on pid ${holderPid}`,
+		);
 	}
 
-	/** Run `body` again from fresh fixtures when a foreign ALTER stalled it. */
-	async function retryOnForeignDdl(body: () => Promise<void>): Promise<void> {
-		for (let attempt = 1; ; attempt++) {
+	/**
+	 * Run `body` again from fresh fixtures when a foreign ALTER stalled it. All
+	 * attempts share one `ATTACH_RACE_BUDGET_MS`; `body` gets what is left.
+	 */
+	async function retryOnForeignDdl(
+		body: (budgetMs: number) => Promise<void>,
+	): Promise<void> {
+		const deadline = Date.now() + ATTACH_RACE_BUDGET_MS;
+		for (;;) {
 			try {
-				return await body();
+				return await body(Math.max(deadline - Date.now(), 1));
 			} catch (e) {
-				if (!(e instanceof ForeignDdlStall) || attempt >= 10) throw e;
+				if (!(e instanceof ForeignDdlStall) || Date.now() >= deadline) throw e;
 			}
 		}
 	}
@@ -363,31 +390,39 @@ describe.skipIf(!hasTestDb)("ending a membership vs its races (#1327)", () => {
 	// protects=scheduling an unscheduled speech into an open speaker slot queued behind a member's End is refused and leaves the slot open and the speech unlinked (#1327, the speech path);
 	// fails_when=attachSpeechToOpenSlot reads the member's status without a lock End conflicts with, so the slot lands on a former member after End's release sweep;
 	// no_claim=the claim and reassign paths (the two tests above), a merge.
-	it("a speech attach queued behind End is refused, and the slot stays open", async () =>
-		retryOnForeignDdl(async () => {
-			const leaver = await addMember("Leaving Lee");
-			const [row] = await testDb
-				.select({ personId: members.personId })
-				.from(members)
-				.where(eq(members.id, leaver));
-			const spk = await speakerSlotAndSpeech(row?.personId as string);
-			const held = await addSlot(club.meetingId, leaver);
-			const parked = await parkEnd(leaver, held);
-			const err = await raceBehind(parked.holder, "share", () =>
-				testDb.transaction((tx) =>
-					attachSpeechToOpenSlot(tx, {
-						speechId: spk.speechId,
-						slotId: spk.slotId,
-						actorMemberId: club.adminMemberId,
-					}),
-				),
-			);
-			expect(String(err)).toContain(MEMBER_NOT_ELIGIBLE_MESSAGE);
-			expect(await slot(spk.slotId)).toMatchObject({
-				status: "open",
-				assignedMemberId: null,
-			});
-		}));
+	it(
+		"a speech attach queued behind End is refused, and the slot stays open",
+		{ timeout: ATTACH_TEST_TIMEOUT_MS },
+		async () =>
+			retryOnForeignDdl(async (budgetMs) => {
+				const leaver = await addMember("Leaving Lee");
+				const [row] = await testDb
+					.select({ personId: members.personId })
+					.from(members)
+					.where(eq(members.id, leaver));
+				const spk = await speakerSlotAndSpeech(row?.personId as string);
+				const held = await addSlot(club.meetingId, leaver);
+				const parked = await parkEnd(leaver, held);
+				const err = await raceBehind(
+					parked.holder,
+					"share",
+					() =>
+						testDb.transaction((tx) =>
+							attachSpeechToOpenSlot(tx, {
+								speechId: spk.speechId,
+								slotId: spk.slotId,
+								actorMemberId: club.adminMemberId,
+							}),
+						),
+					budgetMs,
+				);
+				expect(String(err)).toContain(MEMBER_NOT_ELIGIBLE_MESSAGE);
+				expect(await slot(spk.slotId)).toMatchObject({
+					status: "open",
+					assignedMemberId: null,
+				});
+			}),
+	);
 
 	// protects=a speech attach for a member waits for a merge or removal that holds the membership's merge lock EXCLUSIVE, so it cannot land on a membership between the merge's re-point and its DELETE (which would set the holder null);
 	// fails_when=attachSpeechToOpenSlot drops the SHARED merge lock on the speaker's membership;
