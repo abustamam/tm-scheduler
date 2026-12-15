@@ -34,6 +34,10 @@ import {
 	consentAccountMismatch,
 } from "#/lib/oauth-consent-binding";
 import { isRefreshRefusal } from "#/lib/oauth-refresh-refusal";
+import {
+	SESSION_LIFETIME_SECONDS,
+	SESSION_REFRESH_SECONDS,
+} from "#/lib/session-lifetime";
 import { isSuperadminUser, reconcileSuperadminFlag } from "#/lib/superadmin";
 import {
 	AUTH_CONSENT_PATH,
@@ -46,6 +50,11 @@ import { mayUseConnector } from "#/server/connector-eligibility";
 
 export const auth = betterAuth({
 	database: drizzleAdapter(db, { provider: "pg" }),
+	// #1860: a session lasts 90 days and slides forward on use, at most daily.
+	session: {
+		expiresIn: SESSION_LIFETIME_SECONDS,
+		updateAge: SESSION_REFRESH_SECONDS,
+	},
 	// On EVERY successful sign-in (a new session), run two independent
 	// reconciliations. `session.create.after` fires for both new and returning
 	// users, so both are idempotent and self-healing on the next sign-in.

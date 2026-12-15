@@ -20,6 +20,7 @@ at `src/routes/api/auth/$.ts`.
 - In development, `sendMagicLink` logs the URL to the console; **a real email provider
   (e.g. Resend / SES) must be wired before production** (tracked as a Phase-2 / pre-launch
   issue).
+- A session lasts 90 days and slides forward on use (#1860).
 - Requires `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` in the environment.
 
 ## Extended by ADR-0027
