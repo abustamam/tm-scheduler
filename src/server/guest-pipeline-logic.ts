@@ -4319,8 +4319,10 @@ export type UndoCascadeCheck = {
 	/** What the refusal says the member has (`UNDO_MEMBER_HAS_HISTORY_MESSAGE`). */
 	label: string;
 	/**
-	 * `touches`: refuses wherever the undo touches the membership (it deletes it, or
-	 * restores a woken/demoted one); skipped on a pure reuse (#1753).
+	 * `touches`: refuses wherever the undo WRITES the membership (it deletes it, or
+	 * its restore of a woken/demoted one runs); skipped on a pure reuse (#1753) and
+	 * on the leave-alone branches (`not_active`, `changed_since`, `other_guest`),
+	 * which write nothing to it (#1841).
 	 * `created`: refuses only when the undo will delete a membership the conversion
 	 * created (`record.createdMembership`). On the reuse/reactivate path the undo
 	 * deletes nothing, so a row there is not at risk and refusing would be false.
@@ -4372,8 +4374,10 @@ export const UNDO_CASCADE_CHECKS: UndoCascadeCheck[] = [
 		// and `officer_terms` rows are closed rather than deleted (#100), so a
 		// membership convert wrote to that way still carries a row here. That is
 		// what makes the close safe to write with nothing to reverse it: every
-		// conversion it touches was already refused by this check before the close
-		// existed, and still is, so an undo can never half-reverse one. Narrowing
+		// undo that would write the membership (delete it, or restore a woken one)
+		// is refused by this check, so an undo can never half-reverse a close. The
+		// leave-alone branches restore no status, so nothing is half-reversed there
+		// and the check does not apply (#1841). Narrowing
 		// this to OPEN terms would quietly break that;
 		// `guest-convert-privilege.integration.test.ts` fails you first.
 		columns: ["officer_terms.membership_id"],
@@ -5346,7 +5350,11 @@ async function carryBallotRowsToGuest(
  * something a delete would destroy, and the merge tool is the right instrument
  * once any is true.
  *
- * Dues, officer terms and speech requests refuse on every path. The rest of the
+ * Dues, officer terms and speech requests refuse wherever the undo WRITES the
+ * membership: it deletes it, or a woken/demoted reuse's restore runs. A pure reuse
+ * (#1753) and the leave-alone branches (`not_active`, `changed_since`,
+ * `other_guest`, #1841) write nothing to it, so they do not refuse (the #1753
+ * speech-in-a-moved-slot check still runs there). The rest of the
  * cascading `members` keys (`UNDO_CASCADE_CHECKS`, #1202) refuse ONLY when the
  * conversion created the membership, because only then does the undo delete a
  * row they hang off: on the reuse/reactivate path nothing cascades.
@@ -5670,19 +5678,6 @@ export async function applyUndoGuestConversion(
 			.from(people)
 			.where(eq(people.id, memberPersonId))
 			.limit(1);
-		// Where the conversion made the membership (the undo may delete it) or woke
-		// or demoted a reused one (the undo may restore it). A PURE reuse (an
-		// active member the convert only moved slots onto, #1748) writes nothing to
-		// the membership, so a sign-in account is no reason to refuse; it is the
-		// common case. This is a property of the RECORD, not of what the undo ends
-		// up writing: it stays truthy for a woken member later marked former, where
-		// the undo writes nothing to the membership (`not_active`). Only the
-		// account refusal below narrows it by `leftBecause`.
-		// `demotedFrom` is defensive: convert records it only together with
-		// `reactivatedFrom`, so dropping that arm alone changes no reachable case
-		// and no test can tell.
-		const touchesMembership =
-			record.createdMembership || record.reactivatedFrom || record.demotedFrom;
 		// Whether a signed-in member is still refused for a woken or demoted reuse.
 		// False where the undo leaves the membership alone for a reason an admin
 		// caused (`not_active`, `changed_since`), so the account is no reason to
@@ -5693,6 +5688,14 @@ export async function applyUndoGuestConversion(
 			(record.reactivatedFrom || record.demotedFrom) &&
 			leftBecause !== "not_active" &&
 			leftBecause !== "changed_since";
+		// Whether this undo WRITES the membership: it deletes it, or a woken/demoted
+		// reuse's restore runs (`leftBecause` undefined). The history refusals guard
+		// exactly those writes, so they apply only here. The leave-alone branches
+		// (`not_active`, `changed_since`, `other_guest`) write nothing to it (#1841).
+		const undoWritesMembership =
+			record.createdMembership ||
+			((record.reactivatedFrom || record.demotedFrom) &&
+				leftBecause === undefined);
 		if (person?.userId) {
 			if (record.createdMembership) {
 				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
@@ -5739,7 +5742,9 @@ export async function applyUndoGuestConversion(
 		// Likewise where the convert WOKE a lapsed membership: the restore-status
 		// release below empties the member's upcoming slots, so a changed slot left
 		// "with the member" would be silently emptied. Refused before any write.
+		// Only where that release runs (#1841): not on the leave-alone branches.
 		if (
+			undoWritesMembership &&
 			(record.createdMembership || record.reactivatedFrom) &&
 			leftWithMemberAtRead.length > 0
 		) {
@@ -5764,10 +5769,10 @@ export async function applyUndoGuestConversion(
 			// membership, so nothing cascades and the row is not at risk.
 			if (check.scope === "created" && !record.createdMembership) continue;
 			// `touches` scope: refuse wherever the undo deletes the membership or
-			// restores a woken/demoted one (#805). A PURE reuse (#1753) deletes and
-			// writes nothing on the membership, so those rows are untouched and
-			// refusing would strand the card at Joined.
-			if (check.scope === "touches" && !touchesMembership) continue;
+			// restores a woken/demoted one (#805). A PURE reuse (#1753) and the
+			// leave-alone branches (#1841) write nothing on the membership, so those
+			// rows are untouched and refusing would strand the card at Joined.
+			if (check.scope === "touches" && !undoWritesMembership) continue;
 			if (await check.has(tx, membershipId, checkCtx)) {
 				throw new Error(
 					check.kind === "name"
@@ -5777,13 +5782,14 @@ export async function applyUndoGuestConversion(
 			}
 		}
 
-		// The one speech-request row a pure reuse must still respect: a request of
+		// The one speech-request row a pure reuse, or a leave-alone branch (#1841),
+		// must still respect: a request of
 		// the member's that was scheduled INTO a slot this conversion moved (the
 		// member released it, the VPE then scheduled their request there). The
 		// slot move-back below checks only "still held by the member", so it would
 		// hand that slot, with the member's speech on it, to the guest (#1753).
 		if (
-			!touchesMembership &&
+			!undoWritesMembership &&
 			record.slotIds.length > 0 &&
 			(
 				await tx

@@ -35,10 +35,13 @@ import {
 	roleSlots,
 	speeches,
 	speechRequests,
+	user,
 } from "#/db/schema";
 import { formatActivity } from "#/lib/activity-format";
 import {
 	CONVERT_NAME_CLASH_MESSAGE,
+	UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE,
+	UNDO_MEMBER_HAS_HISTORY_MESSAGE,
 	UNDO_MEMBERSHIP_MERGED_MESSAGE,
 } from "#/lib/guest-convert";
 import {
@@ -936,6 +939,372 @@ describe.skipIf(!hasTestDb)(
 					(await membershipsOf([first.personId])).map((m) => m.id),
 				).toEqual([first.membershipId]);
 			});
+		});
+	},
+);
+
+/**
+ * The same idea for a REUSED membership (#1841). The history refusals (dues, an
+ * officer term, speech requests, changed recorded slots) guard writes the undo
+ * makes to the membership. On the leave-alone branches (`not_active`,
+ * `changed_since`, `other_guest`) the undo writes none, so none of them applies;
+ * where the restore runs they still do. The #1753 guard (a speech request
+ * scheduled into a slot the conversion moved) stays on every path that moves
+ * slots back.
+ */
+describe.skipIf(!hasTestDb)(
+	"undo of a woken reuse: refusals only where the undo writes the membership (#1841)",
+	() => {
+		let seed: SeededClub;
+		let speakerRoleId: string;
+		let strayPeople: string[] = [];
+
+		beforeEach(async () => {
+			seed = await seedClub();
+			strayPeople = [];
+			const [def] = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: seed.clubId,
+					name: "Speaker",
+					category: "speaker",
+					isSpeakerRole: true,
+					sortOrder: 99,
+				})
+				.returning({ id: roleDefinitions.id });
+			if (!def) throw new Error("Failed to seed speaker role");
+			speakerRoleId = def.id;
+		});
+
+		afterEach(async () => {
+			await cleanup(seed.clubId, [seed.adminUserId, seed.memberUserId]);
+			if (strayPeople.length > 0) {
+				await testDb.delete(people).where(inArray(people.id, strayPeople));
+			}
+		});
+
+		type Branch = "not_active" | "changed_since" | "other_guest" | "restore";
+
+		/** An inactive member, woken by a real convert, whose guest held two slots. */
+		async function woken() {
+			const email = `wake-${randomUUID()}@example.com`;
+			const [p] = await testDb
+				.insert(people)
+				.values({ name: "Woken Reuse", email })
+				.returning({ id: people.id });
+			if (!p) throw new Error("person");
+			strayPeople.push(p.id);
+			const [m] = await testDb
+				.insert(members)
+				.values({
+					clubId: seed.clubId,
+					personId: p.id,
+					name: "Woken Reuse",
+					status: "inactive",
+				})
+				.returning({ id: members.id });
+			if (!m) throw new Error("member");
+			const [g] = await testDb
+				.insert(guests)
+				.values(
+					await withGuestPerson(
+						{ clubId: seed.clubId, name: "Woken Reuse", email },
+						testDb,
+					),
+				)
+				.returning({ id: guests.id });
+			if (!g) throw new Error("guest");
+			const slotIds: string[] = [];
+			for (const slotIndex of [0, 1]) {
+				const [sl] = await testDb
+					.insert(roleSlots)
+					.values({
+						meetingId: seed.meetingId,
+						roleDefinitionId: speakerRoleId,
+						slotIndex,
+						assignedGuestId: g.id,
+						status: "claimed",
+					})
+					.returning({ id: roleSlots.id });
+				if (!sl) throw new Error("slot");
+				slotIds.push(sl.id);
+			}
+			await applyConvertGuestToMember({
+				clubId: seed.clubId,
+				guestId: g.id,
+				actorMemberId: seed.adminMemberId,
+				confirmedEmail: email,
+			});
+			return {
+				membershipId: m.id,
+				personId: p.id,
+				guestId: g.id,
+				slotA: slotIds[0] as string,
+				slotB: slotIds[1] as string,
+			};
+		}
+
+		/** Put the woken membership on one of the branches. */
+		async function arrange(
+			branch: Branch,
+			c: { membershipId: string; personId: string },
+		) {
+			const set = (status: "active" | "inactive" | "former") =>
+				applySetMemberStatus({
+					clubId: seed.clubId,
+					memberId: c.membershipId,
+					status,
+					actorMemberId: seed.adminMemberId,
+				});
+			if (branch === "not_active") await set("former");
+			if (branch === "changed_since") {
+				await set("former");
+				await set("active");
+			}
+			if (branch === "other_guest") {
+				await testDb.insert(guests).values(
+					await withGuestPerson(
+						{
+							clubId: seed.clubId,
+							name: "Other Guest",
+							email: `other-${randomUUID()}@example.com`,
+							stage: "joined",
+							convertedMembershipId: c.membershipId,
+						},
+						testDb,
+					),
+				);
+			}
+		}
+
+		const undo = (guestId: string) =>
+			applyUndoGuestConversion({
+				clubId: seed.clubId,
+				guestId,
+				actorMemberId: seed.adminMemberId,
+			});
+
+		async function memberRow(id: string) {
+			const [m] = await testDb.select().from(members).where(eq(members.id, id));
+			return m;
+		}
+		async function guestRow(id: string) {
+			const [g] = await testDb
+				.select({
+					stage: guests.stage,
+					convertedMembershipId: guests.convertedMembershipId,
+				})
+				.from(guests)
+				.where(eq(guests.id, id));
+			return g;
+		}
+		async function slotRow(id: string) {
+			const [s] = await testDb
+				.select({
+					assignedMemberId: roleSlots.assignedMemberId,
+					assignedGuestId: roleSlots.assignedGuestId,
+				})
+				.from(roleSlots)
+				.where(eq(roleSlots.id, id));
+			return s;
+		}
+
+		const history: {
+			label: string;
+			message: string;
+			add: (membershipId: string) => Promise<void>;
+		}[] = [
+			{
+				label: "a dues row",
+				message: UNDO_MEMBER_HAS_HISTORY_MESSAGE("dues records"),
+				add: async (membershipId) => {
+					const [period] = await testDb
+						.insert(duesPeriods)
+						.values({
+							clubId: seed.clubId,
+							label: `Period ${randomUUID()}`,
+							dueDate: new Date(),
+						})
+						.returning({ id: duesPeriods.id });
+					if (!period) throw new Error("no period");
+					await testDb.insert(memberDues).values({
+						membershipId,
+						duesPeriodId: period.id,
+						status: "paid",
+					});
+				},
+			},
+			{
+				label: "a closed officer term",
+				message: UNDO_MEMBER_HAS_HISTORY_MESSAGE("an officer term"),
+				add: async (membershipId) => {
+					await testDb.insert(officerTerms).values({
+						membershipId,
+						position: "president",
+						termStart: new Date("2020-01-01"),
+						termEnd: new Date("2020-12-31"),
+					});
+				},
+			},
+			{
+				label: "a speech request in no moved slot",
+				message: UNDO_MEMBER_HAS_HISTORY_MESSAGE("speech requests"),
+				add: async (membershipId) => {
+					await testDb.insert(speechRequests).values({
+						clubId: seed.clubId,
+						membershipId,
+						title: "An Ice Breaker",
+						status: "open",
+					});
+				},
+			},
+		];
+
+		const leaveAlone = ["not_active", "changed_since", "other_guest"] as const;
+
+		describe.each(leaveAlone)("on %s", (branch) => {
+			it.each(
+				history,
+			)("detaches with $label, the membership untouched", async ({ add }) => {
+				const c = await woken();
+				await arrange(branch, c);
+				await add(c.membershipId);
+				const before = await memberRow(c.membershipId);
+
+				// Awaited bare: a regression throws the refusal into the report.
+				const res = await undo(c.guestId);
+
+				expect(res.membershipDeleted).toBe(false);
+				expect(await memberRow(c.membershipId)).toEqual(before);
+				const g = await guestRow(c.guestId);
+				expect(g?.stage).toBe("following_up");
+				expect(g?.convertedMembershipId).toBeNull();
+			});
+
+			it("keeps a recorded slot the member made their own, and returns the rest", async () => {
+				const c = await woken();
+				await arrange(branch, c);
+				// A slot the member holds that is no longer as convert left it: a
+				// speech of theirs on it. (Ending the membership released the slots,
+				// so put the member back on this one directly.)
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ personId: c.personId, title: "Member's Own" })
+					.returning({ id: speeches.id });
+				if (!sp) throw new Error("speech");
+				await testDb
+					.update(roleSlots)
+					.set({
+						assignedMemberId: c.membershipId,
+						assignedGuestId: null,
+						speechId: sp.id,
+						status: "claimed",
+					})
+					.where(eq(roleSlots.id, c.slotB));
+				const before = await memberRow(c.membershipId);
+
+				const res = await undo(c.guestId);
+
+				expect(res.membershipDeleted).toBe(false);
+				expect(await memberRow(c.membershipId)).toEqual(before);
+				expect((await slotRow(c.slotB))?.assignedMemberId).toBe(c.membershipId);
+				expect((await slotRow(c.slotB))?.assignedGuestId).toBeNull();
+				// Slot A went back to the guest only where nothing released it first.
+				expect((await slotRow(c.slotA))?.assignedMemberId).toBeNull();
+				expect((await slotRow(c.slotA))?.assignedGuestId).toBe(
+					branch === "other_guest" ? c.guestId : null,
+				);
+				expect((await guestRow(c.guestId))?.stage).toBe("following_up");
+			});
+
+			it("still refuses a speech request scheduled into a slot the conversion moved (#1753)", async () => {
+				const c = await woken();
+				await arrange(branch, c);
+				await testDb.insert(speechRequests).values({
+					clubId: seed.clubId,
+					membershipId: c.membershipId,
+					title: "Scheduled Speech",
+					status: "scheduled",
+					scheduledSlotId: c.slotA,
+				});
+				const before = await memberRow(c.membershipId);
+				const guestBefore = await guestRow(c.guestId);
+
+				await expect(undo(c.guestId)).rejects.toThrow(
+					UNDO_MEMBER_HAS_HISTORY_MESSAGE("speech requests"),
+				);
+
+				// Nothing written: the guest keeps whatever stage the branch left it at.
+				expect(await memberRow(c.membershipId)).toEqual(before);
+				expect(await guestRow(c.guestId)).toEqual(guestBefore);
+				expect((await guestRow(c.guestId))?.convertedMembershipId).toBe(
+					c.membershipId,
+				);
+			});
+		});
+
+		describe("where the restore runs", () => {
+			it.each(history)("still refuses with $label", async ({
+				add,
+				message,
+			}) => {
+				const c = await woken();
+				await arrange("restore", c);
+				await add(c.membershipId);
+				const before = await memberRow(c.membershipId);
+
+				await expect(undo(c.guestId)).rejects.toThrow(message);
+
+				expect(await memberRow(c.membershipId)).toEqual(before);
+				expect((await guestRow(c.guestId))?.convertedMembershipId).toBe(
+					c.membershipId,
+				);
+			});
+
+			it("still refuses a recorded slot changed since the convert", async () => {
+				const c = await woken();
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ personId: c.personId, title: "Member's Own" })
+					.returning({ id: speeches.id });
+				if (!sp) throw new Error("speech");
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: sp.id })
+					.where(eq(roleSlots.id, c.slotB));
+
+				await expect(undo(c.guestId)).rejects.toThrow(
+					UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"),
+				);
+			});
+		});
+
+		it("still refuses a signed-in member on other_guest with the account message", async () => {
+			const c = await woken();
+			const userId = randomUUID();
+			await testDb.insert(user).values({
+				id: userId,
+				name: "Woken Reuse",
+				email: `acct-${userId}@test.example`,
+				emailVerified: true,
+			});
+			await testDb
+				.update(people)
+				.set({ userId })
+				.where(eq(people.id, c.personId));
+			await arrange("other_guest", c);
+
+			try {
+				await expect(undo(c.guestId)).rejects.toThrow(
+					UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE,
+				);
+			} finally {
+				await testDb
+					.update(people)
+					.set({ userId: null })
+					.where(eq(people.id, c.personId));
+				await testDb.delete(user).where(eq(user.id, userId));
+			}
 		});
 	},
 );
