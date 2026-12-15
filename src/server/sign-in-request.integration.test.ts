@@ -653,7 +653,7 @@ describe.skipIf(!hasTestDb)("one email, a code and a link (#1861)", () => {
 	// 6144; fails_when=the callbackURL max is lowered back to 4096 or removed;
 	// no_claim=the logic's own checks, tested above.
 	it("the server fn's schema accepts ~6000 characters and refuses 6145", async () => {
-		const { requestSignInSchema } = await import("./sign-in-request");
+		const { requestSignInSchema } = await import("./sign-in-request-logic");
 		const base = { email: "a@example.com", surface: "signin" as const };
 		const long = (n: number) => `/${"%25".repeat(Math.floor((n - 1) / 3))}`;
 		expect(
@@ -683,13 +683,14 @@ describe.skipIf(!hasTestDb)("one email, a code and a link (#1861)", () => {
 			.from(verification)
 			.where(eq(verification.identifier, `sign-in-otp-${email}`));
 		expect(rows).toHaveLength(1);
-		const stored = rows[0].value;
-		// Better Auth's "hashed" form is the SHA-256 in unpadded base64url; check
-		// hex too so a change of encoding there does not blind the test.
+		// Better Auth appends `:<attempts>` to the stored value. Compare the rest
+		// for EQUALITY: random ciphertext can contain six digits by chance, so a
+		// substring check would flake.
+		const stored = rows[0].value.replace(/:\d+$/, "");
 		const digest = createHash("sha256").update(code).digest();
-		expect(stored).not.toContain(code);
-		expect(stored).not.toContain(digest.toString("base64url"));
-		expect(stored.toLowerCase()).not.toContain(digest.toString("hex"));
+		expect(stored).not.toBe(code);
+		expect(stored).not.toBe(digest.toString("base64url"));
+		expect(stored.toLowerCase()).not.toBe(digest.toString("hex"));
 	});
 
 	// protects=a failure in the send logs a class and a code, not the error: a

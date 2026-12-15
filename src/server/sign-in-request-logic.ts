@@ -1,4 +1,5 @@
 import { isAPIError } from "better-auth/api";
+import { z } from "zod";
 import { sendEmail } from "#/lib/email";
 import { buildSignInEmail } from "#/lib/magic-link-email";
 import {
@@ -32,6 +33,14 @@ export const signInIpLimiter = createIpLimiter({
 export const signInAddressLimiter = createIpLimiter({
 	limit: SEND_LIMIT,
 	windowMs: SEND_WINDOW_MS,
+});
+
+/** The input schema, exported so a test can pin its limits (the server fn hides it). */
+export const requestSignInSchema = z.object({
+	email: z.string().trim().min(1).max(320),
+	// 2048 (`safeRedirect`'s limit) plus the `%` -> `%25` escaping, at most 3x.
+	callbackURL: z.string().max(6144),
+	surface: z.enum(["signin", "claim", "one-tap"]),
 });
 
 export interface RequestSignInInput {
