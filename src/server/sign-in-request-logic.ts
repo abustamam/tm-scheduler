@@ -84,7 +84,14 @@ export async function sendSignInEmail(
 	// arrives ESCAPED (`magicLinkCallbackURL` writes every `%` as `%25`), so the
 	// check runs on the target `/signin` validated, not on the escaped form:
 	// escaping can grow a 2048-character target past `safeRedirect`'s limit.
-	if (safeRedirect(unescapeCallbackURL(input.callbackURL), "") === "") {
+	// A `%` not followed by `25` is no output of `magicLinkCallbackURL`, and
+	// the browser lands on a decode the unescape above would not match
+	// (`/%2F%2Fevil` decodes to `//evil`): refuse it rather than check a
+	// different string from the one that is followed.
+	if (
+		/%(?!25)/.test(input.callbackURL) ||
+		safeRedirect(unescapeCallbackURL(input.callbackURL), "") === ""
+	) {
 		return { ok: false, message: SIGN_IN_GENERIC_ERROR };
 	}
 

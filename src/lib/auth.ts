@@ -341,9 +341,13 @@ export const auth = betterAuth({
 			otpLength: 6,
 			expiresIn: SIGN_IN_EXPIRY_SECONDS,
 			allowedAttempts: 3,
-			// The row holds a hash, not the code: a database read does not yield a
-			// usable code. The mail is the only place the code exists in clear.
-			storeOTP: "hashed",
+			// The code is stored ENCRYPTED with the server's auth secret, so a read of
+			// the verification table alone does not yield it. Not "hashed": Better
+			// Auth's hash is an unsalted SHA-256, and a 6-digit code has only 10^6
+			// values, so a hash is reversed at once. Magic-link tokens in the same
+			// table are still stored in Better Auth's default form; this PR does not
+			// change link storage.
+			storeOTP: "encrypted",
 			sendVerificationOTP: async ({ email, otp, type }) => {
 				if (type !== "sign-in") return;
 				const capture = openSignInCaptureFor(email);

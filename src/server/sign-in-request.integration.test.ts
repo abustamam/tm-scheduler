@@ -17,7 +17,7 @@
  *   bunx vitest run src/server/sign-in-request.integration.test.ts
  * (a bootstrapped worktree has its own test database).
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { eq, like } from "drizzle-orm";
 import {
 	afterAll,
@@ -611,6 +611,85 @@ describe.skipIf(!hasTestDb)("one email, a code and a link (#1861)", () => {
 			headersFor(),
 		);
 		expect(tooLong.ok).toBe(false);
+	});
+
+	// protects=a callbackURL holding any escape other than the `%25` that
+	// `magicLinkCallbackURL` writes is refused before anything is mailed (the
+	// browser lands on decodeURIComponent of it, which the `%25` unescape the
+	// check runs on would not match: `/%2F%2Fevil.example` lands on
+	// `//evil.example`); a real escaped OAuth continuation still sends;
+	// fails_when=the `%(?!25)` refusal is removed; no_claim=safeRedirect's own
+	// rules, tested with the open-redirect cases above.
+	it("refuses an escape other than %25 and accepts a real escaped continuation", async () => {
+		const bad = addr("badescape");
+		for (const callbackURL of [
+			"/%2F%2Fevil.example",
+			"/officers%2F..%2F..%2F",
+			"/officers%",
+		]) {
+			const result = await sendSignInEmail(
+				{ email: bad, callbackURL, surface: "signin" },
+				headersFor(),
+			);
+			expect(result.ok).toBe(false);
+		}
+		expect(mailTo(bad)).toHaveLength(0);
+
+		const good = addr("goodescape");
+		const target =
+			"/oauth2/authorize?client_id=abc&redirect_uri=https%3A%2F%2Fapp.example%2Fcb&sig=a%2Bb%3D";
+		const callbackURL = magicLinkCallbackURL(target);
+		expect(callbackURL).toContain("%252F");
+		const ok = await sendSignInEmail(
+			{ email: good, callbackURL, surface: "signin" },
+			headersFor(),
+		);
+		expect(ok).toEqual({ ok: true });
+		expect(mailTo(good)).toHaveLength(1);
+	});
+
+	// protects=the server fn's input schema takes the escaped form of a
+	// 2048-character continuation (up to ~6000 characters) and refuses past
+	// 6144; fails_when=the callbackURL max is lowered back to 4096 or removed;
+	// no_claim=the logic's own checks, tested above.
+	it("the server fn's schema accepts ~6000 characters and refuses 6145", async () => {
+		const { requestSignInSchema } = await import("./sign-in-request");
+		const base = { email: "a@example.com", surface: "signin" as const };
+		const long = (n: number) => `/${"%25".repeat(Math.floor((n - 1) / 3))}`;
+		expect(
+			requestSignInSchema.safeParse({ ...base, callbackURL: long(6000) })
+				.success,
+		).toBe(true);
+		expect(
+			requestSignInSchema.safeParse({ ...base, callbackURL: "a".repeat(6144) })
+				.success,
+		).toBe(true);
+		expect(
+			requestSignInSchema.safeParse({ ...base, callbackURL: "a".repeat(6145) })
+				.success,
+		).toBe(false);
+	});
+
+	// protects=the code is stored encrypted: a read of the verification table
+	// yields neither the emailed code nor its unsalted SHA-256 (10^6 values, so
+	// a hash is reversed at once); fails_when=`storeOTP` is removed ("plain") or
+	// set to "hashed"; no_claim=magic-link token storage, which is Better
+	// Auth's default and unchanged here.
+	it("stores the code neither in clear nor as its SHA-256", async () => {
+		const email = addr("stored");
+		const { code } = await request(email, magicLinkCallbackURL("/officers"));
+		const rows = await testDb
+			.select()
+			.from(verification)
+			.where(eq(verification.identifier, `sign-in-otp-${email}`));
+		expect(rows).toHaveLength(1);
+		const stored = rows[0].value;
+		// Better Auth's "hashed" form is the SHA-256 in unpadded base64url; check
+		// hex too so a change of encoding there does not blind the test.
+		const digest = createHash("sha256").update(code).digest();
+		expect(stored).not.toContain(code);
+		expect(stored).not.toContain(digest.toString("base64url"));
+		expect(stored.toLowerCase()).not.toContain(digest.toString("hex"));
 	});
 
 	// protects=a failure in the send logs a class and a code, not the error: a
