@@ -305,6 +305,13 @@ describe("rsvp page", () => {
 		await renderPage();
 		expect(await screen.findByText("You said Coming.")).toBeTruthy();
 		expect(screen.getByText("Sign in to change it")).toBeTruthy();
+		// protects=DESIGN.md text-link treatment (44px below sm, hover underline, leading icon); fails_when=the link goes back to a permanent underline or loses min-h-11/sm:min-h-0/icon; no_claim=rendered geometry
+		const changeLink = screen.getByText("Sign in to change it").closest("a");
+		expect(changeLink?.className).toContain("min-h-11");
+		expect(changeLink?.className).toContain("sm:min-h-0");
+		expect(changeLink?.className).toContain("hover:underline");
+		expect(changeLink?.className).not.toMatch(/(^|\s)underline(\s|$)/);
+		expect(changeLink?.querySelector("svg")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Can't make it" })).toBeNull();
 		expect(setPlannedAttendance).not.toHaveBeenCalled();
 	});
@@ -326,6 +333,12 @@ describe("rsvp page", () => {
 		expect(url.searchParams.get("redirect")).toBe(
 			promoMeetingPath("downtown", "2026-01-01"),
 		);
+		const cls = link.closest("a")?.className ?? "";
+		expect(cls).toContain("min-h-11");
+		expect(cls).toContain("sm:min-h-0");
+		expect(cls).toContain("hover:underline");
+		expect(cls).not.toMatch(/(^|\s)underline(\s|$)/);
+		expect(link.closest("a")?.querySelector("svg")).toBeTruthy();
 		expect(setPlannedAttendance).not.toHaveBeenCalled();
 	});
 
