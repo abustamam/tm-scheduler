@@ -7,21 +7,26 @@
  * way to fix it, on a surface that is often reached from a shared link with no
  * sign-in control anywhere on screen.
  *
- * Three branches, and the third is deliberately byte-identical to what every
- * call site did before, so replacing a `toast.error` with this changes NOTHING
- * unless the error is one of the two write-proof refusals:
+ * Four branches. The last is deliberately byte-identical to what every call
+ * site did before, so replacing a `toast.error` with this changes nothing
+ * unless the error is one of the two write-proof refusals or a browser network
+ * failure:
  *
  *  - {@link isSignInRequiredError} → the message plus a **"Sign in"** action
  *    that returns here afterwards.
  *  - {@link isNotOnRosterError} → the message and NO action. Offering "Sign in"
  *    to somebody who is already signed in is the worst available answer; the
  *    message itself names the fix (ask an officer to add your email).
+ *  - a browser network failure (`fetch` rejected: "Failed to fetch" and its
+ *    Safari / Firefox wordings) → `fallback`, because the engine's text never
+ *    says what was not saved (#1869).
  *  - anything else → today's behaviour, `fallback` for a non-`Error` throw.
  *
  * Lives under `src/components/` rather than `src/lib/` because it is a UI
  * effect: it imports `sonner` and touches `window`.
  */
 import { toast } from "sonner";
+import { isNetworkFailure } from "#/components/route-error";
 import {
 	isNotOnRosterError,
 	isSignInRequiredError,
@@ -41,8 +46,9 @@ function currentPath(): string {
 /**
  * Report a failed write.
  *
- * @param fallback what to show when the throw was not an `Error` — keep each
- * call site's existing string, it is the only thing that carries the context.
+ * @param fallback what to show when the throw was not an `Error`, and for a
+ * browser network failure — keep each call site's existing string, it is the
+ * only thing that carries the context.
  */
 export function showWriteError(err: unknown, fallback: string): void {
 	if (isSignInRequiredError(err)) {
@@ -60,6 +66,14 @@ export function showWriteError(err: unknown, fallback: string): void {
 	}
 	if (isNotOnRosterError(err)) {
 		toast.error((err as Error).message);
+		return;
+	}
+	// `onLine` is pinned to `true` so only the engine's message patterns decide.
+	// `isNetworkFailure` otherwise answers true for ANY error while the device is
+	// offline, which would bury a real message ("This meeting is locked.") under
+	// the fallback. Offline, a failed `fetch` still matches by its message.
+	if (isNetworkFailure(err, true)) {
+		toast.error(fallback);
 		return;
 	}
 	toast.error(err instanceof Error ? err.message : fallback);
