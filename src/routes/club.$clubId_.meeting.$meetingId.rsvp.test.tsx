@@ -62,6 +62,7 @@ vi.mock("#/components/club/cover-sheet", () => ({
 import { authClient } from "#/lib/auth-client";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { memberKey } from "#/lib/member-identity";
+import { promoMeetingPath } from "#/lib/promo-template";
 import { Route } from "#/routes/club.$clubId_.meeting.$meetingId.rsvp";
 import { setPlannedAttendance } from "#/server/attendance-plan";
 import { getBallotSessionVoter } from "#/server/ballot-session-voter";
@@ -318,8 +319,12 @@ describe("rsvp page", () => {
 			await screen.findByRole("button", { name: "Can't make it" }),
 		);
 		const link = await screen.findByText("Sign in to hand off Toastmaster");
-		expect(link.closest("a")?.getAttribute("href")).toBe(
-			"/club/downtown/meeting/2026-01-01",
+		// protects=the hand-off link goes to sign-in and returns to the meeting page; fails_when=its target is the meeting page itself or the redirect is not promoMeetingPath; no_claim=sign-in itself or the hand-off on the meeting page
+		const href = link.closest("a")?.getAttribute("href") ?? "";
+		const url = new URL(href, "http://localhost");
+		expect(url.pathname).toBe("/signin");
+		expect(url.searchParams.get("redirect")).toBe(
+			promoMeetingPath("downtown", "2026-01-01"),
 		);
 		expect(setPlannedAttendance).not.toHaveBeenCalled();
 	});

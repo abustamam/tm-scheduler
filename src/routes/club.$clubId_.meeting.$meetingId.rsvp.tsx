@@ -563,8 +563,8 @@ function RsvpControls({
 					{needsSignIn ? (
 						<p className="text-sm">
 							<Link
-								to="/club/$clubId/meeting/$meetingId"
-								params={{ clubId: clubKey, meetingId: meetingKey }}
+								to="/signin"
+								search={{ redirect: meetingPath }}
 								className="font-semibold text-primary underline underline-offset-2"
 							>
 								Sign in to hand off {heldRoles.join(" and ")}
