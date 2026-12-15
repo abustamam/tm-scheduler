@@ -4328,6 +4328,51 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 				}
 			});
 
+			it("a role confirmation (a claim with confirmed: true) does not keep the slot (#1850)", async () => {
+				// protects=a routine confirm-roles after the link does not read as the member making the slot their own
+				// fails_when=slotsTouchedSince drops its confirmed exclusion
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "claim",
+					targetType: "slot",
+					targetId: changed,
+					detail: { confirmed: true, grantedVia: "officer", proof: "session" },
+					createdAt: new Date(Date.now() + 5000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
+			it("a claim whose detail has no confirmed key still keeps the slot (#1850)", async () => {
+				// protects=the confirmation exclusion does not swallow real claims (null or foreign detail)
+				// fails_when=the exclusion treats a missing confirmed key as a confirmation
+				const { guestId, memberId, kept, changed } =
+					await linkedGuestWithTwoSlots();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "claim",
+					targetType: "slot",
+					targetId: changed,
+					detail: { memberId },
+					createdAt: new Date(Date.now() + 5000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([kept]);
+			});
+
 			it("an activity row that is not a claim, release or reassign does not keep the slot (#1850)", async () => {
 				// protects=only a holder-changing action witnesses a slot as the member's own
 				// fails_when=the witness drops its action filter

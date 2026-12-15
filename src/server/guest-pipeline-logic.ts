@@ -3535,6 +3535,15 @@ async function slotsTouchedSince(
 				eq(activityLog.targetType, "slot"),
 				inArray(activityLog.targetId, slotIds),
 				inArray(activityLog.action, ["claim", "release", "reassign"]),
+				// A role CONFIRMATION is logged as a `claim` with `confirmed: true`
+				// (`confirmSlotCore`) but does not change the holder; an officer's
+				// "confirm roles" writes one per slot. Not a witness. A claim with no
+				// detail or no `confirmed` key still counts.
+				or(
+					ne(activityLog.action, "claim"),
+					isNull(sql`${activityLog.detail}->>'confirmed'`),
+					ne(sql`${activityLog.detail}->>'confirmed'`, "true"),
+				),
 				gt(activityLog.createdAt, since),
 			),
 		);
@@ -3655,24 +3664,25 @@ export async function applyUnlinkGuestFromMember(
 		if (!entry) throw new Error(UNLINK_NOT_LINKED_MESSAGE);
 		const link = parseLinkDetail(entry.detail);
 		const slotIds = link.slotIds;
+		// Lock EVERY recorded slot, in id order, BEFORE the MCP plan re-check
+		// (`beforeWrite`) and the activity witness, as `recordedSlotsChangedSince`
+		// does (#1754 risk review): a claim, release or reassign that committed is
+		// seen by both reads, and one in flight makes this wait, so neither the
+		// re-check nor the UPDATE below runs against rows somebody can still change.
+		// Taken after the club, membership, Person and guest locks, the order
+		// `applyUndoGuestConversion` takes them in. The preview stays unlocked: it
+		// writes nothing. Empty is legitimate (a guest who held no slots when
+		// linked); guard anyway, because drizzle compiles `inArray(col, [])` to
+		// `false` and the UPDATE would be a silent no-op that reads identical to success.
+		if (slotIds.length > 0) {
+			await selectSlotStates(tx, slotIds, { lock: true });
+		}
 		await input.beforeWrite?.(tx);
 
-		// Only a recorded slot the linked membership STILL holds goes back, as
-		// `applyUndoGuestConversion` does for its own: one reassigned to another
-		// member stays with them, one emptied stays open (#1747). Empty is
-		// legitimate (a guest who held no slots when linked); guard anyway,
-		// because drizzle compiles `inArray(col, [])` to `false` and the UPDATE
-		// would be a silent no-op that reads identical to success.
+		// Only a recorded slot the linked membership STILL holds, and did not make
+		// its own since the link, goes back (#1747, #1850).
 		let movedSlotIds: string[] = [];
 		if (slotIds.length > 0) {
-			// Lock EVERY recorded slot, in id order, before the activity witness is
-			// read, as `recordedSlotsChangedSince` does (#1754 risk review): a claim,
-			// release or reassign that committed is seen by that read, and one in
-			// flight makes this wait, so the UPDATE below runs against rows nobody can
-			// change under it. Taken after the club, membership, Person and guest
-			// locks, the order `applyUndoGuestConversion` takes them in. The preview
-			// stays unlocked: it writes nothing.
-			await selectSlotStates(tx, slotIds, { lock: true });
 			const touchedSlotIds = await slotsTouchedSince(
 				tx,
 				input.clubId,
@@ -3779,7 +3789,7 @@ export type UnlinkPreview =
 			member: { id: string; name: string };
 			/** Recorded slots the member still holds: these go back to the guest. */
 			slotsReturned: UnlinkSlotLine[];
-			/** Recorded slots the member no longer holds: left where they are. */
+			/** Recorded slots the unlink leaves where they are: the member no longer holds them, or made them their own since the link. */
 			slotsLeftAlone: UnlinkSlotLine[];
 			/** Speeches the unlink hands back to the guest. */
 			speechIds: string[];
