@@ -26,7 +26,6 @@ type Row = {
 
 describe.skipIf(!hasTestDb)("session lifetime (#1860)", () => {
 	let loaded: Awaited<ReturnType<typeof loadAuthForTest>>;
-	let cookie: string;
 
 	beforeAll(async () => {
 		// Assigned, not `??=`: the handler must write to the database read below.
@@ -56,7 +55,16 @@ describe.skipIf(!hasTestDb)("session lifetime (#1860)", () => {
 		);
 	}
 
-	async function useSession(): Promise<void> {
+	// Each test signs in for itself, after clearing the user's sessions, so the
+	// one row sessionRow() reads is its own whatever order the tests run in.
+	async function freshSignIn(): Promise<string> {
+		await testDb.execute(
+			sql`delete from session where user_id in (select id from "user" where email = ${EMAIL})`,
+		);
+		return signInCookie(loaded, EMAIL);
+	}
+
+	async function useSession(cookie: string): Promise<void> {
 		const session = await loaded.auth.api.getSession({
 			headers: new Headers({ cookie }),
 		});
@@ -68,7 +76,7 @@ describe.skipIf(!hasTestDb)("session lifetime (#1860)", () => {
 	// no_claim=the cookie's Max-Age; sign-in is a real magic-link verify with
 	// the inbox replaced by the dev-login capture.
 	it("a new sign-in's session expires 90 days after it was created", async () => {
-		cookie = await signInCookie(loaded, EMAIL);
+		await freshSignIn();
 		const row = await sessionRow();
 		const gap = row.expires_at - row.created_at;
 		expect(Math.abs(gap - LIFETIME_MS)).toBeLessThan(MINUTE);
@@ -76,18 +84,21 @@ describe.skipIf(!hasTestDb)("session lifetime (#1860)", () => {
 
 	// protects=use of a session last refreshed over a day ago slides expires_at
 	// to now + 90 days, while one refreshed under a day ago is left alone;
-	// fails_when=updateAge is dropped (never refreshes) or refreshes on every
-	// request (the fresh case moves);
+	// fails_when=the session never refreshes (the stale case does not move) or
+	// refreshes on every request or at a far shorter interval (the fresh case
+	// moves); Better Auth's own updateAge default is already 1 day, so this
+	// guards the behaviour, not the presence of the option;
 	// no_claim=the 24h boundary to the second; staged by writing expires_at
 	// (the column Better Auth's refresh test reads), not by waiting.
 	it("slides expiry forward only when last refreshed over a day ago", async () => {
+		const cookie = await freshSignIn();
 		const fresh = new Date(Date.now() + LIFETIME_MS - REFRESH_MS / 2);
 		await setExpiresAt(fresh);
-		await useSession();
+		await useSession(cookie);
 		expect((await sessionRow()).expires_at).toBe(fresh.getTime());
 
 		await setExpiresAt(new Date(Date.now() + LIFETIME_MS - 2 * REFRESH_MS));
-		await useSession();
+		await useSession(cookie);
 		const after = (await sessionRow()).expires_at;
 		expect(Math.abs(after - (Date.now() + LIFETIME_MS))).toBeLessThan(MINUTE);
 	});
