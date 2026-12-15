@@ -67,6 +67,7 @@ import {
 import { DUTY_TOAST_MS, roleFreedDutyText } from "#/lib/role-duty-copy";
 import { rolesGuideUrl } from "#/lib/role-guide";
 import { speechWindow, speechWindowInputError } from "#/lib/speech-window";
+import { cn } from "#/lib/utils";
 import type { getMeeting } from "#/server/meetings";
 
 export type AgendaSlot = Awaited<
@@ -653,6 +654,15 @@ export function MeetingAgenda({
 									holderMemberId != null &&
 									!slot.assigneeIsGuest &&
 									unavailableSet.has(holderMemberId);
+								// An officer's column is #1797's; everyone else gets full-width 44px
+								// rows below `sm` (#1843).
+								const officerView = viewer.canManage || viewer.canAssign;
+								const memberRowClass = officerView
+									? undefined
+									: "w-full min-h-11 sm:w-auto sm:min-h-0";
+								const memberLinkClass = officerView
+									? undefined
+									: "flex min-h-11 w-full items-center justify-center sm:inline sm:min-h-0 sm:w-auto";
 								return (
 									<li
 										key={slot.id}
@@ -750,7 +760,17 @@ export function MeetingAgenda({
 												) : null}
 											</div>
 
-											<div className="flex shrink-0 flex-col items-end gap-2 empty:hidden">
+											<div
+												className={cn(
+													"flex shrink-0 flex-col gap-2 empty:hidden",
+													// Below `sm` a member's or guest's actions are full-width 44px rows
+													// under the role text (#1843); an officer keeps the right-aligned
+													// column (#1797 owns its redesign).
+													officerView
+														? "items-end"
+														: "items-stretch sm:items-end",
+												)}
+											>
 												{/* Accessible names carry the ROW ("Move Speaker 2 up"),
 												    not just the lineup: every card in a lineup renders an
 												    identical-looking pair, so a bare "Move speaker up" is
@@ -960,7 +980,7 @@ export function MeetingAgenda({
 													<Button
 														size="sm"
 														variant="outline"
-														className={CLAIM_CLASS}
+														className={cn(CLAIM_CLASS, memberRowClass)}
 														aria-label={`Claim ${slot.roleName} — open`}
 														onClick={() => handleClaimClick(slot)}
 														disabled={busy || !canClaim}
@@ -973,6 +993,7 @@ export function MeetingAgenda({
 														<Button
 															size="sm"
 															variant="outline"
+															className={memberRowClass}
 															onClick={() => doRelease(slot)}
 															disabled={busy}
 														>
@@ -988,7 +1009,10 @@ export function MeetingAgenda({
 															<button
 																type="button"
 																onClick={() => setEditSpeechSlot(slot)}
-																className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+																className={cn(
+																	"text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground",
+																	memberLinkClass,
+																)}
 															>
 																Edit speech
 															</button>
@@ -1023,13 +1047,25 @@ export function MeetingAgenda({
 													</>
 												) : (
 													<>
-														<Badge variant="secondary">Filled</Badge>
+														<Badge
+															variant="secondary"
+															className={
+																officerView
+																	? undefined
+																	: "self-start sm:self-auto"
+															}
+														>
+															Filled
+														</Badge>
 														{viewer.canTakeOver ? (
 															<button
 																type="button"
 																aria-label={`Take over ${slot.roleName}`}
 																onClick={() => setTakeoverSlot(slot)}
-																className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+																className={cn(
+																	"text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground",
+																	memberLinkClass,
+																)}
 															>
 																take over
 															</button>

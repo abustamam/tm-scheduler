@@ -1569,3 +1569,84 @@ describe("Edit speech sheet introduction lookup", () => {
 		expect(box.value).toBe("Introduce Mia");
 	});
 });
+
+// #1843: below `sm`, a member's or guest's actions are full-width 44px rows
+// under the role text; an officer keeps today's right-aligned column (#1797).
+describe("MeetingAgenda action rows below sm (#1843)", () => {
+	afterEach(() => cleanup());
+	const viewerOf = (over: Partial<Parameters<typeof meetingViewer>[0]>) =>
+		meetingViewer({
+			currentMemberId: null,
+			canManage: false,
+			isTmod: false,
+			isGrammarian: false,
+			isEditableWindow: true,
+			...over,
+		});
+	const open = slot({ id: "o1", status: "open" });
+	const mine = slot({
+		id: "m1",
+		status: "claimed",
+		assigneeId: "me",
+		assigneeName: "Mia Pick",
+	});
+	const classes = (el: HTMLElement) => el.className.split(/\s+/);
+
+	// protects: a phone guest's Claim is a full-width 44px row; fails_when: w-full or min-h-11 is dropped; no_claim: real layout at 375px (measured in the PR)
+	it("gives a signed-out guest's Claim w-full, min-h-11 and their sm: resets", () => {
+		renderAgenda(viewerOf({}), [open], undefined, async () => null);
+		const c = classes(screen.getByRole("button", { name: /^Claim / }));
+		expect(c).toContain("w-full");
+		expect(c).toContain("min-h-11");
+		expect(c).toContain("sm:w-auto");
+		expect(c).toContain("sm:min-h-0");
+		const column = screen.getByRole("button", { name: /^Claim / })
+			.parentElement as HTMLElement;
+		expect(classes(column)).toContain("items-stretch");
+		expect(classes(column)).toContain("sm:items-end");
+	});
+
+	it("gives a member's own-role Release and Edit speech the same rows", () => {
+		const speech = {
+			...mine,
+			roleName: "Speaker",
+			category: "speaker",
+			isSpeakerRole: true,
+		} as AgendaSlot;
+		renderAgenda(viewerOf({ currentMemberId: "me", isSignedIn: true }), [
+			speech,
+		]);
+		for (const name of ["Release", "Edit speech"]) {
+			const c = classes(screen.getByRole("button", { name }));
+			expect(c).toContain("min-h-11");
+			expect(c).toContain("sm:min-h-0");
+		}
+		expect(classes(screen.getByRole("button", { name: "Release" }))).toContain(
+			"w-full",
+		);
+	});
+
+	// protects: an officer's column is untouched; fails_when: officerView stops gating the classes
+	it("leaves an officer's column and Release as they were", () => {
+		renderAgenda(viewerOf({ currentMemberId: "adm", canManage: true }), [mine]);
+		const release = screen.getByRole("button", { name: "Release" });
+		const c = classes(release);
+		expect(c).not.toContain("w-full");
+		expect(c).not.toContain("min-h-11");
+		const column = release.parentElement as HTMLElement;
+		expect(classes(column)).toContain("items-end");
+		expect(classes(column)).not.toContain("items-stretch");
+	});
+
+	it("leaves an officer's open-role Claim without the phone row classes", () => {
+		renderAgenda(
+			viewerOf({ currentMemberId: "adm", canManage: true }),
+			[open],
+			undefined,
+			async () => null,
+		);
+		const c = classes(screen.getByRole("button", { name: /^Claim / }));
+		expect(c).not.toContain("w-full");
+		expect(c).not.toContain("min-h-11");
+	});
+});
