@@ -89,8 +89,8 @@ Full rules and the failures behind them: `docs/agents/worktrees-and-landing.md`.
 - **Vite** is the bundler/dev server. Do NOT replace it with Bun.serve or HTML imports.
 - **Drizzle ORM** on **PostgreSQL** via `drizzle-orm/node-postgres` (the `pg` driver). Client in
   `src/db/index.ts`, schema in `src/db/schema.ts`. Do NOT switch to Bun.sql or postgres.js.
-- **Better-Auth** (`src/lib/auth.ts`, mounted at `src/routes/api/auth/$.ts`). **Magic-link is the
-  only sign-in method**; the same instance is an **OAuth 2.1 authorization server** for
+- **Better-Auth** (`src/lib/auth.ts`, mounted at `src/routes/api/auth/$.ts`). **Email is the only
+  sign-in method: a magic link or a 6-digit code from the same email**; the same instance is an **OAuth 2.1 authorization server** for
   `/api/mcp` (#842 / ADR-0027), which accepts `tmk_…` personal tokens and OAuth access tokens
   (#843). Dynamic Client Registration stays OFF. **Read `docs/agents/auth.md`
   before touching auth, OAuth, CIMD, `/api/mcp`, `/signin` or `/oauth/consent`** — it has the

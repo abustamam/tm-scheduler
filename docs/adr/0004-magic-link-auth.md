@@ -31,3 +31,7 @@ Anthropic's cloud. "No OAuth" above stays true of **sign-in**: OAuth authorizes 
 against a session the person already has, and an authorization that finds no session lands
 on `/signin` and the same magic link. What changes is that GavelUp now also issues access
 tokens — a second credential type, with its own lifetime and revocation surface.
+
+## Amended by #1861
+
+Sign-in stays email-only, but the one email now carries the magic link and a 6-digit code (Better Auth `emailOTP`). Either completes the same sign-in; the code and the link expire after 15 minutes. The link needs one tap on `/signin/continue` before it signs the person in, so a mail scanner that prefetches the URL cannot spend it.

@@ -3,8 +3,8 @@
 Moved verbatim out of `CLAUDE.md` on 2026-10-05 so it stops riding in every session's and every subagent's context on every call (see `docs/agents/token-usage.md`). A code comment citing a CLAUDE.md paragraph by name means the same paragraph here.
 
 - **Better-Auth** for authentication (`src/lib/auth.ts`), mounted at `src/routes/api/auth/$.ts`
-  via the `server.handlers` pattern. **Magic-link is the only** sign-in method: `src/lib/auth.ts`
-  uses the Better-Auth `magicLink` plugin with the Drizzle adapter (`drizzleAdapter(db, { provider: "pg" })`)
+  via the `server.handlers` pattern. **Email is the only** sign-in method (a magic link or a 6-digit code from the same email, #1861): `src/lib/auth.ts`
+  uses the Better-Auth `magicLink` and `emailOTP` plugins with the Drizzle adapter (`drizzleAdapter(db, { provider: "pg" })`)
   and the `tanstackStartCookies` plugin — no email+password, and no OAuth *sign-in*.
   **That same instance IS an OAuth 2.1 authorization server** (#842 / ADR-0027): `jwt()` +
   `mcp()` from `@better-auth/mcp` make it issue access tokens for `/api/mcp`, so claude.ai
@@ -59,3 +59,4 @@ Moved verbatim out of `CLAUDE.md` on 2026-10-05 so it stops riding in every sess
   `src/lib/auth-client.ts` (`authClient.useSession()` / `signOut()`, see
   `src/routes/_authed.tsx`).
 - A session lasts 90 days and slides forward on use (#1860): `src/lib/session-lifetime.ts` holds the two constants `auth.ts` passes as `session.expiresIn` and `session.updateAge`.
+- Sign-in by code (#1861): one email carries the link and a 6-digit code (`buildSignInEmail`, 15-minute expiry via `SIGN_IN_EXPIRY_SECONDS`; the code allows 3 attempts, `allowedAttempts` in `auth.ts`). The link lands on `/signin/continue` (file `signin_.continue.tsx`) and needs one tap, so a mail scanner that prefetches it does not burn it. `sendSignInEmail` (`src/server/sign-in-request-logic.ts`, dynamic import of `#/lib/auth`; keep it dynamic) mints both through `src/lib/sign-in-capture.ts`, which captures the token and the OTP from the plugin callbacks so one request sends one email; `requestSignIn` (`sign-in-request.ts`) is only the server fn. Per-IP and per-address limiters (5/60s) sit in `sendSignInEmail`. A `hooks.before` returns 404 for HTTP `/email-otp/*` and `/forget-password/email-otp`, so the only way to mint a code is the server fn. `tanstackStartCookies` stays last in the plugin list.

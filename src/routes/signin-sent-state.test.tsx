@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 //
 // The "Check your email" state of `/signin` (#1781): resend, change the
-// address, the spam hint. `#/lib/auth-client` is mocked at the module edge, so
-// it stands in for Better Auth: no test here proves an email is delivered.
+// address, the spam hint. `#/server/sign-in-request` (#1861) is mocked at the
+// module edge, so it stands in for the server: no test here proves an email is
+// delivered. `#/lib/auth-client` is mocked too, only because the code field
+// the sent state shows imports it.
 import { resolve } from "node:path";
 import {
 	createMemoryHistory,
@@ -21,19 +23,26 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/lib/auth-client", () => ({
-	authClient: { signIn: { magicLink: vi.fn() } },
+	authClient: { signIn: { emailOtp: vi.fn() } },
 }));
+vi.mock("#/server/sign-in-request", () => ({ requestSignIn: vi.fn() }));
 
-import { authClient } from "#/lib/auth-client";
-import { MAGIC_LINK_EXPIRY_SECONDS } from "#/lib/magic-link-email";
+import { SIGN_IN_EXPIRY_SECONDS } from "#/lib/magic-link-email";
 import { Route } from "#/routes/signin";
+import { requestSignIn } from "#/server/sign-in-request";
 import { readSource } from "#/test/guard-source";
 
-const magicLink = vi.mocked(authClient.signIn.magicLink);
-type Result = Awaited<ReturnType<typeof authClient.signIn.magicLink>>;
-const ok = { data: { status: true }, error: null } as unknown as Result;
-const fail = (message: string) =>
-	({ data: null, error: { message } }) as unknown as Result;
+// The server function takes `{ data }`; the tests below read it through
+// `sent(i)` where they used to read the magic-link call's own argument.
+const magicLink = vi.mocked(requestSignIn);
+type Result = Awaited<ReturnType<typeof requestSignIn>>;
+const ok: Result = { ok: true };
+const fail = (message: string): Result => ({ ok: false, message });
+type SignInArgs = {
+	data: { email: string; callbackURL: string; surface: string };
+};
+const sent = (i: number) =>
+	(magicLink.mock.calls[i][0] as unknown as SignInArgs).data;
 
 async function mountSignIn(search = "") {
 	window.history.replaceState({}, "", `/signin${search}`);
@@ -60,7 +69,7 @@ async function submitEmail(address = "pat@example.com") {
 	vi.useFakeTimers();
 	fireEvent.change(input, { target: { value: address } });
 	await act(async () => {
-		fireEvent.click(screen.getByRole("button", { name: "Send magic link" }));
+		fireEvent.click(screen.getByRole("button", { name: "Send sign-in email" }));
 	});
 }
 
@@ -76,19 +85,19 @@ afterEach(() => {
 });
 
 describe("/signin sent state", () => {
-	// protects=the member is told the link's real lifetime and where to look;
-	// fails_when=the sentence is dropped, or the 5 is typed rather than read
-	// from MAGIC_LINK_EXPIRY_SECONDS (source guard below); no_claim=the email is
-	// delivered.
+	// protects=the member is told the code and link's real lifetime and where to
+	// look; fails_when=the sentence is dropped, or the 15 is typed rather than
+	// read from SIGN_IN_EXPIRY_SECONDS (source guard below); no_claim=the email
+	// is delivered.
 	it("states the lifetime from the constant, with a spam hint", async () => {
 		const source = readSource(resolve(__dirname, "signin.tsx"));
-		expect(source).toContain("MAGIC_LINK_EXPIRY_SECONDS / 60");
+		expect(source).toContain("SIGN_IN_EXPIRY_SECONDS / 60");
 		await mountSignIn();
 		await submitEmail();
-		expect(MAGIC_LINK_EXPIRY_SECONDS / 60).toBe(5);
+		expect(SIGN_IN_EXPIRY_SECONDS / 60).toBe(15);
 		expect(
 			screen.getByText(
-				`The link works for ${MAGIC_LINK_EXPIRY_SECONDS / 60} minutes. Not there? Check your spam folder.`,
+				`The code and link work for ${SIGN_IN_EXPIRY_SECONDS / 60} minutes. Not there? Check your spam folder.`,
 			),
 		).toBeTruthy();
 	});
@@ -128,8 +137,8 @@ describe("/signin sent state", () => {
 			fireEvent.click(resendButton());
 		});
 		expect(magicLink).toHaveBeenCalledTimes(2);
-		expect(magicLink.mock.calls[1][0]).toEqual(magicLink.mock.calls[0][0]);
-		expect(magicLink.mock.calls[1][0]?.email).toBe("pat@example.com");
+		expect(sent(1)).toEqual(sent(0));
+		expect(sent(1).email).toBe("pat@example.com");
 		expect(screen.getByRole("status").textContent).toBe("Sent again.");
 		expect(resendButton().textContent).toBe("Send again in 30s");
 		expect((resendButton() as HTMLButtonElement).disabled).toBe(true);
@@ -193,13 +202,13 @@ describe("/signin sent state", () => {
 		await act(async () => {
 			fireEvent.click(resendButton());
 		});
-		const first = magicLink.mock.calls[0][0]?.callbackURL;
+		const first = sent(0).callbackURL;
 		// The authorize replay minus sig/exp, `%` doubled for Better Auth's
 		// second decode (`s%26t` arrives as `s%2526t`).
 		expect(first).toBe(
 			"/api/auth/oauth2/authorize?client_id=app1&state=s%2526t&redirect_uri=https%253A%252F%252Fx.example%252Fcb",
 		);
-		expect(magicLink.mock.calls[1][0]?.callbackURL).toBe(first);
+		expect(sent(1).callbackURL).toBe(first);
 	});
 
 	// protects=a response that lands after the member went back to the form
@@ -230,7 +239,9 @@ describe("/signin sent state", () => {
 		expect(screen.queryByText("Check your email")).toBeNull();
 		// Nothing leaked into the next sent state either.
 		await act(async () => {
-			fireEvent.click(screen.getByRole("button", { name: "Send magic link" }));
+			fireEvent.click(
+				screen.getByRole("button", { name: "Send sign-in email" }),
+			);
 		});
 		expect(screen.getByText("Check your email")).toBeTruthy();
 		expect(screen.queryByText("Sent again.")).toBeNull();
@@ -256,7 +267,9 @@ describe("/signin sent state", () => {
 			screen.getByRole("button", { name: "Use a different email" }),
 		);
 		await act(async () => {
-			fireEvent.click(screen.getByRole("button", { name: "Send magic link" }));
+			fireEvent.click(
+				screen.getByRole("button", { name: "Send sign-in email" }),
+			);
 		});
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(screen.queryByText("Sent again.")).toBeNull();
@@ -285,7 +298,9 @@ describe("/signin sent state", () => {
 			screen.getByRole("button", { name: "Use a different email" }),
 		);
 		await act(async () => {
-			fireEvent.click(screen.getByRole("button", { name: "Send magic link" }));
+			fireEvent.click(
+				screen.getByRole("button", { name: "Send sign-in email" }),
+			);
 		});
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(screen.queryByRole("status")).toBeNull();
@@ -327,7 +342,7 @@ describe("/signin sent state", () => {
 			"Something went wrong. Please try again.",
 		);
 		const button = screen.getByRole("button", {
-			name: "Send magic link",
+			name: "Send sign-in email",
 		}) as HTMLButtonElement;
 		expect(button.disabled).toBe(false);
 	});

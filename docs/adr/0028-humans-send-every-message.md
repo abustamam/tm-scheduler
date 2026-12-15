@@ -36,7 +36,7 @@ Three classes of mail are outside the rule, and only these three:
    (including its "this address is already in use" variant) and the "your sign-in address was
    changed" notice sent to the old one. These are not club communication. No human could send
    them, since their whole job is to prove control of an inbox, and nobody but the account holder
-   receives them.
+   receives them. A sign-in request naming an account, whoever makes it (as `/signin` already allows), counts as the account holder's own sign-in request, because the mail goes only to that account's address and carries nothing but the sign-in.
 2. **The officer-sent roster invite** (`src/server/account-invite.ts`, single and bulk,
    `signInMagicLink` with `kind: "invite"`). An officer chooses to send it; it goes only to the
    invitee's own address on the roster; and it is a magic link that only lets them sign in and
