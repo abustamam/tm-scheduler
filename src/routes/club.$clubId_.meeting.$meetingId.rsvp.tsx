@@ -4,7 +4,7 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
-import { CalendarPlus, Loader2, Video } from "lucide-react";
+import { CalendarPlus, Loader2, LogIn, Video } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BrandMark } from "#/components/brand-mark";
@@ -533,8 +533,9 @@ function RsvpControls({
 					<Link
 						to="/signin"
 						search={{ redirect: rsvpPageUrl(meetingPath) }}
-						className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline underline-offset-2"
+						className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
 					>
+						<LogIn className="size-4" aria-hidden />
 						Sign in to change it
 					</Link>
 				</div>
@@ -563,10 +564,11 @@ function RsvpControls({
 					{needsSignIn ? (
 						<p className="text-sm">
 							<Link
-								to="/club/$clubId/meeting/$meetingId"
-								params={{ clubId: clubKey, meetingId: meetingKey }}
-								className="font-semibold text-primary underline underline-offset-2"
+								to="/signin"
+								search={{ redirect: meetingPath }}
+								className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
 							>
+								<LogIn className="size-4" aria-hidden />
 								Sign in to hand off {heldRoles.join(" and ")}
 							</Link>
 						</p>

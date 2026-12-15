@@ -62,6 +62,7 @@ vi.mock("#/components/club/cover-sheet", () => ({
 import { authClient } from "#/lib/auth-client";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { memberKey } from "#/lib/member-identity";
+import { promoMeetingPath } from "#/lib/promo-template";
 import { Route } from "#/routes/club.$clubId_.meeting.$meetingId.rsvp";
 import { setPlannedAttendance } from "#/server/attendance-plan";
 import { getBallotSessionVoter } from "#/server/ballot-session-voter";
@@ -304,6 +305,13 @@ describe("rsvp page", () => {
 		await renderPage();
 		expect(await screen.findByText("You said Coming.")).toBeTruthy();
 		expect(screen.getByText("Sign in to change it")).toBeTruthy();
+		// protects=DESIGN.md text-link treatment (44px below sm, hover underline, leading icon); fails_when=the link goes back to a permanent underline or loses min-h-11/sm:min-h-0/icon; no_claim=rendered geometry
+		const changeLink = screen.getByText("Sign in to change it").closest("a");
+		expect(changeLink?.className).toContain("min-h-11");
+		expect(changeLink?.className).toContain("sm:min-h-0");
+		expect(changeLink?.className).toContain("hover:underline");
+		expect(changeLink?.className).not.toMatch(/(^|\s)underline(\s|$)/);
+		expect(changeLink?.querySelector("svg")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Can't make it" })).toBeNull();
 		expect(setPlannedAttendance).not.toHaveBeenCalled();
 	});
@@ -318,9 +326,19 @@ describe("rsvp page", () => {
 			await screen.findByRole("button", { name: "Can't make it" }),
 		);
 		const link = await screen.findByText("Sign in to hand off Toastmaster");
-		expect(link.closest("a")?.getAttribute("href")).toBe(
-			"/club/downtown/meeting/2026-01-01",
+		// protects=the hand-off link goes to sign-in and returns to the meeting page; fails_when=its target is the meeting page itself or the redirect is not promoMeetingPath; no_claim=sign-in itself or the hand-off on the meeting page
+		const href = link.closest("a")?.getAttribute("href") ?? "";
+		const url = new URL(href, "http://localhost");
+		expect(url.pathname).toBe("/signin");
+		expect(url.searchParams.get("redirect")).toBe(
+			promoMeetingPath("downtown", "2026-01-01"),
 		);
+		const cls = link.closest("a")?.className ?? "";
+		expect(cls).toContain("min-h-11");
+		expect(cls).toContain("sm:min-h-0");
+		expect(cls).toContain("hover:underline");
+		expect(cls).not.toMatch(/(^|\s)underline(\s|$)/);
+		expect(link.closest("a")?.querySelector("svg")).toBeTruthy();
 		expect(setPlannedAttendance).not.toHaveBeenCalled();
 	});
 
