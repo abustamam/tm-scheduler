@@ -7,9 +7,10 @@
  * way to fix it, on a surface that is often reached from a shared link with no
  * sign-in control anywhere on screen.
  *
- * Three branches, and the third is deliberately byte-identical to what every
- * call site did before, so replacing a `toast.error` with this changes NOTHING
- * unless the error is one of the two write-proof refusals:
+ * Four branches. The last is deliberately byte-identical to what every call
+ * site did before, so replacing a `toast.error` with this changes nothing
+ * unless the error is one of the two write-proof refusals or a browser network
+ * failure:
  *
  *  - {@link isSignInRequiredError} → the message plus a **"Sign in"** action
  *    that returns here afterwards.
@@ -45,8 +46,9 @@ function currentPath(): string {
 /**
  * Report a failed write.
  *
- * @param fallback what to show when the throw was not an `Error` — keep each
- * call site's existing string, it is the only thing that carries the context.
+ * @param fallback what to show when the throw was not an `Error`, and for a
+ * browser network failure — keep each call site's existing string, it is the
+ * only thing that carries the context.
  */
 export function showWriteError(err: unknown, fallback: string): void {
 	if (isSignInRequiredError(err)) {

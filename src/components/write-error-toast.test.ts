@@ -1,5 +1,5 @@
 /**
- * `showWriteError`'s three branches (#761).
+ * `showWriteError`'s four branches (#761, #1869).
  *
  * Runs in the default `node` environment with `window` stubbed, not jsdom:
  * the module touches exactly `window.location.pathname`, `.search` and
