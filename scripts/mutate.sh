@@ -189,7 +189,10 @@ run_suite() {
 # BEFORE the guard below could explain why. A silent `exit 1` is the same
 # unhelpful shape as the false all-clears this script exists to prevent.
 failed_count() {
-	printf '%s' "$1" | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1 || true
+	# Only the `Tests` summary line: per-file lines ("file (N tests | 1 failed)")
+	# print first and `Test Files` also says "failed", so a first match anywhere
+	# reported one file's count, not the total.
+	printf '%s' "$1" | grep -E '^[[:space:]]*Tests[[:space:]]' | grep -oE '[0-9]+ failed' | grep -oE '[0-9]+' | head -1 || true
 }
 total_count() {
 	printf '%s' "$1" | grep -oE 'Tests +[0-9]+' | grep -oE '[0-9]+' | head -1 || true
