@@ -4270,7 +4270,8 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 
 			it("an activity row on a slot BEFORE the link, or on another slot, does not keep a slot", async () => {
 				// protects=the activity witness is per slot and after the link only
-				// fails_when=the witness ignores createdAt or the slot id
+				// fails_when=the witness drops its createdAt bound, so a claim logged before the link keeps the slot
+				// no_claim=the slot-id restriction (the predicate already limits itself to the recorded ids)
 				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
 				const [other] = await testDb
 					.insert(activityLog)
@@ -4299,6 +4300,134 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 					actorMemberId: seed.adminMemberId,
 				});
 				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
+			it("a claim on the same slot id logged in ANOTHER club does not keep the slot (#1850)", async () => {
+				// protects=the activity witness is scoped to the unlinking club
+				// fails_when=the witness drops its clubId predicate
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				const other = await seedClub();
+				try {
+					await testDb.insert(activityLog).values({
+						clubId: other.clubId,
+						actorMemberId: other.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: changed,
+						createdAt: new Date(Date.now() + 5000),
+					});
+
+					const res = await applyUnlinkGuestFromMember({
+						clubId: seed.clubId,
+						guestId,
+						actorMemberId: seed.adminMemberId,
+					});
+					expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+				} finally {
+					await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+				}
+			});
+
+			it("an activity row that is not a claim, release or reassign does not keep the slot (#1850)", async () => {
+				// protects=only a holder-changing action witnesses a slot as the member's own
+				// fails_when=the witness drops its action filter
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "meeting_edit",
+					targetType: "slot",
+					targetId: changed,
+					createdAt: new Date(Date.now() + 5000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
+			it("an open cover request on a witnessed slot the member kept stays open (#1850)", async () => {
+				// protects=a cover request is closed only on a slot the unlink handed back,
+				//   not on one the activity witness kept with the member
+				// fails_when=the cover-request close runs over the witnessed slots too
+				const { guestId, past, changed } = await linkedGuestWithTwoSlots();
+				await logSlotActivity(changed, "claim");
+				await testDb.insert(slotCoverRequests).values({
+					clubId: seed.clubId,
+					meetingId: past,
+					slotId: changed,
+					releasedByMemberId: seed.adminMemberId,
+					kind: "dropped",
+					priorStatus: "claimed",
+				});
+
+				await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				const [req] = await testDb
+					.select({
+						coveredGuestId: slotCoverRequests.coveredGuestId,
+						coveredAt: slotCoverRequests.coveredAt,
+					})
+					.from(slotCoverRequests)
+					.where(eq(slotCoverRequests.slotId, changed));
+				expect(req?.coveredGuestId).toBeNull();
+				expect(req?.coveredAt).toBeNull();
+			});
+
+			it("waits for a slot write in flight, then sees its activity row (the recorded slots are locked, #1850)", async () => {
+				// Mirrors the #1754 undo's lock test (guest-undo-reclaimed-slot).
+				// protects=a claim that commits while the unlink runs is seen by it
+				// fails_when=the apply stops locking the recorded slots before the activity read
+				const { guestId, memberId, kept, changed } =
+					await linkedGuestWithTwoSlots();
+				let wrote: () => void = () => {};
+				const written = new Promise<void>((r) => {
+					wrote = r;
+				});
+				let commit: () => void = () => {};
+				const gate = new Promise<void>((r) => {
+					commit = r;
+				});
+				// A slot writer: the row lock and the activity row, uncommitted until the gate.
+				const writer = testDb.transaction(async (tx) => {
+					await tx
+						.update(roleSlots)
+						.set({ claimedAt: new Date() })
+						.where(eq(roleSlots.id, changed));
+					await tx.insert(activityLog).values({
+						clubId: seed.clubId,
+						actorMemberId: seed.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: changed,
+						createdAt: new Date(Date.now() + 5000),
+					});
+					wrote();
+					await gate;
+				});
+				await written;
+				const unlink = applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				await new Promise((r) => setTimeout(r, 400));
+				commit();
+				await writer;
+				const res = await unlink;
+
+				expect(res.slotIds).toEqual([kept]);
+				expect(await slotHolders(changed)).toEqual({
+					memberId,
+					guestId: null,
+				});
 			});
 
 			it("a slot emptied since the link stays open", async () => {

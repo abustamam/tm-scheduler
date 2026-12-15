@@ -3500,8 +3500,8 @@ function returnableSlotsWhere(
 	return and(
 		inArray(roleSlots.id, slotIds),
 		eq(roleSlots.assignedMemberId, membershipId),
-		// `inArray(col, [])` compiles to `false`: guard, so an empty record keeps
-		// "no speech" as the only unwitnessed state.
+		// Behaviour-neutral: `or(isNull(c), false)` is `isNull(c)`. The guard only
+		// avoids emitting a literal `false` (`inArray(col, [])`) into the SQL.
 		witnesses.speechIds.length > 0
 			? or(
 					isNull(roleSlots.speechId),
@@ -3665,6 +3665,14 @@ export async function applyUnlinkGuestFromMember(
 		// would be a silent no-op that reads identical to success.
 		let movedSlotIds: string[] = [];
 		if (slotIds.length > 0) {
+			// Lock EVERY recorded slot, in id order, before the activity witness is
+			// read, as `recordedSlotsChangedSince` does (#1754 risk review): a claim,
+			// release or reassign that committed is seen by that read, and one in
+			// flight makes this wait, so the UPDATE below runs against rows nobody can
+			// change under it. Taken after the club, membership, Person and guest
+			// locks, the order `applyUndoGuestConversion` takes them in. The preview
+			// stays unlocked: it writes nothing.
+			await selectSlotStates(tx, slotIds, { lock: true });
 			const touchedSlotIds = await slotsTouchedSince(
 				tx,
 				input.clubId,
