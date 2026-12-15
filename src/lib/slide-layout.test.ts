@@ -482,6 +482,8 @@ describe("slideLayout bodies", () => {
 				templateBeat: {
 					kind: "templateBeat",
 					notes: [],
+					word: null,
+					definition: null,
 					label: "Contestant 1 · Ada Lovelace",
 					detail: "5–7 minutes",
 					minutes: 7,
@@ -1367,6 +1369,8 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 		const body = bulletsOf({
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Prepared speech 1 · Ada Lovelace",
 			detail: "5–7 minutes, judged",
 			minutes: 7,
@@ -1386,6 +1390,59 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 		expect(body.link).toBeNull();
 	});
 
+	const ttBeat = (word: string | null, definition: string | null): Slide => ({
+		kind: "templateBeat",
+		notes: ["Topic: courage"],
+		word,
+		definition,
+		label: "Table Topics · Ada Lovelace",
+		detail: "Impromptu speeches",
+		minutes: 20,
+		timing: {
+			green: "1:00",
+			yellow: "1:30",
+			red: "2:00",
+			qualifies: "0:30–2:30",
+		},
+	});
+	const noteOf = (slide: Slide) => {
+		const l = slideLayout(slide, null);
+		if (l.chrome !== "content" || l.body.form !== "bullets")
+			throw new Error("expected bullets");
+		return l.body;
+	};
+
+	// protects=the Word of the Day is the LAST bullet, after the timing bullets,
+	// with the definition as the muted note (#355, as the standard slide);
+	// fails_when=the word comes first/mid-list, or the definition is dropped;
+	// no_claim=the builder choosing which beat carries the word.
+	it("a beat with a word ends on it, and the definition is the note", () => {
+		const body = noteOf(ttBeat("Serendipity", "a happy accident"));
+		expect(body.items.at(-1)).toBe("Word of the Day: “Serendipity”");
+		expect(body.items.slice(0, -1).at(-1)).toBe("Qualifies: 0:30–2:30");
+		expect(body.note).toBe("a happy accident");
+		expect(body.detail).toEqual(["Topic: courage"]);
+	});
+
+	// protects=a word with no definition still shows, with a null note;
+	// fails_when=the note renders "null"/"" or the bullet is gated on the definition;
+	// no_claim=none beyond protects.
+	it("a word without a definition keeps the bullet and a null note", () => {
+		const body = noteOf(ttBeat("Serendipity", null));
+		expect(body.items.at(-1)).toBe("Word of the Day: “Serendipity”");
+		expect(body.note).toBeNull();
+	});
+
+	// protects=no word leaves the beat as it was, even with an orphan definition;
+	// fails_when=a stray definition becomes a note, or a bullet appears;
+	// no_claim=none beyond protects.
+	it("no word leaves the layout unchanged", () => {
+		const body = noteOf(ttBeat(null, "orphan"));
+		expect(body.items.some((i) => i.startsWith("Word of the Day"))).toBe(false);
+		expect(body.items.at(-1)).toBe("Qualifies: 0:30–2:30");
+		expect(body.note).toBeNull();
+	});
+
 	it("a multi-line note is one bullet per line, blank lines dropped", () => {
 		// The Note field is a textarea: an officer who puts the scenario on its
 		// own line meant a separate point, and one wrapped bullet would read as a
@@ -1393,6 +1450,8 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 		const body = bulletsOf({
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Activity 2 · Partner Conversation Practice",
 			detail: "Partner practice\n\n  Scenario: a missed deadline  \n",
 			minutes: 20,
@@ -1412,6 +1471,8 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 		const body = bulletsOf({
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Prepared speech",
 			detail: null,
 			minutes: 7,
@@ -1429,6 +1490,8 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 		const body = bulletsOf({
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Call to order",
 			detail: null,
 			minutes: 2,
@@ -1443,6 +1506,8 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 		const body = bulletsOf({
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Chair introduces the judges",
 			detail: null,
 			minutes: 0,
@@ -1459,6 +1524,8 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 			slideName({
 				kind: "templateBeat",
 				notes: [],
+				word: null,
+				definition: null,
 				label: "Prepared speech 2 · Grace Hopper",
 				detail: null,
 				minutes: 7,
@@ -1592,6 +1659,8 @@ describe("the (V) key on a deck slide (#1164)", () => {
 			legendOf({
 				kind: "templateBeat",
 				notes: ["Please greet our guest (V)"],
+				word: null,
+				definition: null,
 				label: "Welcome",
 				detail: null,
 				minutes: 2,
@@ -1615,6 +1684,8 @@ describe("the (V) key on a deck slide (#1164)", () => {
 		const beat = {
 			kind: "templateBeat" as const,
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Contestant 1 · Jane Doe (V)",
 			detail: null,
 			minutes: 3,

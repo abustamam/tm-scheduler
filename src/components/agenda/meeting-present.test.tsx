@@ -767,6 +767,8 @@ describe("a templated meeting's deck (#agenda-templates)", () => {
 		{
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Prepared speech 1 · Ada Lovelace",
 			detail: "Judged. Chair calls the contestant.",
 			minutes: 7,
