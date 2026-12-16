@@ -1421,36 +1421,51 @@ describe("Timer sheet timing cells are coloured like the printed agenda (#1772)"
 		return [...own, ...textNodes(children)];
 	}
 	const nodes = textNodes(buildRoleSheetDoc("timer"));
-	const styleOf = (text: string) => {
-		const hit = nodes.find((n) => n.text === text);
-		if (!hit) throw new Error(`no cell reads "${text}"`);
-		return Object.assign({}, ...hit.style) as {
-			color?: string;
-			fontFamily?: string;
-		};
-	};
+	/** The sheet's body ink (`C.ink`), which a cell that is not a timing value keeps. */
+	const INK = "#1f2933";
+	const BOLD = "Helvetica-Bold";
+	/** The five cells of the row whose Assignment reads `assignment`, in column
+	 *  order. Selected by ROW, not by text: a mark like "1:00" can repeat across
+	 *  rows, but an Assignment names one row. Throws unless it names exactly one
+	 *  and the next four nodes are the row's other cells. */
+	function rowCells(assignment: string, expected: string[]) {
+		const at = nodes.flatMap((n, i) => (n.text === assignment ? [i] : []));
+		if (at.length !== 1)
+			throw new Error(`"${assignment}" is not one row (${at.length} cells)`);
+		const cells = nodes.slice(at[0], at[0] + expected.length);
+		expect(cells.map((c) => c.text)).toEqual(expected);
+		return cells.map(
+			(c) =>
+				Object.assign({}, ...c.style) as {
+					color?: string;
+					fontFamily?: string;
+				},
+		);
+	}
 
-	// protects=on the Timer's sheet the Green, Yellow and Red cell VALUES of a standard-window row are bold and drawn in print-theme's GREEN / YELLOW / RED, and the Assignment and Qualifies cells keep their ink;
-	// fails_when=a value cell falls back to the header's colour or ink, loses bold, or the colour moves onto the Assignment or Qualifies cell;
-	// no_claim=the cell TEXT (asserted unchanged below), page fit (the one-page suite), or the committed PDF (role-sheet-artifacts.test.ts)
+	// protects=on the Timer's sheet the Green, Yellow and Red cell VALUES of a standard-window row are bold and drawn in print-theme's GREEN / YELLOW / RED, and that row's Assignment and Qualifies cells are in the sheet's ink and not bold;
+	// fails_when=a value cell falls back to the header's colour or ink, loses bold, or colour or bold moves onto the Assignment or Qualifies cell;
+	// no_claim=the cell TEXT of the other rows, page fit (the one-page suite), or the committed PDF (role-sheet-artifacts.test.ts)
 	it("draws Green, Yellow and Red values bold in GREEN / YELLOW / RED", () => {
-		const [assignment, g, y, r, qualifies] = standardTimingRows()[0];
-		// A value can repeat across columns of other rows; the FIRST row's cells
-		// are the ones asserted, and only where unique within the sheet.
-		const tones = [
-			[g, GREEN],
-			[y, YELLOW],
-			[r, RED],
-		] as const;
-		for (const [text, hex] of tones) {
-			const style = styleOf(text);
-			expect(style.color).toBe(hex);
-			expect(style.fontFamily).toBe("Helvetica-Bold");
+		const row = standardTimingRows()[0];
+		const [assignment, green, yellow, red, qualifies] = rowCells(row[0], row);
+		for (const [cell, hex] of [
+			[green, GREEN],
+			[yellow, YELLOW],
+			[red, RED],
+		] as const) {
+			expect(cell.color).toBe(hex);
+			expect(cell.fontFamily).toBe(BOLD);
 		}
-		expect(styleOf(assignment).color).not.toBe(GREEN);
-		expect(styleOf(qualifies).fontFamily).not.toBe("Helvetica-Bold");
+		for (const cell of [assignment, qualifies]) {
+			expect(cell.color).toBe(INK);
+			expect(cell.fontFamily).not.toBe(BOLD);
+		}
 	});
 
+	// protects=every cell of every standardTimingRows row still appears as its own Text in the Timer sheet, so colouring did not reword, drop or merge a cell;
+	// fails_when=a cell's text changes, is dropped, or is merged into a neighbour's;
+	// no_claim=the cells' order or style (the test above), or that a word appears in the right row (a repeated word would satisfy it elsewhere)
 	it("leaves the cell text exactly as standardTimingRows gives it", () => {
 		const words = new Set(nodes.map((n) => n.text));
 		for (const row of standardTimingRows())

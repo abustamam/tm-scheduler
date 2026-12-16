@@ -72,10 +72,16 @@ async function renderEditor(rows: AgendaDraftRow[]) {
 	);
 }
 
-async function openDetail(index: number) {
-	const buttons = screen.getAllByRole("button", { name: "Show row details" });
+/** Opens the next row whose panel is still closed, in row order. Opening a row
+ *  renames its button to "Hide row details", so the closed rows are always the
+ *  ones this finds: an index into the original list would run off the end. */
+async function openNextDetail() {
+	const buttons = screen.queryAllByRole("button", { name: "Show row details" });
+	if (buttons.length === 0) {
+		throw new Error("no closed row to open: every panel is already open");
+	}
 	const { default: userEvent } = await import("@testing-library/user-event");
-	await userEvent.setup().click(buttons[index]);
+	await userEvent.setup().click(buttons[0]);
 }
 
 describe("signal dots in the agenda editor (#1772)", () => {
@@ -96,7 +102,7 @@ describe("signal dots in the agenda editor (#1772)", () => {
 			}),
 			row({ id: "plain", sortOrder: 1, label: "Closing" }),
 		]);
-		await openDetail(0);
+		await openNextDetail();
 		const line = within(
 			screen.getByTestId("agenda-row-club-marks-tt"),
 		).getByTestId("club-marks-line");
@@ -112,9 +118,15 @@ describe("signal dots in the agenda editor (#1772)", () => {
 		expect(line.textContent?.replace(/\s+/g, " ").trim()).toBe(
 			"● Green 1:00 · ● Yellow 1:30 · ● Red 2:00",
 		);
-		// The untimed row: open its panel and find no dot anywhere on the page
-		// outside the club's window panel.
-		await openDetail(1);
+		// The untimed row: its panel really opens (its own note box appears, which
+		// only an open panel renders), and it carries no dot of its own.
+		expect(document.getElementById("plain-detail")).toBeNull();
+		await openNextDetail();
+		const plainNote = document.getElementById("plain-detail");
+		expect(plainNote).not.toBeNull();
+		const plainPanel = plainNote?.closest("tr") as HTMLElement;
+		expect(within(plainPanel).queryAllByTestId("signal-dot")).toHaveLength(0);
+		// And the page as a whole still holds only the club window's three.
 		expect(screen.getAllByTestId("signal-dot")).toHaveLength(3);
 	});
 });

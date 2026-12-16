@@ -14,6 +14,7 @@ import {
 import { fireAwardConfetti } from "#/components/agenda/award-confetti";
 import { ClubLogo } from "#/components/agenda/club-logo";
 import { NextMeetingBodyView } from "#/components/agenda/next-meeting-body";
+import { SignalDot } from "#/components/agenda/signal-dot";
 import { useAwardWinners } from "#/components/agenda/use-award-winners";
 import { PptxDownloadButton } from "#/components/club/pptx-download-button";
 import type { Slide } from "#/lib/agenda-slides";
@@ -1285,22 +1286,19 @@ function LineView({
  *  The dot is decoration: the word after it carries the meaning. */
 function SignalsLine({ marks }: { marks: SignalMarks }) {
 	const items = [
-		{ dot: "text-timer-green", text: `${marks.green} green` },
-		{ dot: "text-timer-yellow", text: `${marks.yellow} yellow` },
-		{ dot: "text-timer-red", text: `${marks.red} red` },
-	];
+		{ tone: "green", text: `${marks.green} green` },
+		{ tone: "yellow", text: `${marks.yellow} yellow` },
+		{ tone: "red", text: `${marks.red} red` },
+	] as const;
 	return (
 		<span data-testid="signals-line">
 			{items.map((m, i) => (
 				// A real space between marks, so a copied or read-aloud line does
 				// not run "green" into the next "5:00"; the margin is the extra gap.
-				<Fragment key={m.dot}>
+				<Fragment key={m.tone}>
 					{i > 0 ? " " : null}
 					<span className={i > 0 ? "ml-[1.6cqw]" : undefined}>
-						<span aria-hidden="true" data-testid="signal-dot" className={m.dot}>
-							●
-						</span>{" "}
-						{m.text}
+						<SignalDot tone={m.tone} /> {m.text}
 					</span>
 				</Fragment>
 			))}

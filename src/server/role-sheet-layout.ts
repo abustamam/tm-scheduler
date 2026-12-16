@@ -269,7 +269,8 @@ type Col = {
 };
 
 /** A header row plus one row per entry in `rows` (empty strings = blank cells).
- *  A column's optional `color` tints both its header label and its cell text. */
+ *  A column's optional `color` tints its header label and, unless `cellColor`
+ *  is set, its cell text too; `cellColor` / `cellBold` restyle the cells alone. */
 function table(cols: Col[], rows: string[][]): ReactNode {
 	const head = h(
 		View,

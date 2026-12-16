@@ -11,6 +11,7 @@ import {
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SaveClubTemplateButton } from "#/components/agenda/save-club-template-dialog";
+import { SignalDot } from "#/components/agenda/signal-dot";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -1361,21 +1362,6 @@ function RowActions({
  * The route re-checks the id against the viewer's own admin clubs, so this is a
  * hint about which club is meant, not a grant.
  */
-/** The coloured dot before a timing mark (#1772). Decoration only: the word
- *  after it names the colour, so the text stays in the ink it always had. */
-function SignalDot({ tone }: { tone: "green" | "yellow" | "red" }) {
-	const cls = {
-		green: "text-timer-green",
-		yellow: "text-timer-yellow",
-		red: "text-timer-red",
-	}[tone];
-	return (
-		<span aria-hidden="true" data-testid="signal-dot" className={cls}>
-			●
-		</span>
-	);
-}
-
 function ClubSettingsLink({ clubUuid }: { clubUuid: string }) {
 	return (
 		<Link

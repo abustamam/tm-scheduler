@@ -1,18 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Slide } from "#/lib/agenda-slides";
 import { fitScale } from "#/lib/slide-fit";
 import { slideLayout } from "#/lib/slide-layout";
-import { buildAppCss, candidatesIn } from "#/test/pinned-column-scroll";
 import {
-	CHROME_ENV,
-	CHROME_TEST_TIMEOUT_MS,
-	findChrome,
-} from "#/test/print-page-count";
+	buildAppCss,
+	candidatesIn,
+	renderAndReadTitle,
+} from "#/test/pinned-column-scroll";
+import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
 import { ContentSlide } from "./meeting-present";
 
 // `meeting-present` imports the vote server function, which opens the database
@@ -135,44 +131,24 @@ const PROBE = `<script>
 </script>`;
 
 function measure(css: string, html: string): Frame {
-	const chrome = findChrome();
-	if (!chrome) throw new Error("No Chrome");
-	const dir = mkdtempSync(join(tmpdir(), "beat-fit-"));
+	const title = renderAndReadTitle({
+		css: `${css}body{margin:0}`,
+		bodyHtml: `<div style="container-type:inline-size;width:1920px;height:1080px">${html}</div>`,
+		script: PROBE,
+		viewport: { width: 1920, height: 1080 },
+		tmpPrefix: "beat-fit-",
+	});
 	try {
-		const path = join(dir, "page.html");
-		writeFileSync(
-			path,
-			`<!doctype html><html><head><meta charset="utf-8"><title>x</title><style>${css}</style><style>body{margin:0}</style></head><body><div style="container-type:inline-size;width:1920px;height:1080px">${html}</div>${PROBE}</body></html>`,
-			"utf8",
-		);
-		const dom = execFileSync(
-			chrome,
-			[
-				"--headless",
-				"--disable-gpu",
-				"--no-sandbox",
-				`--user-data-dir=${dir}`,
-				"--disable-extensions",
-				"--host-resolver-rules=MAP * ~NOTFOUND",
-				"--window-size=1920,1080",
-				"--virtual-time-budget=2000",
-				"--dump-dom",
-				`file://${path}`,
-			],
-			{ encoding: "utf8", stdio: "pipe", timeout: 15_000, env: CHROME_ENV },
-		);
-		const title = dom.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
-		try {
-			return JSON.parse(title.replaceAll("&quot;", '"')) as Frame;
-		} catch {
-			throw new Error(`The probe did not run; Chrome reported "${title}".`);
-		}
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
+		return JSON.parse(title.replaceAll("&quot;", '"')) as Frame;
+	} catch {
+		throw new Error(`The probe did not run; Chrome reported "${title}".`);
 	}
 }
 
 describe("template-beat fit harness availability", () => {
+	// protects=under CI (CI is set) a Chrome is found, so the geometry suite below cannot skip and still report green;
+	// fails_when=CI has no Chrome that findChrome() returns;
+	// no_claim=that the Chrome measures correctly, or anything about a local run (it returns early without CI)
 	it("has a browser to measure with when running in CI", () => {
 		if (!process.env.CI) return;
 		expect(
@@ -202,14 +178,11 @@ describe.skipIf(!hasChrome)(
 			scale = fitScale(frame.box, frame.natural);
 			control = measure(css, controlHtml);
 			controlScale = fitScale(control.box, control.natural);
-			console.info(
-				`timed beat fit: ${JSON.stringify({ ...frame, scale })} control (main's string): ${JSON.stringify({ ...control, scale: controlScale })}`,
-			);
 		}, CHROME_TEST_TIMEOUT_MS * 3);
 
 		// protects=a timed beat (marks 5/6/7, a two-line note) fits exactly as it did before the signals line gained coloured dots: same row count, row font size, line count, natural body height and fit scale as the old string did, measured in the same run;
-		// fails_when=the signals line wraps, gains padding or a taller line box, is split into extra rows, or the dots change the row's font size;
-		// no_claim=the Manrope face (the harness pins a fallback; row height is font-independent while no row wraps), the PPTX's shrink-to-fit (PowerPoint does that at open time)
+		// fails_when=the wrapping of the rows DIFFERS from the control's (the signals line wraps in both today, so a line that wraps more, or less, fails), the line gains padding or a taller line box, is split into extra rows, or the dots change the row's font size;
+		// no_claim=the Manrope face (the harness pins a fallback; the control is measured in the same run with the same face, so a wrap that is the same in both passes whatever the face), the PPTX's shrink-to-fit (PowerPoint does that at open time)
 		it("keeps the row count, font size, line count and fit scale the string had on main", () => {
 			expect(control.rows).toBe(4);
 			expect(frame.rows).toBe(control.rows);

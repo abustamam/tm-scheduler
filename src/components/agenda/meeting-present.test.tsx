@@ -835,6 +835,9 @@ describe("a templated meeting's deck (#agenda-templates)", () => {
 		expect(line.className).not.toMatch(/text-timer/);
 	});
 
+	// protects=a template beat with no timing projects no signals line and no dot anywhere on its slide;
+	// fails_when=an untimed beat grows a signals line or a stray dot, or the line is drawn from empty marks;
+	// no_claim=what a timed beat's line looks like (the test above), or the slide's other bullets
 	it("projects an untimed beat with no signals line (#1772)", () => {
 		renderPresent({
 			deck: contestDeck.map((s) =>
