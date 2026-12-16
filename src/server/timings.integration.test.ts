@@ -199,7 +199,7 @@ describe.skipIf(!hasTestDb)("recording a measured time", () => {
 	// The write itself
 	// -----------------------------------------------------------------------
 
-	it("the minutes load carries the stored yellow mark on a slot row and null on none (#1771)", async () => {
+	it("the minutes load carries the stored yellow mark on a slot row (#1771)", async () => {
 		// protects=loadMinutes selects markYellow for a slot row, so the minutes page and PDF can name the card; fails_when=the slot arm drops markYellow from its select; no_claim=the pill colours (timing-band.test.ts)
 		await recordMeetingTiming({
 			meetingId: club.meetingId,

@@ -43,6 +43,7 @@ describe("storedTimingPill, a speech on 5/6/7 (#1771)", () => {
 		expect(shown(speech(seconds))).toBe(expected);
 	});
 
+	// protects=a speech row that stored no marks at all reads as the outline pill, No window set; fails_when=an all-null row is given a band or a verdict; no_claim=the partly-null rows (the it.each below)
 	it("a row with no marks stored is the outline pill, No window set", () => {
 		expect(
 			shown(speech(371, { markGreen: null, markYellow: null, markRed: null })),
@@ -60,6 +61,7 @@ describe("storedTimingPill, a speech on 5/6/7 (#1771)", () => {
 		expect(shown(row)).toBe("outline/No window set");
 	});
 
+	// protects=a snapshot written before #1771, with no markYellow key at all, reads as a null yellow mark; fails_when=undefined is compared as a number, coloured, or throws; no_claim=a stored null (the it.each above)
 	it("treats a missing markYellow (an old snapshot) as null", () => {
 		const { markYellow: _omit, ...old } = speech(371);
 		expect(shown(old)).toBe("outline/No window set");
@@ -76,6 +78,7 @@ describe("storedTimingPill, a Table Topics row on its stored 1:00-2:00 (#1771)",
 		expect(shown(tt(seconds))).toBe(expected);
 	});
 
+	// protects=a Table Topics row with either or both window ends null is the outline pill, No window set; fails_when=a half-stated window is coloured or judged against the one end it has; no_claim=an absent window key (the next test)
 	it.each([
 		["min", { windowMinSeconds: null }],
 		["max", { windowMaxSeconds: null }],
@@ -84,6 +87,7 @@ describe("storedTimingPill, a Table Topics row on its stored 1:00-2:00 (#1771)",
 		expect(shown(tt(90, over))).toBe("outline/No window set");
 	});
 
+	// protects=a Table Topics row with no window keys at all (an old cached response) is the outline pill, No window set; fails_when=undefined windows are read as zero, coloured, or throw; no_claim=a window stored as null (the it.each above)
 	it("an absent window (an old cached response) reads as null", () => {
 		expect(
 			shown({
@@ -95,6 +99,7 @@ describe("storedTimingPill, a Table Topics row on its stored 1:00-2:00 (#1771)",
 		).toBe("outline/No window set");
 	});
 
+	// protects=a Table Topics row is coloured from its stored window and never from the speech marks it may also carry; fails_when=the TT arm reads markGreen/markYellow/markRed; no_claim=the window arithmetic's own boundaries (the it.each above)
 	it("ignores the speech marks on a Table Topics row", () => {
 		expect(shown(tt(135, { markGreen: 5, markYellow: 6, markRed: 7 }))).toBe(
 			"red/Qualified",

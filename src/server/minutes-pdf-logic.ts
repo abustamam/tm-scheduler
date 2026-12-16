@@ -62,10 +62,29 @@ const AWARD_LABELS: Record<AwardCategory, string> = {
 	best_table_topics: "Best Table Topics",
 };
 
+/** LETTER, in points, and the page's side padding: the Timing label's width
+ *  is derived from both (`TIMING_LABEL_MAX_WIDTH`). */
+const PAGE_WIDTH = 612;
+const PAGE_PADDING_X = 48;
+/** What a Timing pill may take at the end of the row: the widest verdict
+ *  ("Under time", 56pt at 9pt Helvetica with its padding) plus the 6pt gap,
+ *  rounded up. */
+const TIMING_PILL_RESERVE = 70;
+/**
+ * The widest the label may be (#1771). react-pdf measures a flex item's text at
+ * the row's full width and only THEN shrinks the box, never re-wrapping the
+ * text, so an unbounded label runs underneath the pill and squeezes it. A
+ * `maxWidth` is applied BEFORE the measure, so the label wraps inside the room
+ * the pill leaves. `overflow: hidden` clips what cannot wrap (an unbroken
+ * 120-character name: react-pdf has no break opportunity in it).
+ */
+const TIMING_LABEL_MAX_WIDTH =
+	PAGE_WIDTH - 2 * PAGE_PADDING_X - TIMING_PILL_RESERVE;
+
 const styles = StyleSheet.create({
 	page: {
 		paddingVertical: 40,
-		paddingHorizontal: 48,
+		paddingHorizontal: PAGE_PADDING_X,
 		fontSize: 11,
 		fontFamily: "Helvetica",
 		color: "#1f2933",
@@ -95,7 +114,9 @@ const styles = StyleSheet.create({
 		alignItems: "center",
 		marginBottom: 2,
 	},
+	timingLabel: { maxWidth: TIMING_LABEL_MAX_WIDTH, overflow: "hidden" },
 	timingPill: {
+		flexShrink: 0,
 		marginLeft: 6,
 		paddingVertical: 1,
 		paddingHorizontal: 6,
@@ -349,7 +370,11 @@ export function timingRowElement(row: TimingPdfRow, key: string) {
 	return h(
 		View,
 		{ key, style: styles.timingRow },
-		h(Text, null, `${row.label} — ${row.clock}`),
+		h(
+			View,
+			{ style: styles.timingLabel },
+			h(Text, null, `${row.label} — ${row.clock}`),
+		),
 		h(
 			View,
 			{ style: { ...styles.timingPill, backgroundColor: hex.fill } },

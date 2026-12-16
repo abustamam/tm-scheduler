@@ -11,6 +11,7 @@
  * Pure, and imports nothing from `#/server` or `#/db`: the public `/timer`
  * page renders the pill, and `timer-route.guard.test.ts` walks its imports.
  */
+import { TIMER_SIGNAL_HEX } from "./slide-palette";
 import { resolveTableTopicsMarks } from "./table-topics-limits";
 import { type TimerBand, timerSignal } from "./timer-signal";
 import {
@@ -77,15 +78,17 @@ export function storedTimingPill(
 
 /**
  * The same pairs as `SCREEN_BG_CLASS` / `SCREEN_TEXT_CLASS`, as hex, for
- * react-pdf (`minutes-pdf-logic.ts`), which cannot read a CSS token. The ONE
- * place a hex for these colours is allowed (DESIGN.md); `timing-band.test.ts`
- * parses `styles.css` and fails when a value drifts.
+ * react-pdf (`minutes-pdf-logic.ts`), which cannot read a CSS token. The green,
+ * yellow and red fills are `TIMER_SIGNAL_HEX` (`slide-palette.ts`, which the
+ * PPTX export also reads, so there is one hex for each card); `under`, the ink
+ * and `over` are the only hexes restated here. `timing-band.test.ts` parses
+ * `styles.css` and fails when a value drifts.
  */
 export const TIMER_BAND_HEX: Record<TimerBand, { fill: string; ink: string }> =
 	Object.freeze({
 		under: { fill: "#e7f0e8", ink: "#416166" },
-		green: { fill: "#1f7a46", ink: "#ffffff" },
-		yellow: { fill: "#f2c230", ink: "#1a1405" },
-		red: { fill: "#c0262d", ink: "#ffffff" },
+		green: { fill: TIMER_SIGNAL_HEX.green, ink: "#ffffff" },
+		yellow: { fill: TIMER_SIGNAL_HEX.yellow, ink: "#1a1405" },
+		red: { fill: TIMER_SIGNAL_HEX.red, ink: "#ffffff" },
 		over: { fill: "#7a1218", ink: "#ffffff" },
 	});

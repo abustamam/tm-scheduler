@@ -54,7 +54,7 @@ export function TimingResult({
 				data-timing-pill={band ?? "none"}
 				title={card ?? undefined}
 				className={cn(
-					"inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium text-xs",
+					"inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold text-xs",
 					pillClass(band),
 				)}
 			>

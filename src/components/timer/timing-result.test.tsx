@@ -54,6 +54,7 @@ describe("TimingResult (#1771)", () => {
 		expect(el.querySelector('[aria-hidden="true"]')?.textContent).toBe("●");
 	});
 
+	// protects=the `size` prop switches the time between text-base and text-2xl; fails_when=size is ignored or the lg size keeps the base class; no_claim=the pill's own size or any other element's typography
 	it("sizes the time by `size`", () => {
 		const { container, rerender } = render(
 			<TimingResult elapsedSeconds={5} band="green" verdict="qualified" />,

@@ -627,10 +627,15 @@ function TimingRow({
 
 	return (
 		<li className="flex flex-wrap items-center gap-x-2 gap-y-1">
-			<span className="font-semibold">{timing.roleName}:</span>
-			<span className="text-muted-foreground">
-				{timing.assigneeName ?? "—"}
-				{timing.isGuest ? " (Guest)" : ""}
+			{/* Role and holder are one group that takes its own line on a phone, so
+			    the time, pill and Correct share the next line's left edge instead
+			    of wrapping one by one (#1771, found at 375px). */}
+			<span className="flex basis-full flex-wrap gap-x-2 sm:basis-auto">
+				<span className="font-semibold">{timing.roleName}:</span>
+				<span className="text-muted-foreground">
+					{timing.assigneeName ?? "—"}
+					{timing.isGuest ? " (Guest)" : ""}
+				</span>
 			</span>
 			{editing ? (
 				<>

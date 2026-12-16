@@ -129,6 +129,7 @@ function timing(over: Partial<MinutesTimingRow> = {}): MinutesTimingRow {
 }
 
 describe("buildTimingSection (#730)", () => {
+	// protects=a 6:11 speech on 5/6/7 builds one row model: label, clock, verdict Qualified and the yellow band it showed; fails_when=the label, clock, verdict or band is dropped or reordered, or the band is not the card at stop; no_claim=how the model is drawn (the pill tests below and minutes-pdf-timing-layout.test.ts)
 	it("renders the role, the holder, the clock and the verdict", () => {
 		const section = buildTimingSection({ timings: [timing()] });
 		expect(section?.rows).toEqual([
@@ -175,6 +176,7 @@ describe("buildTimingSection (#730)", () => {
 		expect(section?.rows[0].label).toBe("Speaker 1: —");
 	});
 
+	// protects=the verdict on each row comes from that row's own marks at the 5:00, 6:00, 7:00 boundaries; fails_when=a boundary moves or a row reads another row's marks; no_claim=the band colour
 	it("derives the verdict from the row's OWN marks at every boundary", () => {
 		const section = buildTimingSection({
 			timings: [
@@ -192,6 +194,7 @@ describe("buildTimingSection (#730)", () => {
 		]);
 	});
 
+	// protects=a row with a null mark has verdict No window set and a null band, so the PDF draws no pill; fails_when=a half-null row keeps a verdict or a band; no_claim=the web pill (timing-band.test.ts)
 	it("says so rather than judging when the row has no window", () => {
 		const section = buildTimingSection({
 			timings: [timing({ markGreen: null, markRed: null })],
