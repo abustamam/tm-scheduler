@@ -1,7 +1,7 @@
 // src/components/timer/results-list.tsx
 //
 // The saved results of `/timer` (#1695): loading, error, empty and list.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { inputClass } from "#/components/timer/enter-time-form";
 import { BAND_STRIPE_CLASS } from "#/components/timer/timer-band-stripe";
 import {
@@ -36,6 +36,12 @@ function EditRow({
 	const [time, setTime] = useState(formatElapsedSeconds(result.elapsedSeconds));
 	const [error, setError] = useState<string | null>(null);
 	const errorId = useId();
+	// The Edit button this form replaced held focus; without this it falls to
+	// <body>.
+	const nameRef = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		nameRef.current?.focus();
+	}, []);
 	return (
 		<form
 			aria-label="Edit result"
@@ -53,6 +59,7 @@ function EditRow({
 			<label className="min-w-40 flex-1 space-y-1.5 text-sm font-semibold">
 				Name
 				<input
+					ref={nameRef}
 					value={name}
 					onChange={(e) => {
 						setName(e.target.value);
@@ -82,7 +89,7 @@ function EditRow({
 				/>
 			</label>
 			<div className="flex gap-1">
-				<Button type="submit" className="min-h-11">
+				<Button type="submit" variant="outline" className="min-h-11">
 					Save
 				</Button>
 				<Button
@@ -127,6 +134,15 @@ export function ResultsList({
 	const [confirmClear, setConfirmClear] = useState(false);
 	// One row at a time: opening another drops the first without saving.
 	const [editingId, setEditingId] = useState<string | null>(null);
+	// Closing the form (Save or Cancel) hands focus back to that row's Edit
+	// button, which is mounted again by then.
+	const editButtons = useRef(new Map<string, HTMLButtonElement>());
+	const refocusId = useRef<string | null>(null);
+	useEffect(() => {
+		if (editingId !== null || refocusId.current === null) return;
+		editButtons.current.get(refocusId.current)?.focus();
+		refocusId.current = null;
+	}, [editingId]);
 
 	const clearAll = () => {
 		if (!confirmClear) {
@@ -207,7 +223,10 @@ export function ResultsList({
 									<EditRow
 										result={r}
 										onEdit={onEdit}
-										onDone={() => setEditingId(null)}
+										onDone={() => {
+											refocusId.current = r.id;
+											setEditingId(null);
+										}}
 									/>
 								) : (
 									<div className="flex items-center justify-between gap-2">
@@ -229,6 +248,10 @@ export function ResultsList({
 										<div className="flex shrink-0 items-center">
 											{onEdit ? (
 												<Button
+													ref={(el) => {
+														if (el) editButtons.current.set(r.id, el);
+														else editButtons.current.delete(r.id);
+													}}
 													variant="ghost"
 													className="min-h-11"
 													aria-label={`Edit ${r.name}`}

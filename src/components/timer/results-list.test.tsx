@@ -81,6 +81,7 @@ describe("the card stripe", () => {
 			setup([entry({ elapsedSeconds: seconds })]);
 			const li = rowFor("Ana");
 			expect(li.getAttribute("data-band")).toBe(band);
+			expect(li.className).toContain("border-l-4");
 			expect(li.className).toContain(cls);
 			expect(li.className).not.toMatch(/#|\/\d/);
 			// only `under` is transparent
@@ -150,6 +151,28 @@ describe("editing a row", () => {
 		await submit();
 		expect(screen.getByRole("alert").textContent).toBe(NAME_ERROR);
 		expect(screen.getByRole("form", { name: "Edit result" })).toBeTruthy();
+		expect((screen.getByLabelText(/^Name$/) as HTMLInputElement).value).toBe(
+			"",
+		);
+		expect((screen.getByLabelText(/^Time$/) as HTMLInputElement).value).toBe(
+			"5:30",
+		);
+	});
+
+	// protects=opening Edit puts focus in the Name field, and Save and Cancel each return it to that row's Edit button; fails_when=focus is left on <body> after the Edit button unmounts; no_claim=tab order inside the form
+	it("moves focus into the form and back to the Edit button", async () => {
+		setup([entry()]);
+		await click(screen.getByRole("button", { name: "Edit Ana" }));
+		expect(document.activeElement).toBe(screen.getByLabelText(/^Name$/));
+		await click(screen.getByRole("button", { name: "Cancel" }));
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Edit Ana" }),
+		);
+		await click(screen.getByRole("button", { name: "Edit Ana" }));
+		await submit();
+		expect(document.activeElement).toBe(
+			screen.getByRole("button", { name: "Edit Ana" }),
+		);
 	});
 
 	// protects=an unparseable time reaches onEdit as null so the shared TIME_ERROR path runs; fails_when=the time is coerced to 0 or NaN; no_claim=the message text

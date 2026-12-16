@@ -37,8 +37,11 @@ async function at(ms: number) {
 		await vi.advanceTimersByTimeAsync(200);
 	});
 }
+// The clock's band, never a saved result row's (rows carry data-band too).
 const band = () =>
-	document.querySelector("[data-band]")?.getAttribute("data-band");
+	[...document.querySelectorAll("[data-band]")]
+		.find((el) => !el.closest("section[aria-labelledby=results]"))
+		?.getAttribute("data-band");
 const typeIn = async (form: string, label: RegExp, value: string) => {
 	await act(async () => {
 		fireEvent.change(
@@ -851,12 +854,13 @@ describe("naming the speaker before Start, and editing a result (#1878)", () => 
 		expect(stored()).toMatchObject([{ id: "2" }]);
 	});
 
-	// protects=a refused write on edit shows SAVE_FAILED and the row keeps its old values on screen and in storage; fails_when=the row shows the new values while storage holds the old; no_claim=recovery once storage works
+	// protects=a refused write on edit shows SAVE_FAILED and the row keeps its old name and time on screen; fails_when=the row shows the new values while storage holds the old (the list is published before the write is checked); no_claim=recovery once storage works; storage itself is not asserted (the mocked setItem throws)
 	it("keeps the old row when the edit's write fails", async () => {
 		seed([row("1", "N1", 100)]);
 		render(<StandaloneTimer />);
 		await click(screen.getByRole("button", { name: "Edit N1" }));
 		await typeIn("Edit result", /^Name$/, "Zed");
+		await typeIn("Edit result", /^Time$/, "7:45");
 		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
 			throw new Error("full");
 		});
@@ -866,7 +870,29 @@ describe("naming the speaker before Start, and editing a result (#1878)", () => 
 		expect(screen.getByRole("alert").textContent).toBe(
 			"Couldn't save on this device",
 		);
-		vi.restoreAllMocks();
-		expect(stored()).toMatchObject([{ name: "N1" }]);
+		await click(screen.getByRole("button", { name: "Cancel" }));
+		const li = document.querySelector(
+			"section[aria-labelledby=results] li",
+		) as HTMLElement;
+		expect(li.textContent).toContain("N1");
+		expect(li.textContent).toContain("5:30");
+		expect(li.textContent).not.toContain("Zed");
+		expect(li.textContent).not.toContain("7:45");
+		expect(li.getAttribute("data-band")).toBe("green");
+	});
+
+	// protects=Reset drops an old save alert so it does not return on the next Stop; fails_when=saveError survives Reset; no_claim=the alert text
+	it("does not bring an old save alert back after Reset", async () => {
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(60_000);
+		await click(screen.getByRole("button", { name: "Stop" }));
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(screen.getByRole("alert").textContent).toMatch(/name/i);
+		await click(screen.getByRole("button", { name: "Reset" }));
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(60_000);
+		await click(screen.getByRole("button", { name: "Stop" }));
+		expect(screen.queryByRole("alert")).toBeNull();
 	});
 });

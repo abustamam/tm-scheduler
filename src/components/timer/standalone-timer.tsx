@@ -108,7 +108,10 @@ export function StandaloneTimer() {
 		const leavingIdle =
 			action.type === "start" && stateRef.current.phase === "idle";
 		// The idle Speaker field's name does not outlive the run it was for.
-		if (action.type === "reset") setSaveName("");
+		if (action.type === "reset") {
+			setSaveName("");
+			setSaveError(null);
+		}
 		stateRef.current = timerReducer(stateRef.current, action);
 		setState(stateRef.current);
 		setNow(Date.now());
