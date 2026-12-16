@@ -39,6 +39,14 @@ async function at(ms: number) {
 }
 const band = () =>
 	document.querySelector("[data-band]")?.getAttribute("data-band");
+const typeIn = async (form: string, label: RegExp, value: string) => {
+	await act(async () => {
+		fireEvent.change(
+			within(screen.getByRole("form", { name: form })).getByLabelText(label),
+			{ target: { value } },
+		);
+	});
+};
 const field = (label: RegExp) =>
 	(screen.getByLabelText(label) as HTMLInputElement).value;
 const preset = (name: string) => screen.getByRole("button", { name });
@@ -725,5 +733,140 @@ describe("saved results (#1695)", () => {
 			screen.getByRole("button", { name: "Save result" }).closest("div"),
 		);
 		expect(scroll.mock.calls[0][0]).toEqual({ block: "center" });
+	});
+});
+
+describe("naming the speaker before Start, and editing a result (#1878)", () => {
+	const KEY = "gavelup:timer:results";
+	const stored = () =>
+		JSON.parse(window.localStorage.getItem(KEY) ?? "null") as
+			| Record<string, unknown>[]
+			| null;
+	const speaker = () => screen.queryByLabelText(/^Speaker/);
+	const seed = (list: unknown[]) =>
+		window.localStorage.setItem(KEY, JSON.stringify(list));
+	const row = (id: string, name: string, savedAt: number) => ({
+		id,
+		name,
+		elapsedSeconds: 330,
+		marks: { green: 5, yellow: 6, red: 7 },
+		presetLabel: "Speech",
+		entered: false,
+		savedAt,
+	});
+
+	// protects=a name typed while idle survives Start and Stop and Save stores it without retyping; fails_when=the Save card's Name starts empty, or the typed name is lost on Start; no_claim=the save card's own validation
+	it("saves the name typed before Start", async () => {
+		render(<StandaloneTimer />);
+		await type(/^Speaker/, "Ada");
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(330_000);
+		await click(screen.getByRole("button", { name: "Stop" }));
+		expect(
+			(
+				within(
+					screen.getByRole("form", { name: "Save this run" }),
+				).getByLabelText(/^Name$/) as HTMLInputElement
+			).value,
+		).toBe("Ada");
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(stored()).toMatchObject([{ name: "Ada", elapsedSeconds: 330 }]);
+		expect(speaker()).not.toBeNull();
+		expect((speaker() as HTMLInputElement).value).toBe("");
+	});
+
+	// protects=Reset from paused and from stopped empties the name, and the field exists only while idle; fails_when=a name carries into the next run, or the field shows while running, paused or stopped; no_claim=a successful Save's clear (the test above)
+	it("clears the name on Reset and shows the field only while idle", async () => {
+		render(<StandaloneTimer />);
+		await type(/^Speaker/, "Ada");
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(10_000);
+		expect(speaker()).toBeNull();
+		await click(screen.getByRole("button", { name: "Pause" }));
+		expect(speaker()).toBeNull();
+		await click(screen.getByRole("button", { name: "Reset" }));
+		expect((speaker() as HTMLInputElement).value).toBe("");
+
+		await type(/^Speaker/, "Ben");
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(20_000);
+		await click(screen.getByRole("button", { name: "Stop" }));
+		expect(speaker()).toBeNull();
+		await click(screen.getByRole("button", { name: "Reset" }));
+		expect((speaker() as HTMLInputElement).value).toBe("");
+	});
+
+	// protects=an empty Speaker never blocks Start, and Save then asks for a name; fails_when=Start is disabled without a name, or an unnamed result is stored; no_claim=none beyond protects
+	it("lets Start run with no name, and Save asks for one", async () => {
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Start" }));
+		await at(60_000);
+		await click(screen.getByRole("button", { name: "Stop" }));
+		await click(screen.getByRole("button", { name: "Save result" }));
+		expect(screen.getByRole("alert").textContent).toMatch(/name/i);
+		expect(stored()).toBeNull();
+	});
+
+	// protects=editing a result rewrites storage in place, keeps its position, re-bands it and marks a changed time typed; fails_when=the edit appends a second row, moves the row, or leaves the old band; no_claim=the error cases (timer-presets tests)
+	it("edits a saved result's name and time in place", async () => {
+		seed([row("1", "N1", 100), row("2", "N2", 300)]);
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Edit N1" }));
+		await typeIn("Edit result", /^Name$/, "Zed");
+		await typeIn("Edit result", /^Time$/, "7:45");
+		await act(async () => {
+			fireEvent.submit(screen.getByRole("form", { name: "Edit result" }));
+		});
+		const lis = [
+			...document.querySelectorAll("section[aria-labelledby=results] li"),
+		];
+		expect(lis.map((li) => li.textContent)).toEqual([
+			expect.stringContaining("N2"),
+			expect.stringContaining("Zed"),
+		]);
+		expect(lis[1].getAttribute("data-band")).toBe("over");
+		expect(lis[1].textContent).toContain("typed");
+		expect(stored()).toMatchObject([
+			{
+				id: "1",
+				name: "Zed",
+				elapsedSeconds: 465,
+				entered: true,
+				savedAt: 100,
+			},
+			{ id: "2", name: "N2" },
+		]);
+	});
+
+	// protects=an edit of a result another tab removed says so and does not bring it back; fails_when=the entry is re-added or the other tab's list is clobbered; no_claim=the storage event refresh
+	it("says the result is gone when another tab removed it", async () => {
+		seed([row("1", "N1", 100), row("2", "N2", 300)]);
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Edit N1" }));
+		seed([row("2", "N2", 300)]);
+		await act(async () => {
+			fireEvent.submit(screen.getByRole("form", { name: "Edit result" }));
+		});
+		expect(screen.getByRole("alert").textContent).toMatch(/no longer saved/);
+		expect(stored()).toMatchObject([{ id: "2" }]);
+	});
+
+	// protects=a refused write on edit shows SAVE_FAILED and the row keeps its old values on screen and in storage; fails_when=the row shows the new values while storage holds the old; no_claim=recovery once storage works
+	it("keeps the old row when the edit's write fails", async () => {
+		seed([row("1", "N1", 100)]);
+		render(<StandaloneTimer />);
+		await click(screen.getByRole("button", { name: "Edit N1" }));
+		await typeIn("Edit result", /^Name$/, "Zed");
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("full");
+		});
+		await act(async () => {
+			fireEvent.submit(screen.getByRole("form", { name: "Edit result" }));
+		});
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Couldn't save on this device",
+		);
+		vi.restoreAllMocks();
+		expect(stored()).toMatchObject([{ name: "N1" }]);
 	});
 });
