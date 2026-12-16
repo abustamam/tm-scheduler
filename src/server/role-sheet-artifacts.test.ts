@@ -50,9 +50,13 @@ const REBUILD =
 	"Run `bun run build:role-sheets` and commit public/role-sheets/*.pdf.";
 
 describe("the committed role sheets match the layout", () => {
+	// protects=the committed blank PDFs have the page count the registry names
+	// (2 for the General Evaluator) and match the layout; fails_when=a sheet's
+	// `pages` changes without a rebuilt PDF, or a page's stream is empty;
+	// no_claim=that the pages look right when printed.
 	it.each(
-		ROLE_SHEETS.map((s) => [s.key, s.file] as const),
-	)("public/role-sheets/%s.pdf is what the layout renders today", async (key, file) => {
+		ROLE_SHEETS.map((s) => [s.key, s.file, s.pages] as const),
+	)("public/role-sheets/%s.pdf is what the layout renders today", async (key, file, pages) => {
 		// The blank template: no `fill`, exactly as `scripts/build-role-sheets.ts`
 		// renders it. The meeting-aware variant has no committed artifact to drift.
 		const rendered = await renderToBuffer(
@@ -65,9 +69,13 @@ describe("the committed role sheets match the layout", () => {
 		// one — the failure shape `print-page-count` hit with Chrome happily
 		// writing a valid one-page PDF for an empty body (CODING_STANDARDS.md,
 		// "Test coverage"). Assert there is something to compare, out loud.
-		expect(committed.pages).toBe(1);
-		expect(committed.streams).toHaveLength(1);
-		expect(committed.streams[0].length).toBeGreaterThan(1_000);
+		// The page count comes from the registry (#1883): the General Evaluator's
+		// sheet is two pages, and every page's stream gets the same floor.
+		expect(committed.pages).toBe(pages);
+		expect(committed.streams).toHaveLength(pages);
+		for (const stream of committed.streams) {
+			expect(stream.length).toBeGreaterThan(1_000);
+		}
 		// Named separately from the length floor because the failure is different
 		// in KIND, not degree: an opaque stream silently demotes this gate from
 		// comparing layout to comparing compression, and two mis-delimited streams

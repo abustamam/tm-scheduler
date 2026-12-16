@@ -219,11 +219,11 @@ export function clampAgendaCopies(n: number): number {
 }
 
 /**
- * How many PAGES a selection produces — the packet's whole render cost, since
- * every piece is exactly one page.
+ * How many PAGES a selection produces — the packet's whole render cost. A
+ * poster copy is one page; a sheet is `ROLE_SHEETS[key].pages` (#1883).
  *
- * With `duplex`, a blank page follows every page except the last, so `n`
- * content pages become `2n - 1` (#1166). Zero stays zero.
+ * With `duplex`, a blank page follows every odd-length sheet except the last
+ * (#1166, #1883). Zero stays zero.
  *
  * Exported so the endpoint can bound the work before doing it, rather than
  * discovering the cost by paying it.
@@ -233,10 +233,22 @@ export function packetPageCount(
 	posterCopies: number,
 	duplex = false,
 ): number {
-	const sheets = selection.filter((k) => k !== "word-poster").length;
+	// One group per sheet, in print order: poster copies first (one page each),
+	// then the sheets by their registry length (#1883).
 	const posters = selection.includes("word-poster")
 		? clampPosterCopies(posterCopies)
 		: 0;
-	const content = sheets + posters;
-	return duplex && content > 0 ? 2 * content - 1 : content;
+	const groups: number[] = Array.from({ length: posters }, () => 1);
+	for (const k of selection) {
+		if (k === "word-poster") continue;
+		groups.push(ROLE_SHEETS.find((r) => r.key === k)?.pages ?? 1);
+	}
+	const content = groups.reduce((a, b) => a + b, 0);
+	if (!duplex || content === 0) return content;
+	// A blank follows every odd-length group except the last (#1883): a
+	// two-page sheet fills both sides of its leaf and needs none.
+	const blanks = groups.filter(
+		(n, i) => n % 2 === 1 && i !== groups.length - 1,
+	).length;
+	return content + blanks;
 }

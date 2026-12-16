@@ -23,6 +23,7 @@ import { formatTimingClock } from "#/lib/timing-window";
 import { WOD_LIMITS } from "#/lib/wod-limits";
 import {
 	buildRoleSheetDoc,
+	buildRoleSheetPages,
 	CANONICAL_SHEET_ROLE_NAMES,
 	capFill,
 	RENDER_CAPS,
@@ -178,13 +179,13 @@ describe("club logo on the role sheet (#496)", () => {
 			.length;
 	}
 
-	for (const { key } of ROLE_SHEETS) {
-		it(`"${key}" stays one page whether or not the club has a logo`, async () => {
+	for (const { key, pages } of ROLE_SHEETS) {
+		it(`"${key}" stays ${pages} page(s) whether or not the club has a logo`, async () => {
 			const without = await pageCount(buildRoleSheetDoc(key, fill));
 			const withLogo = await pageCount(
 				buildRoleSheetDoc(key, { ...fill, logoDataUri: LOGO }),
 			);
-			expect(without).toBe(1);
+			expect(without).toBe(pages);
 			expect(withLogo).toBe(without);
 		});
 	}
@@ -800,7 +801,7 @@ describe("the Grammarian tallies Word of the Day usage, Table Topics included (#
 // rather than anything the layout claims about itself. Related: #502 wants this
 // same harness for the printed agenda, which has the same blind spot.
 // ---------------------------------------------------------------------------
-describe("every role sheet fits on one page", () => {
+describe("every role sheet renders the page count its registry entry says", () => {
 	async function pageCount(
 		doc: ReturnType<typeof buildRoleSheetDoc>,
 	): Promise<number> {
@@ -948,13 +949,152 @@ describe("every role sheet fits on one page", () => {
 		},
 	];
 
-	for (const { key } of ROLE_SHEETS) {
+	// protects=the printed page count of every sheet under every fill, read from
+	// the rendered PDF's /Count; fails_when=a sheet spills onto an extra page, or
+	// the General Evaluator's checklist collapses back to one, or the registry's
+	// `pages` is edited without the layout (or vice versa); no_claim=that the
+	// content on each page is right (the tests below read it), and the fills are
+	// hand-picked long values, not every possible user string.
+	for (const { key, pages } of ROLE_SHEETS) {
 		for (const { label, fill: f } of FILLS) {
-			it(`"${key}" is one page — ${label}`, async () => {
-				expect(await pageCount(buildRoleSheetDoc(key, f))).toBe(1);
+			it(`"${key}" is ${pages} page(s) — ${label}`, async () => {
+				expect(await pageCount(buildRoleSheetDoc(key, f))).toBe(pages);
 			});
 		}
 	}
+
+	it("only the General Evaluator's sheet is two pages", () => {
+		expect(
+			Object.fromEntries(ROLE_SHEETS.map((r) => [r.key, r.pages])),
+		).toEqual({
+			toastmaster: 1,
+			timer: 1,
+			"ah-counter": 1,
+			grammarian: 1,
+			"ballot-counter": 1,
+			"general-evaluator": 2,
+		});
+	});
+});
+
+describe("General Evaluator back-page checklist (#1883)", () => {
+	const CHECKLIST = [
+		"Started at the posted time",
+		"Guests were greeted and made welcome",
+		"The room was ready before the start",
+		"Members came ready for their roles",
+		"Explained how the meeting runs",
+		"Set each speaker up with a clear introduction",
+		"Kept the energy up between parts",
+		"Handed over smoothly",
+		"Handled surprises calmly",
+		"Questions were clear and short",
+		"Gave many people a turn, guests included",
+		"Kept the part to its time",
+		"Made it feel safe to try",
+		"Named specific strengths",
+		"Gave at least one thing to try next",
+		"Pointed to real moments in the speech",
+		"Were kind and direct",
+		"Kept to time",
+		"Explained their role at the start",
+		"Did what the role asks",
+		"Gave short, useful reports",
+		"The audience was attentive",
+		"Members supported each other",
+		"Little dead time",
+		"Kept to the agenda's times",
+		"Felt like a place to learn",
+	];
+	const pageText = (i: number, f?: RoleSheetFill) =>
+		textOf(buildRoleSheetPages("general-evaluator", f, "t")[i]).join(" | ");
+	const RENAMED_GE = {
+		...CANONICAL_SHEET_ROLE_NAMES,
+		evaluator: "Coach",
+		table_topics_master: "Topics Host",
+		toastmaster_of_the_day: "Host",
+	};
+
+	// protects=the back page carries all 26 checklist items, the six group
+	// headings and the Notes block; fails_when=an item or heading is dropped,
+	// reworded, or moved to the front page; no_claim=layout (checkbox drawing,
+	// column balance), which only the rendered-page-count test and a look cover.
+	it("page 2 prints all 26 items, the six headings and the Notes block", () => {
+		expect(CHECKLIST).toHaveLength(26);
+		const back = pageText(1);
+		for (const item of CHECKLIST) expect(back).toContain(item);
+		for (const heading of [
+			"Opening",
+			"Toastmaster",
+			"Table Topics Master",
+			"Speech Evaluators",
+			"Evaluation team",
+			"The meeting overall",
+			"What to watch for",
+			"Tick what went well. Note what to change beside it.",
+			"Notes",
+			"For each note: what happened \u00b7 why it mattered \u00b7 keep it or change it",
+			"General Evaluator notes, continued",
+		]) {
+			expect(back).toContain(heading);
+		}
+		// The header prints on page 1 only.
+		expect(back).not.toContain("GAVELUP");
+		expect(pageText(0)).toContain("GAVELUP");
+	});
+
+	// protects=the club's own role names in the checklist headings (#520);
+	// fails_when=a heading keeps our canonical name after the club renamed the
+	// role; no_claim=the Opening/Evaluation team/overall headings, which name no
+	// role and so are fixed.
+	it("page 2's headings use the club's own role names", () => {
+		const back = pageText(1, { ...fill, roleNames: RENAMED_GE });
+		expect(back).toContain("Host");
+		expect(back).toContain("Topics Host");
+		expect(back).toContain("Speech Coachs");
+		expect(back).not.toContain("Table Topics Master");
+		expect(back).not.toContain("Speech Evaluators");
+	});
+
+	// protects=page 1 no longer carries the three blocks the checklist replaced;
+	// fails_when=any of the three headings is still printed on the front;
+	// no_claim=that page 1 keeps its other blocks (the one-page budget test and
+	// the script tests do).
+	it("page 1 no longer prints the three replaced blocks", () => {
+		const front = pageText(0);
+		expect(front).not.toContain("Meeting flow & timing");
+		expect(front).not.toContain("Evaluators (evaluate the evaluators)");
+		expect(front).not.toContain("Environment & Sergeant at Arms");
+		expect(front).toContain("Overall commendations");
+		expect(front).toContain("Overall recommendations");
+	});
+
+	// protects=buildRoleSheetPages refuses a layout whose page count differs from
+	// the registry; fails_when=the guard is removed and a sheet prints with a
+	// page count the packet did not plan for; no_claim=that the registry is
+	// right. The registry entry is flipped in place and restored.
+	it("buildRoleSheetPages throws when the registry disagrees with the layout", () => {
+		const entry = ROLE_SHEETS.find((r) => r.key === "general-evaluator");
+		if (entry == null) throw new Error("no GE entry");
+		const real = entry.pages;
+		try {
+			entry.pages = 1;
+			expect(() => buildRoleSheetPages("general-evaluator", fill, "t")).toThrow(
+				/rendered 2 pages; ROLE_SHEETS says 1/,
+			);
+		} finally {
+			entry.pages = real;
+		}
+		expect(buildRoleSheetPages("general-evaluator", fill, "t")).toHaveLength(2);
+	});
+
+	it("keys each page so they are safe siblings in the packet", () => {
+		const pages = buildRoleSheetPages("general-evaluator", fill, "sheet-ge");
+		expect(pages.map((p) => (p as { key: string }).key)).toEqual([
+			"sheet-ge-0",
+			"sheet-ge-1",
+		]);
+	});
 });
 
 // ---------------------------------------------------------------------------

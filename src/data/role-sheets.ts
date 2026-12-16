@@ -21,6 +21,13 @@ export interface RoleSheetInfo {
 	file: string;
 	/** Sheet title (matches the on-page title and the resources download label). */
 	title: string;
+	/**
+	 * How many printed pages the sheet is (#1883). Every sheet is a single
+	 * handheld page except the General Evaluator's, whose checklist is a back page.
+	 * The layout and the packet's page count both read this, so lengthening a
+	 * sheet is a deliberate edit here that the page-count test then holds to.
+	 */
+	pages: 1 | 2;
 }
 
 /**
@@ -38,19 +45,32 @@ export const ROLE_SHEETS: RoleSheetInfo[] = [
 		key: "toastmaster",
 		file: "toastmaster.pdf",
 		title: "Toastmaster's script",
+		pages: 1,
 	},
-	{ key: "timer", file: "timer.pdf", title: "Timer's log" },
-	{ key: "ah-counter", file: "ah-counter.pdf", title: "Ah-Counter's log" },
-	{ key: "grammarian", file: "grammarian.pdf", title: "Grammarian's log" },
+	{ key: "timer", file: "timer.pdf", title: "Timer's log", pages: 1 },
+	{
+		key: "ah-counter",
+		file: "ah-counter.pdf",
+		title: "Ah-Counter's log",
+		pages: 1,
+	},
+	{
+		key: "grammarian",
+		file: "grammarian.pdf",
+		title: "Grammarian's log",
+		pages: 1,
+	},
 	{
 		key: "ballot-counter",
 		file: "ballot-counter.pdf",
 		title: "Ballot / Vote Counter tally",
+		pages: 1,
 	},
 	{
 		key: "general-evaluator",
 		file: "general-evaluator.pdf",
 		title: "General Evaluator notes",
+		pages: 2,
 	},
 ];
 
