@@ -1225,6 +1225,11 @@ export async function applyCancelMeeting(
 		actorMemberId: string | null;
 		via?: "range";
 		withinLocalDates?: { start: string; end: string };
+		/** The instant the caller planned against (#1855): the locked row must
+		 *  still be at it, or this throws `MEETING_MOVED_OUT_OF_RANGE_MESSAGE`. */
+		expectedScheduledAt?: Date;
+		/** The clock for the "started" rule; omitted, the real clock at call time. */
+		now?: Date;
 	},
 	/** A transaction the caller holds (#1855); omitted, this opens its own. */
 	conn?: CancelTx,
@@ -1238,11 +1243,17 @@ export async function applyCancelMeeting(
 		}
 		// Off the locked row and the server clock, so the answer holds for the
 		// whole write and no client's clock enters into it.
-		if (meetingHasStarted(meeting.scheduledAt)) {
+		if (meetingHasStarted(meeting.scheduledAt, input.now)) {
 			throw new Error(MEETING_CANCEL_PAST_MESSAGE);
 		}
 		if (isMeetingCancelled(meeting.status)) {
 			throw new Error(MEETING_ALREADY_CANCELLED_MESSAGE);
+		}
+		if (
+			input.expectedScheduledAt &&
+			meeting.scheduledAt.getTime() !== input.expectedScheduledAt.getTime()
+		) {
+			throw new Error(MEETING_MOVED_OUT_OF_RANGE_MESSAGE);
 		}
 		if (input.withinLocalDates) {
 			const club = await tx.query.clubs.findFirst({
@@ -1282,8 +1293,9 @@ export async function applyCancelMeeting(
 
 type CancelTx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
 
-/** `applyCancelMeeting` found the meeting's club-local date outside the range
- *  the caller planned (#1855): it was moved since. Compared by identity. */
+/** `applyCancelMeeting` found the locked meeting moved since the caller planned
+ *  (#1855): its instant changed, or its club-local date left the range.
+ *  Compared by identity. */
 export const MEETING_MOVED_OUT_OF_RANGE_MESSAGE =
 	"That meeting is no longer in the date range.";
 
@@ -1302,6 +1314,8 @@ export function cancelMeetingIn(
 		actorMemberId: string | null;
 		via?: "range";
 		withinLocalDates?: { start: string; end: string };
+		expectedScheduledAt?: Date;
+		now?: Date;
 	},
 ) {
 	return applyCancelMeeting(input, tx);
@@ -1319,6 +1333,8 @@ export function cancelMeetingIn(
 export async function applyRestoreMeeting(input: {
 	meetingId: string;
 	actorMemberId: string | null;
+	/** The clock for the day rule; omitted, the real clock at call time. */
+	now?: Date;
 }) {
 	return db.transaction(async (tx) => {
 		const meeting = await lockMeetingForSlotEdit(tx, input.meetingId);
@@ -1327,7 +1343,7 @@ export async function applyRestoreMeeting(input: {
 			columns: { timezone: true },
 		});
 		if (!club) throw new Error("Club not found.");
-		if (meetingDatePassed(meeting.scheduledAt, club.timezone)) {
+		if (meetingDatePassed(meeting.scheduledAt, club.timezone, input.now)) {
 			throw new Error(MEETING_RESTORE_PAST_MESSAGE);
 		}
 		if (!isMeetingCancelled(meeting.status)) {

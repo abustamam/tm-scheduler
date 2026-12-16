@@ -59,13 +59,15 @@ describe("CancelRangeDialog (#1855)", () => {
 	// protects=the officer sees all three groups, with counts, holders and the
 	// skip reason, and a confirm button that counts A + C;
 	// fails_when=a group is missing, a count is wrong or the button counts
-	// skipped meetings; no_claim=layout (a geometry check covers 375px).
+	// skipped meetings; no_claim=layout and wrapping at any width: nothing here measures geometry.
 	it("renders the three groups and counts the confirm button as A + C", async () => {
 		const { onConfirm } = mount({});
 		expect(screen.getByText("Will be added as cancelled (2)")).toBeTruthy();
 		expect(screen.getByText("Will be cancelled (1)")).toBeTruthy();
 		expect(screen.getByText("Left as they are (1)")).toBeTruthy();
 		expect(screen.getByText("Timer: Ana Ruiz")).toBeTruthy();
+		// The weekday-and-year day label, with no timezone shift (2027-02-25 is a Thursday).
+		expect(screen.getByText("Thu, Feb 25, 2027")).toBeTruthy();
 		expect(screen.getByText(/Already cancelled/)).toBeTruthy();
 		const button = screen.getByRole("button", { name: "Cancel 3 meetings" });
 		await userEvent.click(button);
@@ -126,6 +128,9 @@ describe("CancelRangeDialog (#1855)", () => {
 		expect(within(list).getByRole("button", { name: /Copy/ })).toBeTruthy();
 	});
 
+	// protects=with no role holders the dialog says there is no one to tell and
+	// offers Close; fails_when=the sentence is missing, or the footer Close is
+	// gone (only the corner X would be left); no_claim=none beyond protects.
 	it("says there is no one to tell when no notices were drafted", () => {
 		mount({ done: { created: 2, cancelled: 0, notices: [] } });
 		expect(
@@ -135,5 +140,59 @@ describe("CancelRangeDialog (#1855)", () => {
 		).toBeTruthy();
 		// The dialog's corner X is also named Close; the footer button is the second.
 		expect(screen.getAllByRole("button", { name: "Close" }).length).toBe(2);
+	});
+
+	// protects=while the apply is in flight the officer sees progress on the
+	// confirm button (spinner and text, not only disabled) and the dialog cannot
+	// be dismissed by the corner X, Escape or a click outside, so the notices the
+	// result carries are not lost; fails_when=any of the three closes it, the X is
+	// offered, or the button reads as an idle "Cancel 3 meetings";
+	// no_claim=the pointer-outside click is simulated on the overlay in jsdom.
+	it("blocks every dismissal and shows progress while submitting", async () => {
+		const { onOpenChange } = mount({ submitting: true });
+		const button = screen.getByRole("button", {
+			name: /Cancelling/,
+		}) as HTMLButtonElement;
+		expect(button.disabled).toBe(true);
+		expect(button.querySelector("svg.animate-spin")).not.toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Cancel 3 meetings" }),
+		).toBeNull();
+		// Footer Close is disabled and there is no corner X.
+		const closes = screen.getAllByRole("button", { name: "Close" });
+		expect(closes).toHaveLength(1);
+		expect((closes[0] as HTMLButtonElement).disabled).toBe(true);
+
+		await userEvent.keyboard("{Escape}");
+		const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+		expect(overlay).not.toBeNull();
+		await userEvent.click(overlay as Element);
+		expect(onOpenChange).not.toHaveBeenCalled();
+	});
+
+	// protects=the same Escape and outside click still close the dialog when
+	// nothing is in flight (the block is for the apply only); fails_when=the
+	// dialog can never be dismissed; no_claim=none beyond protects.
+	it("closes on Escape and on an outside click when not submitting", async () => {
+		const { onOpenChange } = mount({});
+		await userEvent.keyboard("{Escape}");
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+		onOpenChange.mockClear();
+		const overlay = document.querySelector('[data-slot="dialog-overlay"]');
+		await userEvent.click(overlay as Element);
+		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	// protects=once the result is in, the notices are dismissable even while the
+	// route is still refreshing (`submitting` can still be true then);
+	// fails_when=the officer is locked out of closing the notices;
+	// no_claim=none beyond protects.
+	it("can be closed from the notices list even if submitting is still set", async () => {
+		const { onOpenChange } = mount({
+			submitting: true,
+			done: { created: 1, cancelled: 0, notices: [] },
+		});
+		await userEvent.keyboard("{Escape}");
+		expect(onOpenChange).toHaveBeenCalledWith(false);
 	});
 });

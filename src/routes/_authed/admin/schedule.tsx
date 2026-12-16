@@ -25,6 +25,7 @@ import {
 import { navPageTitle } from "#/lib/page-title";
 import {
 	cancelMeetingsInRange,
+	getClubLocalToday,
 	previewCancelMeetingsInRange,
 } from "#/server/meetings";
 import {
@@ -42,11 +43,15 @@ export const Route = createFileRoute("/_authed/admin/schedule")({
 		return { adminClub };
 	},
 	loader: async ({ context }) => {
-		const [rule, venues] = await Promise.all([
+		const [rule, venues, clubToday] = await Promise.all([
 			getClubRecurrenceRule({ data: context.adminClub.clubId }),
 			listClubVenues({ data: { clubId: context.adminClub.clubId } }),
+			// The club-local date, computed on the server: the range inputs' `min`
+			// must not read the browser clock (a zone ahead of the club's would
+			// block valid dates, and SSR and the client would disagree).
+			getClubLocalToday({ data: context.adminClub.clubId }),
 		]);
-		return { rule, venues };
+		return { rule, venues, clubToday };
 	},
 	component: RecurringSchedule,
 	head: ({ match }) => ({
@@ -71,7 +76,7 @@ function parseOrdinal(s: string): Ordinal {
 
 function RecurringSchedule() {
 	const { adminClub } = Route.useRouteContext();
-	const { rule, venues } = Route.useLoaderData();
+	const { rule, venues, clubToday } = Route.useLoaderData();
 	const router = useRouter();
 
 	const [mode, setMode] = useState<Mode>(rule?.mode ?? "interval");
@@ -386,7 +391,7 @@ function RecurringSchedule() {
 							id="rangeStart"
 							type="date"
 							value={rangeStart}
-							min={todayYmd()}
+							min={clubToday}
 							onChange={(e) => setRangeStart(e.target.value)}
 						/>
 					</div>
@@ -396,7 +401,7 @@ function RecurringSchedule() {
 							id="rangeEnd"
 							type="date"
 							value={rangeEnd}
-							min={rangeStart || todayYmd()}
+							min={rangeStart || clubToday}
 							onChange={(e) => setRangeEnd(e.target.value)}
 						/>
 					</div>

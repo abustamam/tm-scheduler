@@ -7,7 +7,7 @@
 // After the apply it switches to the drafted notices. The app DRAFTS and a
 // human sends (ADR-0028): each notice has a Copy button, nothing is sent.
 
-import { Copy } from "lucide-react";
+import { Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "#/components/ui/dialog";
+import { formatCalendarDay } from "#/lib/format";
 import {
 	RANGE_NO_RULE_MESSAGE,
 	RANGE_STALE_MESSAGE,
@@ -34,15 +35,8 @@ const SKIP_LABEL: Record<RangeSkipReason, string> = {
 };
 
 /** "Thu, Feb 11, 2027" from a club-local YYYY-MM-DD, with no timezone shift. */
-function dayLabel(date: string): string {
-	return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
-		weekday: "short",
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-		timeZone: "UTC",
-	});
-}
+const dayLabel = (date: string) =>
+	formatCalendarDay(date, { withWeekday: true, withYear: true });
 
 async function copyText(text: string) {
 	try {
@@ -97,9 +91,15 @@ export function CancelRangeDialog({
 	done: RangeCancelDone | null;
 	onConfirm: () => void;
 }) {
+	// While the apply is in flight the X, Escape and a click outside are all
+	// refused: closing then would lose the drafted notices the result carries.
+	const handleOpenChange = (next: boolean) => {
+		if (!next && submitting && !done) return;
+		onOpenChange(next);
+	};
 	return (
-		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent>
+		<Dialog open={open} onOpenChange={handleOpenChange}>
+			<DialogContent showCloseButton={!(submitting && !done)}>
 				{done ? (
 					<DoneBody done={done} onClose={() => onOpenChange(false)} />
 				) : plan ? (
@@ -205,7 +205,14 @@ function PlanBody({
 					onClick={onConfirm}
 					disabled={n === 0 || submitting}
 				>
-					Cancel {n} {n === 1 ? "meeting" : "meetings"}
+					{submitting ? (
+						<>
+							<Loader2 className="mr-2 size-4 animate-spin" />
+							Cancelling…
+						</>
+					) : (
+						`Cancel ${n} ${n === 1 ? "meeting" : "meetings"}`
+					)}
 				</Button>
 			</DialogFooter>
 		</>

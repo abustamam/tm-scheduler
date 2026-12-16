@@ -31,6 +31,31 @@ import { venueWriteValues } from "./venue-logic";
 /** How many windows of MAX_BATCH occurrences `planTopUpInstants` examines (#1855). */
 export const TOP_UP_MAX_WINDOWS = 5;
 
+/**
+ * The windows of rule dates the top-up can reach, lazily: a window holds at most
+ * MAX_BATCH (52) occurrences, and the next starts the day after the last one,
+ * for at most `TOP_UP_MAX_WINDOWS` windows. A long run of cancelled dates (a
+ * range cancel, #1855) can fill a whole window. The ONE definition of "which
+ * dates can the top-up create": `planTopUpInstants` reads it until `needed` is
+ * met, and `selectOldPatternMeetings` reads all of it, so a rule edit
+ * reconciles every meeting the top-up could have made and the two cannot drift.
+ */
+export function* ruleOccurrenceWindows(
+	rule: Parameters<typeof buildTopUpRecurrenceInput>[0],
+	notBefore: string,
+): Generator<ReturnType<typeof generateOccurrences>["occurrences"]> {
+	let from = notBefore;
+	for (let window = 0; window < TOP_UP_MAX_WINDOWS; window++) {
+		const { occurrences } = generateOccurrences(
+			buildTopUpRecurrenceInput(rule, from),
+		);
+		const last = occurrences[occurrences.length - 1];
+		if (!last) return;
+		yield occurrences;
+		from = fmtYmd(addDays(parseYmd(last.date), 1));
+	}
+}
+
 export interface TopUpResult {
 	created: number;
 }
@@ -117,20 +142,13 @@ export function planTopUpInstants(input: {
 	const needed = rule.keepAhead - futureScheduled;
 	if (needed <= 0) return [];
 
-	// Generate windows of upcoming occurrences from the rule, starting on/after
-	// today's local date, and take the first `needed` that are strictly in the
-	// future and not already taken. A window holds at most MAX_BATCH (52)
-	// occurrences; a long run of cancelled dates (a range cancel, #1855) can
-	// fill a whole window, so when a window leaves `needed` unmet the next one
-	// starts the day after its last occurrence. The cap keeps a rule that can
-	// never find a free date from looping.
-	let notBefore = utcToZonedWallTime(now, timezone).slice(0, 10);
+	// Take the first `needed` upcoming occurrences that are strictly in the
+	// future and not already taken, reading windows (`ruleOccurrenceWindows`) only
+	// until `needed` is met.
+	const notBefore = utcToZonedWallTime(now, timezone).slice(0, 10);
 	const toCreate: Date[] = [];
 	const claimed = new Set(takenDates);
-	for (let window = 0; window < TOP_UP_MAX_WINDOWS; window++) {
-		const { occurrences } = generateOccurrences(
-			buildTopUpRecurrenceInput(rule, notBefore),
-		);
+	for (const occurrences of ruleOccurrenceWindows(rule, notBefore)) {
 		for (const occ of occurrences) {
 			if (toCreate.length >= needed) break;
 			if (claimed.has(occ.date)) continue; // date already occupied — skip
@@ -139,9 +157,7 @@ export function planTopUpInstants(input: {
 			claimed.add(occ.date);
 			toCreate.push(instant);
 		}
-		const last = occurrences[occurrences.length - 1];
-		if (toCreate.length >= needed || !last) break;
-		notBefore = fmtYmd(addDays(parseYmd(last.date), 1));
+		if (toCreate.length >= needed) break;
 	}
 	return toCreate;
 }

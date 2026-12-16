@@ -1,9 +1,9 @@
 /**
  * DB-backed tests for the range cancel (#1855): `planRangeCancel` and
  * `applyRangeCancel` against the test database, with an injected `now` so every
- * date is fixed. The meetings this suite inserts by hand sit in 2027, which is
- * after the real clock, so `cancelMeetingIn`'s own (real-clock) "started" check
- * never fires on them; the "started" cases are decided by the injected `now`.
+ * date is fixed. The apply hands that `now` to `cancelMeetingIn`, and the test's
+ * restore takes it too, so no check in this suite reads the real clock and the
+ * fixed January-March 2027 dates keep working after they are in the past.
  *
  * Each test states its card: protects / fails_when / no_claim.
  */
@@ -139,6 +139,33 @@ describe.skipIf(!hasTestDb)("range cancel (#1855)", () => {
 	}
 
 	const dates = (rows: { date: string }[]) => rows.map((r) => r.date);
+
+	/** A second connection: runs `work` in a transaction and holds it open until
+	 *  `release()`, which commits. `pid` is its backend, for `waitForLockWait`. */
+	async function holdTx(
+		work: (
+			tx: Parameters<Parameters<typeof testDb.transaction>[0]>[0],
+		) => Promise<void>,
+	) {
+		let release: () => void = () => {};
+		const gate = new Promise<void>((r) => {
+			release = r;
+		});
+		let pid = 0;
+		const ready = new Promise<void>((resolve, reject) => {
+			testDb
+				.transaction(async (tx) => {
+					const res = await tx.execute(sql`select pg_backend_pid() as pid`);
+					pid = Number((res.rows[0] as { pid: number }).pid);
+					await work(tx);
+					resolve();
+					await gate;
+				})
+				.catch(reject);
+		});
+		await ready;
+		return { pid, release };
+	}
 
 	// The weekly fixture of AC 1: four meetings the top-up made on Jan 14-Feb 4.
 	async function januaryFixture() {
@@ -283,6 +310,7 @@ describe.skipIf(!hasTestDb)("range cancel (#1855)", () => {
 		await applyRestoreMeeting({
 			meetingId: meeting.id,
 			actorMemberId: seed.adminMemberId,
+			now: NOW,
 		});
 		const [restored] = await testDb
 			.select({ status: meetings.status })
@@ -521,6 +549,71 @@ describe.skipIf(!hasTestDb)("range cancel (#1855)", () => {
 		expect(rows).toHaveLength(before + 1);
 		expect(rows.filter((m) => m.status === "cancelled")).toHaveLength(0);
 		expect(dates(res.plan.toCreate)).not.toContain("2027-02-11");
+	});
+
+	// protects=a meeting created on a range date at ANOTHER instant after the
+	// apply's first re-plan (no ON CONFLICT catches it) is found by the final
+	// re-plan, and the apply answers PLAN_STALE and writes nothing;
+	// fails_when=the final re-plan is dropped or its condition never fires, and
+	// the apply commits with a live meeting left inside the range;
+	// no_claim=the concurrent insert is a committed write made while the apply
+	// waits on a held row lock, standing in for a person creating a meeting.
+	it("AC8: a meeting created at another instant mid-apply is caught by the final re-plan", async () => {
+		await januaryFixture();
+		const handMade = await insertMeeting("2027-02-18");
+		const { hash } = await preview("2027-02-08", "2027-03-08");
+		// Hold the hand-made meeting's row so the apply blocks AFTER its re-plan
+		// and its placeholder inserts, at the cancel's lock.
+		const held = await holdTx(async (tx) => {
+			await tx.execute(
+				sql`select id from meetings where id = ${handMade} for update`,
+			);
+		});
+		const before = await allMeetings();
+		const pending = apply("2027-02-08", "2027-03-08", hash);
+		await waitForLockWait("no key update", held.pid);
+		const concurrent = await insertMeeting("2027-02-11", "scheduled", "19:30");
+		held.release();
+		const res = await pending;
+		if (res.ok) throw new Error("expected stale");
+		expect(res.stale).toBe(true);
+		expect(res.plan.toCancel.map((m) => m.meetingId)).toContain(concurrent);
+		// Rolled back: no placeholder, and the hand-made meeting is not cancelled.
+		const rows = await allMeetings();
+		expect(rows).toHaveLength(before.length + 1);
+		expect(rows.filter((m) => m.status === "cancelled")).toHaveLength(0);
+	});
+
+	// protects=a meeting moved to another date INSIDE the range between the
+	// apply's re-plan and its lock is PLAN_STALE (the notice would carry the
+	// planned date), and nothing is written; fails_when=the locked row's instant
+	// is not compared with the planned one, so the move is cancelled with a notice
+	// for the old date; no_claim=the move is a committed update made while the
+	// apply waits on the row lock.
+	it("a meeting moved inside the range before its lock is PLAN_STALE", async () => {
+		await januaryFixture();
+		const handMade = await insertMeeting("2027-02-18");
+		const { hash } = await preview("2027-02-08", "2027-03-08");
+		const held = await holdTx(async (tx) => {
+			await tx
+				.update(meetings)
+				.set({ scheduledAt: at("2027-02-19") })
+				.where(eq(meetings.id, handMade));
+		});
+		const pending = apply("2027-02-08", "2027-03-08", hash);
+		await waitForLockWait("no key update", held.pid);
+		held.release();
+		const res = await pending;
+		if (res.ok) throw new Error("expected stale");
+		expect(res.stale).toBe(true);
+		expect(res.plan.toCancel.map((m) => [m.meetingId, m.date])).toEqual([
+			[handMade, "2027-02-19"],
+		]);
+		const rows = await allMeetings();
+		expect(rows.filter((m) => m.status === "cancelled")).toHaveLength(0);
+		expect(rows.find((m) => m.id === handMade)?.scheduledAt).toEqual(
+			at("2027-02-19"),
+		);
 	});
 
 	// protects=every placeholder is attributed in the activity log as a range

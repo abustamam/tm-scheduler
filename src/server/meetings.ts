@@ -63,6 +63,7 @@ import {
 import { resolveMeetingNumber } from "./meeting-number-logic";
 import {
 	applyRangeCancel,
+	clubLocalToday,
 	planRangeCancel,
 	rangePlanHash,
 } from "./meeting-range-cancel-logic";
@@ -1130,6 +1131,17 @@ const rangeCancelInput = z.object({
 	startDate: z.string().max(10),
 	endDate: z.string().max(10),
 });
+
+/** Today's date in the club's own timezone, for the range form's `min` (#1855):
+ *  the browser's clock can be a day off the club's, and the server refuses a
+ *  start date before the club-local today. Same admin gate. AUTHED. */
+export const getClubLocalToday = createServerFn({ method: "GET" })
+	.validator((clubId: unknown) => uuid.parse(clubId))
+	.handler(async ({ data: clubId }) => {
+		const currentUser = await requireUser();
+		await requireClubRole(currentUser.id, clubId, ["admin"]);
+		return clubLocalToday(db, clubId);
+	});
 
 /** What a range cancel would do (#1855): the plan and its hash, nothing
  *  written. The same admin gate as `cancelMeeting`; `requireClubRole` refuses an

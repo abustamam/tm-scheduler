@@ -30,6 +30,7 @@ vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 const { ensureScheduleToppedUp, planTopUpInstants, TOP_UP_MAX_WINDOWS } =
 	await import("./schedule-topup-logic");
 const { resolveVenueWrite } = await import("./venue-logic");
+const { saveRecurrenceRule } = await import("./recurrence-rule-logic");
 
 const TZ = "America/Chicago";
 // A Monday noon UTC — deterministic "now" so occurrence dates are stable.
@@ -277,6 +278,79 @@ describe.skipIf(!hasTestDb)("ensureScheduleToppedUp (#190)", () => {
 	});
 });
 
+// #1855: a rule edit reconciles the meetings the top-up made PAST the first
+// window, through the real save path.
+describe.skipIf(!hasTestDb)("rule edit after a long break (#1855)", () => {
+	let club: SeededClub;
+
+	beforeEach(async () => {
+		club = await seedClub();
+	});
+	afterEach(async () => {
+		await cleanup(club.clubId, [club.adminUserId, club.memberUserId]);
+	});
+
+	// protects=after 52 cancelled dates the top-up creates its meetings past the
+	// first window, and a weekday change removes those pristine old-pattern
+	// meetings and tops up on the new pattern; fails_when=the old-date set reads
+	// one window, so the meetings stay on Thursdays, still count toward
+	// keep_ahead, and no Tuesday is created; no_claim=the meetings are pristine
+	// (no slot claimed), so the touched-meeting keep rule is not exercised here.
+	it("a weekday change replaces pristine meetings created past the first window", async () => {
+		await clearMeetings(club.clubId);
+		await seedWeeklyRule(club.clubId);
+		// 52 cancelled Thursdays from 2026-06-04: a whole window of taken dates.
+		const values = Array.from({ length: 52 }, (_, i) => {
+			const ymd = new Date(Date.UTC(2026, 5, 4 + i * 7))
+				.toISOString()
+				.slice(0, 10);
+			return {
+				clubId: club.clubId,
+				scheduledAt: zonedWallTimeToUtc(`${ymd}T18:45`, TZ),
+				slotDate: ymd,
+				status: "cancelled" as const,
+			};
+		});
+		await testDb.insert(meetings).values(values);
+
+		const topUp = await ensureScheduleToppedUp(club.clubId, NOW);
+		expect(topUp.created).toBe(4);
+		expect((await futureScheduled(club.clubId)).map(localDate)).toEqual([
+			"2027-06-03",
+			"2027-06-10",
+			"2027-06-17",
+			"2027-06-24",
+		]);
+
+		await saveRecurrenceRule(
+			club.clubId,
+			{
+				mode: "interval",
+				weekday: 2, // Tuesday
+				intervalWeeks: 1,
+				anchorDate: "2026-01-01",
+				ordinals: null,
+				timeOfDay: "18:45",
+				location: "Main Hall",
+				keepAhead: 4,
+				enabled: true,
+			},
+			NOW,
+		);
+
+		const after = (await futureScheduled(club.clubId)).map(localDate);
+		expect(after).toHaveLength(4);
+		expect(after.every((d) => weekdayOf(d) === 2)).toBe(true);
+		const cancelled = await testDb
+			.select({ id: meetings.id })
+			.from(meetings)
+			.where(
+				and(eq(meetings.clubId, club.clubId), eq(meetings.status, "cancelled")),
+			);
+		expect(cancelled).toHaveLength(52);
+	});
+});
+
 // #1855: `planTopUpInstants` pages past a window that cancelled dates fill.
 // Pure: no database, so these run in every environment.
 describe("planTopUpInstants paging (#1855)", () => {
@@ -317,24 +391,25 @@ describe("planTopUpInstants paging (#1855)", () => {
 		expect(out.map(localDate)).toEqual(["2027-06-03", "2027-06-10"]);
 	});
 
-	// protects=the 5-window ceiling: a rule that cannot find a free date returns
-	// what it found instead of looping; fails_when=the loop is unbounded or the
-	// cap is off by one (a date in window 5 is missed, or one in window 6 found);
-	// no_claim=none beyond protects.
-	it("stops after the window cap and returns what it found", () => {
-		const full = cancelledThursdays(TOP_UP_MAX_WINDOWS * 52 - 1);
+	// protects=the 5-window ceiling, pinned to ABSOLUTE numbers (5 windows of 52
+	// = 260 dates), so changing the cap or the window size fails here instead of
+	// moving this test's fixtures along with it; fails_when=the loop is
+	// unbounded, or the cap is off by one (the 260th date missed, or a 261st
+	// found); no_claim=none beyond protects.
+	it("examines exactly 260 dates (5 windows of 52) and no more", () => {
+		expect(TOP_UP_MAX_WINDOWS).toBe(5);
 		const found = planTopUpInstants({
 			rule,
 			timezone: TZ,
-			existing: full,
+			existing: cancelledThursdays(259),
 			now: NOW,
 		});
-		// The last examined date is free, the one before it is not: one instant.
-		expect(found).toHaveLength(1);
+		// The 260th date is free and is the last one examined: one instant.
+		expect(found.map(localDate)).toEqual(["2031-05-22"]);
 		const none = planTopUpInstants({
 			rule,
 			timezone: TZ,
-			existing: cancelledThursdays(TOP_UP_MAX_WINDOWS * 52),
+			existing: cancelledThursdays(260),
 			now: NOW,
 		});
 		expect(none).toEqual([]);

@@ -16,6 +16,7 @@ import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
 import { IMMEDIATE_APPLY_TOOLS } from "#/lib/mcp-plan";
 import {
 	RANGE_BAD_DATE_MESSAGE,
+	RANGE_NO_RULE_MESSAGE,
 	RANGE_START_PAST_MESSAGE,
 } from "#/lib/meeting-range-cancel";
 import {
@@ -153,6 +154,29 @@ describe.skipIf(!hasTestDb)("cancel_meetings_in_range (#1855)", () => {
 			.where(eq(meetings.clubId, seed.clubId));
 		expect(rows).toHaveLength(out.created);
 		expect(rows.every((r) => r.status === "cancelled")).toBe(true);
+	});
+
+	// protects=the connector says the no-schedule sentence beside the plan (the
+	// app's dialog shows it too), and a club WITH a rule does not;
+	// fails_when=the sentence is missing for a club with no enabled rule, shows
+	// for one with a rule, or sits inside `plan` and changes the hash;
+	// no_claim=the sentence is text; what a caller does with it is not tested.
+	it("says the no-schedule sentence in the preview when the club has no rule", async () => {
+		const withRule = (await call(adminToken)) as Preview & {
+			noRuleMessage?: string;
+		};
+		expect(withRule.noRuleMessage).toBeUndefined();
+		await testDb
+			.delete(clubMeetingRecurrence)
+			.where(eq(clubMeetingRecurrence.clubId, seed.clubId));
+		const out = (await call(adminToken)) as Preview & {
+			noRuleMessage?: string;
+		};
+		expect(out.noRuleMessage).toBe(RANGE_NO_RULE_MESSAGE);
+		expect(out.plan.toCreate).toEqual([]);
+		expect(out.planHash).toBe(
+			rangePlanHash(seed.clubId, seed.adminUserId, out.plan as never),
+		);
 	});
 
 	// protects=a changed schedule is PLAN_STALE with the fresh plan and a usable

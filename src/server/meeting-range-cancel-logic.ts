@@ -110,6 +110,22 @@ export function validateRange(
 	if (end - start + 1 > MAX_RANGE_DAYS) throw new Error(RANGE_TOO_LONG_MESSAGE);
 }
 
+/** Today's date in the club's timezone, YYYY-MM-DD: what `validateRange`
+ *  compares the start date to, so the page's `min` is the same day the server
+ *  will accept. */
+export async function clubLocalToday(
+	conn: DbOrTx,
+	clubId: string,
+	now: Date = new Date(),
+): Promise<string> {
+	const club = await conn.query.clubs.findFirst({
+		where: eq(clubs.id, clubId),
+		columns: { timezone: true },
+	});
+	if (!club) throw new Error("Club not found.");
+	return utcToZonedWallTime(now, club.timezone).slice(0, 10);
+}
+
 const byInstantThenId = (
 	a: { scheduledAt: string; meetingId: string },
 	b: { scheduledAt: string; meetingId: string },
@@ -229,7 +245,7 @@ export function rangePlanHash(
 
 /** Thrown inside the transaction to roll it back and answer PLAN_STALE. */
 class RangeStale extends Error {
-	constructor(readonly plan: RangeCancelPlan | null) {
+	constructor() {
 		super("range plan stale");
 	}
 }
@@ -264,7 +280,7 @@ export async function applyRangeCancel(
 			await lockRecurrenceRule(tx, clubId);
 			const plan = await planRangeCancel(tx, input, now);
 			if (rangePlanHash(clubId, input.userId, plan) !== input.planHash) {
-				throw new RangeStale(plan);
+				throw new RangeStale();
 			}
 
 			const club = await tx.query.clubs.findFirst({
@@ -278,7 +294,7 @@ export async function applyRangeCancel(
 					where: eq(clubMeetingRecurrence.clubId, clubId),
 				});
 				// `toCreate` is empty without an enabled rule, so it is here.
-				if (!rule) throw new RangeStale(null);
+				if (!rule) throw new RangeStale();
 				const defs = await tx
 					.select()
 					.from(roleDefinitions)
@@ -303,7 +319,7 @@ export async function applyRangeCancel(
 						defs,
 					);
 					// ON CONFLICT: a concurrent top-up or person took the instant.
-					if (!id) throw new RangeStale(null);
+					if (!id) throw new RangeStale();
 					created += 1;
 					await logActivity(tx, {
 						clubId,
@@ -327,10 +343,16 @@ export async function applyRangeCancel(
 						actorMemberId: input.actorMemberId,
 						via: "range",
 						withinLocalDates: { start: startDate, end: endDate },
+						// A meeting moved to another date INSIDE the range between the
+						// re-plan and its lock would pass the range check and get a notice
+						// built from the planned instant: stale instead, so the officer
+						// re-reads the list. One clock for the whole apply.
+						expectedScheduledAt: new Date(m.scheduledAt),
+						now,
 					});
 				} catch (err) {
 					if (err instanceof Error && STALE_REFUSALS.has(err.message)) {
-						throw new RangeStale(null);
+						throw new RangeStale();
 					}
 					throw err;
 				}
@@ -340,7 +362,7 @@ export async function applyRangeCancel(
 			// or a rule created when there was no row to lock, shows up here.
 			const after = await planRangeCancel(tx, input, now);
 			if (after.toCreate.length > 0 || after.toCancel.length > 0) {
-				throw new RangeStale(after);
+				throw new RangeStale();
 			}
 
 			// Built from the slots as they are after the cancel: a claim that
@@ -371,8 +393,7 @@ export async function applyRangeCancel(
 		});
 	} catch (err) {
 		if (!(err instanceof RangeStale)) throw err;
-		// Rolled back. A plan computed before the rollback is already fresh, but
-		// one carried out of a half-applied transaction is not: plan again.
+		// Rolled back: plan again, so the answer is what is stored now.
 		const fresh = await planRangeCancel(db, input, now);
 		return {
 			ok: false,

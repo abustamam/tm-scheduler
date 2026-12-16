@@ -22,6 +22,7 @@ import { z } from "zod";
 import { db } from "#/db";
 import {
 	RANGE_CANCEL_TOOL,
+	RANGE_NO_RULE_MESSAGE,
 	RANGE_REFUSAL_MESSAGES,
 	RANGE_STALE_MESSAGE,
 } from "#/lib/meeting-range-cancel";
@@ -125,6 +126,8 @@ export const cancelMeetingsInRangeTool: McpToolDefinition = {
 				clubId,
 				plan,
 				planHash: rangePlanHash(clubId, user.id, plan),
+				// Beside the plan, not in it: the hash is over `plan` alone.
+				...(plan.noRule ? { noRuleMessage: RANGE_NO_RULE_MESSAGE } : {}),
 			};
 		}
 
