@@ -24,11 +24,12 @@ import { db } from "#/db";
 import { clubs, members, people, user, verification } from "#/db/schema";
 import { isClubArchived } from "#/lib/club-archive";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
+import { PICKED_SIGN_IN_MIN_GAP_SECONDS } from "#/lib/picked-sign-in-gap";
 import { safeRedirect } from "#/lib/write-proof";
 import { sendSignInEmail } from "./sign-in-request-logic";
 
 /** At most one send per member in this many seconds... */
-export const PICKED_SIGN_IN_MIN_GAP_SECONDS = 120;
+export { PICKED_SIGN_IN_MIN_GAP_SECONDS };
 /** ...and at most this many in the window below. */
 export const PICKED_SIGN_IN_MAX_PER_WINDOW = 5;
 export const PICKED_SIGN_IN_WINDOW_SECONDS = 24 * 60 * 60;

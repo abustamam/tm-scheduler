@@ -39,7 +39,7 @@ import {
  * Read INSIDE the click handler, never at module scope: this module is imported
  * by components that render during SSR, where `window` does not exist.
  */
-function currentPath(): string {
+export function currentPath(): string {
 	return `${window.location.pathname}${window.location.search}`;
 }
 

@@ -72,6 +72,7 @@ beforeEach(() => {
 	sendRoster.mockResolvedValue({ kind: "sent", masked: "a•••@example.com" });
 	sendTyped.mockResolvedValue({ ok: true });
 	assign.mockClear();
+	getTarget.mockClear();
 	sendRoster.mockClear();
 	sendTyped.mockClear();
 });
@@ -139,6 +140,83 @@ describe("OneTapSignIn", () => {
 			);
 		});
 		expect(screen.getByRole("status").textContent).toBe(CHECK_YOUR_EMAIL);
+	});
+
+	it("the daily cap is not told as 'check your email', and keeps Different email?", async () => {
+		// protects=a member past the 5-per-24h cap, whose links have expired, is told no more can go out
+		// fails_when=a multi-hour wait reads as the 2-minute 'check your email', or the escape hatch disappears
+		// no_claim=the server's cap arithmetic is picked-member-sign-in-logic's
+		sendRoster.mockResolvedValue({
+			kind: "cooldown",
+			retryAfterSeconds: 3 * 60 * 60,
+		});
+		await mount(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: /Email a sign-in link to/ }),
+			);
+		});
+		const text = screen.getByRole("status").textContent ?? "";
+		expect(text).not.toBe(CHECK_YOUR_EMAIL);
+		expect(text).toContain("most links we can send today");
+		expect(text).toContain("about 3 hours");
+		expect(
+			screen.getByRole("button", { name: "Different email?" }),
+		).toBeTruthy();
+	});
+
+	it("a new member starts clean: no sent state, typed text or dismissal carries over", async () => {
+		// protects=state belongs to one member; swapping the member never shows the last one's result
+		// fails_when=phase/typed/dismissed survive a memberId change
+		// no_claim=the in-flight race is the next test
+		const { rerender } = render(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {});
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: /Email a sign-in link to/ }),
+			);
+		});
+		expect(screen.getByRole("status").textContent).toBe(CHECK_YOUR_EMAIL);
+		await act(async () => {
+			rerender(
+				<OneTapSignIn {...props} memberId="member-2" variant="inline" />,
+			);
+		});
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(
+			screen.getByRole("button", { name: /Email a sign-in link to/ }),
+		).toBeTruthy();
+	});
+
+	it("a send still in flight for the previous member cannot update the new one", async () => {
+		// protects=a slow send for member A never marks member B as sent
+		// fails_when=the old send's result lands in the new member's state
+		// no_claim=none beyond protects
+		let settle!: (v: { kind: "sent"; masked: string }) => void;
+		sendRoster.mockReturnValueOnce(
+			new Promise((r) => {
+				settle = r;
+			}),
+		);
+		const { rerender } = render(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {});
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: /Email a sign-in link to/ }),
+			);
+		});
+		await act(async () => {
+			rerender(
+				<OneTapSignIn {...props} memberId="member-2" variant="inline" />,
+			);
+		});
+		await act(async () => {
+			settle({ kind: "sent", masked: "a•••@example.com" });
+		});
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(
+			screen.getByRole("button", { name: /Email a sign-in link to/ }),
+		).toBeTruthy();
 	});
 
 	it("a failed send shows an error and keeps the button", async () => {
@@ -218,6 +296,50 @@ describe("OneTapSignIn", () => {
 			fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
 		});
 		expect(document.body.textContent).toBe("");
+	});
+
+	it("sheet: the description is true in each state", async () => {
+		// protects=the sheet never says 'the address your club has for you' when it has none or we asked for another
+		// fails_when=the description is a fixed sentence again
+		// no_claim=the sent and capped descriptions are not asserted
+		await mount(<OneTapSignIn {...props} variant="sheet" onClose={vi.fn()} />);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"the address your club has for you",
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Different email?" }));
+		});
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"Type the address",
+		);
+		expect(screen.getByRole("dialog").textContent).not.toContain(
+			"the address your club has for you",
+		);
+		cleanup();
+		getTarget.mockResolvedValue({ kind: "no_email" });
+		await mount(<OneTapSignIn {...props} variant="sheet" onClose={vi.fn()} />);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"no email on file",
+		);
+	});
+
+	it("sheet: a signed-in session falls back to /signin instead of a dead tap", async () => {
+		// protects=a refusal for a visitor signed in to an account with no membership here still leads somewhere
+		// fails_when=the sheet renders null for a session and never calls onUnavailable
+		// no_claim=inline and card still render nothing for a signed-in visitor (first test)
+		useSession.mockReturnValue(session({ id: "u1" }));
+		const onUnavailable = vi.fn();
+		await mount(
+			<OneTapSignIn
+				{...props}
+				variant="sheet"
+				onClose={vi.fn()}
+				onUnavailable={onUnavailable}
+			/>,
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(onUnavailable).toHaveBeenCalledTimes(1);
+		expect(getTarget).not.toHaveBeenCalled();
 	});
 
 	it("sheet: renders as a dialog with the control inside, and falls back to /signin when there is nothing to offer", async () => {

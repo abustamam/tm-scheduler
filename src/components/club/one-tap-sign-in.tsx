@@ -11,12 +11,14 @@ import {
 	SheetTitle,
 } from "#/components/ui/sheet";
 import {
+	currentPath,
 	registerSignInSheetOpener,
 	type SignInIdentity,
 } from "#/components/write-error-toast";
 import { authClient } from "#/lib/auth-client";
 import { assignLocation } from "#/lib/browser-location";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
+import { PICKED_SIGN_IN_MIN_GAP_SECONDS } from "#/lib/picked-sign-in-gap";
 import { safeRedirect, signInHref } from "#/lib/write-proof";
 import {
 	getPickedMemberSignInTarget,
@@ -38,7 +40,23 @@ const SEND_FAILED = "Couldn't send the email. Try again in a moment.";
 const LINK_BUTTON =
 	"inline-flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-primary hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 outline-none sm:min-h-0";
 
-type Phase = "idle" | "sending" | "sent";
+type Phase = "idle" | "sending" | "sent" | "capped";
+
+/** The wait, in words a member can plan around: minutes under an hour, else hours. */
+function waitInWords(seconds: number): string {
+	if (seconds < 3600) {
+		const minutes = Math.max(1, Math.ceil(seconds / 60));
+		return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+	}
+	const hours = Math.round(seconds / 3600);
+	return `about ${hours} ${hours === 1 ? "hour" : "hours"}`;
+}
+
+/** Said when the 5-per-24h cap, not the 2-minute gap, stopped a send: every
+ *  earlier link may have expired (15 minutes), so "check your email" would lie. */
+export function dailyCapMessage(retryAfterSeconds: number): string {
+	return `That's the most links we can send today. Check your email for the last one, or try again in ${waitInWords(retryAfterSeconds)}.`;
+}
 type Loaded = PickedMemberTarget | "error" | null;
 
 /**
@@ -53,15 +71,18 @@ type Loaded = PickedMemberTarget | "error" | null;
  * `onClose`; `onUnavailable` is called when there is nothing to offer, so the
  * caller can fall back to the sign-in page rather than open an empty sheet.
  */
-export function OneTapSignIn({
-	clubId,
-	memberId,
-	returnTo,
-	variant,
-	lead,
-	onClose,
-	onUnavailable,
-}: {
+export function OneTapSignIn(props: OneTapSignInProps) {
+	// Keyed by club and member: a different member is a different control, so
+	// no phase, typed address, dismissal or in-flight send carries across.
+	return (
+		<OneTapSignInInner
+			key={`${props.clubId}:${props.memberId ?? ""}`}
+			{...props}
+		/>
+	);
+}
+
+interface OneTapSignInProps {
 	clubId: string;
 	memberId: string | null;
 	returnTo: string;
@@ -69,7 +90,17 @@ export function OneTapSignIn({
 	lead?: string;
 	onClose?: () => void;
 	onUnavailable?: () => void;
-}) {
+}
+
+function OneTapSignInInner({
+	clubId,
+	memberId,
+	returnTo,
+	variant,
+	lead,
+	onClose,
+	onUnavailable,
+}: OneTapSignInProps) {
 	const session = authClient.useSession();
 	const signedIn = Boolean(session.data?.user);
 	const sessionSettled = !session.isPending;
@@ -79,6 +110,7 @@ export function OneTapSignIn({
 	const [typing, setTyping] = useState(false);
 	const [typed, setTyped] = useState("");
 	const [dismissed, setDismissed] = useState(false);
+	const [capWait, setCapWait] = useState(0);
 
 	const wanted = Boolean(memberId) && sessionSettled && !signedIn;
 
@@ -94,8 +126,11 @@ export function OneTapSignIn({
 		};
 	}, [wanted, clubId, memberId]);
 
+	// A sheet opened for a refusal must lead somewhere: a signed-in account with
+	// no membership here is refused too, and has nothing to offer.
 	const nothingToOffer =
-		wanted && (loaded === "error" || loaded?.kind === "ineligible");
+		(wanted && (loaded === "error" || loaded?.kind === "ineligible")) ||
+		(variant === "sheet" && sessionSettled && signedIn);
 	useEffect(() => {
 		if (nothingToOffer) onUnavailable?.();
 	}, [nothingToOffer, onUnavailable]);
@@ -113,7 +148,16 @@ export function OneTapSignIn({
 			const result = await sendPickedMemberSignIn({
 				data: { clubId, memberId: memberId as string, returnTo: target },
 			});
-			if (result.kind === "sent" || result.kind === "cooldown") {
+			if (result.kind === "cooldown") {
+				if (result.retryAfterSeconds > PICKED_SIGN_IN_MIN_GAP_SECONDS) {
+					setCapWait(result.retryAfterSeconds);
+					setPhase("capped");
+					return;
+				}
+				setPhase("sent");
+				return;
+			}
+			if (result.kind === "sent") {
 				setPhase("sent");
 				return;
 			}
@@ -160,6 +204,18 @@ export function OneTapSignIn({
 	}
 
 	const showForm = typing || loaded.kind === "no_email";
+	const sendVariant = variant === "card" ? "outline" : "default";
+
+	const description =
+		phase === "sent"
+			? "Open the link in your email to sign in."
+			: phase === "capped"
+				? "Sign-in links are limited to a few a day."
+				: showForm
+					? loaded.kind === "no_email"
+						? "Your club has no email on file for you. Type yours and we'll email a link."
+						: "Type the address to email a sign-in link to."
+					: "We email a link to the address your club has for you.";
 
 	const body = (
 		<div className="space-y-3">
@@ -170,6 +226,25 @@ export function OneTapSignIn({
 				<output className="block text-sm font-semibold text-foreground">
 					{CHECK_YOUR_EMAIL}
 				</output>
+			) : phase === "capped" ? (
+				<div className="space-y-1">
+					<output className="block text-sm font-semibold text-foreground">
+						{dailyCapMessage(capWait)}
+					</output>
+					<div>
+						<button
+							type="button"
+							className={LINK_BUTTON}
+							onClick={() => {
+								setTyping(true);
+								setPhase("idle");
+							}}
+						>
+							<PencilLine aria-hidden className="size-4 shrink-0" />
+							Different email?
+						</button>
+					</div>
+				</div>
 			) : showForm ? (
 				<form onSubmit={sendToTyped} className="space-y-2">
 					<Label htmlFor={`one-tap-email-${variant}`}>Your email address</Label>
@@ -178,13 +253,14 @@ export function OneTapSignIn({
 						type="email"
 						name="email"
 						autoComplete="email"
-						className="h-11"
+						className="h-11 sm:h-9"
 						value={typed}
 						onChange={(e) => setTyped(e.target.value)}
 					/>
 					<Button
 						type="submit"
-						className="min-h-11 w-full sm:w-auto"
+						variant={sendVariant}
+						className="min-h-11 w-full sm:min-h-0 sm:w-auto"
 						disabled={phase === "sending" || typed.trim() === ""}
 					>
 						Email me a sign-in link
@@ -194,7 +270,8 @@ export function OneTapSignIn({
 				<div className="space-y-1">
 					<Button
 						type="button"
-						className="h-auto min-h-11 w-full whitespace-normal py-2 sm:w-auto"
+						variant={sendVariant}
+						className="h-auto min-h-11 w-full whitespace-normal py-2 sm:min-h-0 sm:w-auto"
 						disabled={phase === "sending"}
 						onClick={() => void sendToRoster()}
 					>
@@ -232,9 +309,7 @@ export function OneTapSignIn({
 				<SheetContent side="bottom" className="gap-3 p-4">
 					<SheetHeader className="p-0">
 						<SheetTitle>Sign in</SheetTitle>
-						<SheetDescription>
-							We email a link to the address your club has for you.
-						</SheetDescription>
+						<SheetDescription>{description}</SheetDescription>
 					</SheetHeader>
 					{body}
 				</SheetContent>
@@ -251,7 +326,7 @@ export function OneTapSignIn({
 				<button
 					type="button"
 					aria-label="Dismiss"
-					className="absolute top-1 right-1 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+					className="absolute top-1 right-1 inline-flex size-11 sm:size-8 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
 					onClick={() => setDismissed(true)}
 				>
 					<X aria-hidden className="size-4" />
@@ -284,7 +359,7 @@ export function SignInSheetHost() {
 			registerSignInSheetOpener((identity) =>
 				setOpen({
 					identity,
-					returnTo: `${window.location.pathname}${window.location.search}`,
+					returnTo: currentPath(),
 				}),
 			),
 		[],
