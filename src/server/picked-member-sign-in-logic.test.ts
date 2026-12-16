@@ -15,6 +15,7 @@ const {
 	classifyPickedMember,
 	maskEmail,
 	pickedSignInIdentifier,
+	pickedSignInWait,
 	pickedSignInWaitMs,
 } = await import("./picked-member-sign-in-logic");
 
@@ -73,6 +74,51 @@ describe("pickedSignInWaitMs (the cap's window arithmetic)", () => {
 		expect(pickedSignInWaitMs(spaced, now)).toBe(19 * 60 * 60 * 1000);
 		// Four is still under the cap.
 		expect(pickedSignInWaitMs(spaced.slice(1), now)).toBe(0);
+	});
+});
+
+describe("pickedSignInWait (why a send is refused)", () => {
+	const now = new Date("2026-12-15T12:00:00Z");
+	const windowMs = PICKED_SIGN_IN_WINDOW_SECONDS * 1000;
+	const minute = 60_000;
+	/** The expiry of a slot taken `agoMs` before `now`. */
+	const slotTaken = (agoMs: number) =>
+		new Date(now.getTime() - agoMs + windowMs);
+	/** Five sends at minutes 0, 3, 6, 9, 12 of a window that began `startAgoMs` ago. */
+	const fiveEarly = (startAgoMs: number) =>
+		[0, 3, 6, 9, 12].map((m) => slotTaken(startAgoMs - m * minute));
+
+	it("says daily_cap, with a wait of two minutes or less, in the window's last two minutes", () => {
+		// protects=a short wait that IS the daily cap is not mistaken for the two-minute gap
+		// fails_when=the reason is inferred from the length of the wait, or reads recent here
+		// no_claim=says nothing about the client's copy
+		const r = pickedSignInWait(fiveEarly(23 * 60 * minute + 59 * minute), now);
+		expect(r.reason).toBe("daily_cap");
+		expect(r.waitMs).toBeGreaterThan(0);
+		expect(r.waitMs).toBeLessThanOrEqual(120_000);
+	});
+
+	it("says recent when the newest send is under two minutes ago, also when the window is full", () => {
+		// protects=a link that really just went out reads as 'check your email', even at the cap
+		// fails_when=a full window hides a fresh send behind daily_cap
+		// no_claim=none beyond protects
+		expect(pickedSignInWait([slotTaken(30_000)], now).reason).toBe("recent");
+		const full = [4, 3, 2, 1].map((h) => slotTaken(h * 60 * minute));
+		full.push(slotTaken(30_000));
+		const r = pickedSignInWait(full, now);
+		expect(r.reason).toBe("recent");
+		expect(r.waitMs).toBeGreaterThan(120_000);
+	});
+
+	it("says daily_cap for a full window whose newest send is older than the gap", () => {
+		// protects=the ordinary daily cap is still daily_cap
+		// fails_when=the default reason is recent
+		// no_claim=none beyond protects
+		const spaced = Array.from(
+			{ length: PICKED_SIGN_IN_MAX_PER_WINDOW },
+			(_, i) => slotTaken((i + 1) * 60 * 60 * 1000),
+		);
+		expect(pickedSignInWait(spaced, now).reason).toBe("daily_cap");
 	});
 });
 

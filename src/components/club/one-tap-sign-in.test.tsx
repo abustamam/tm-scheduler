@@ -132,7 +132,11 @@ describe("OneTapSignIn", () => {
 		// protects=a capped member is told to check email, not shown an error
 		// fails_when=cooldown shows an error or a code field
 		// no_claim=none beyond protects
-		sendRoster.mockResolvedValue({ kind: "cooldown", retryAfterSeconds: 90 });
+		sendRoster.mockResolvedValue({
+			kind: "cooldown",
+			retryAfterSeconds: 90,
+			reason: "recent",
+		});
 		await mount(<OneTapSignIn {...props} variant="inline" />);
 		await act(async () => {
 			fireEvent.click(
@@ -149,6 +153,7 @@ describe("OneTapSignIn", () => {
 		sendRoster.mockResolvedValue({
 			kind: "cooldown",
 			retryAfterSeconds: 3 * 60 * 60,
+			reason: "daily_cap",
 		});
 		await mount(<OneTapSignIn {...props} variant="inline" />);
 		await act(async () => {
@@ -163,6 +168,48 @@ describe("OneTapSignIn", () => {
 		expect(
 			screen.getByRole("button", { name: "Different email?" }),
 		).toBeTruthy();
+	});
+
+	it("a daily cap with a short wait still shows the capped message, keyed on the reason and not the wait", async () => {
+		// protects=a request in the window's last two minutes (wait <= 120s) is not told 'check your email'
+		// fails_when=the control decides cap vs gap from the length of the wait
+		// no_claim=the server's reason arithmetic is picked-member-sign-in-logic's
+		sendRoster.mockResolvedValue({
+			kind: "cooldown",
+			retryAfterSeconds: 60,
+			reason: "daily_cap",
+		});
+		await mount(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: /Email a sign-in link to/ }),
+			);
+		});
+		const text = screen.getByRole("status").textContent ?? "";
+		expect(text).not.toBe(CHECK_YOUR_EMAIL);
+		expect(text).toContain("most links we can send today");
+		expect(text).toContain("about 1 minute");
+		expect(
+			screen.getByRole("button", { name: "Different email?" }),
+		).toBeTruthy();
+	});
+
+	it("a recent send with a full window keeps 'check your email'", async () => {
+		// protects=a link that just went out is still good, even when the window is also full
+		// fails_when=a long wait with reason recent reads as the daily cap
+		// no_claim=none beyond protects
+		sendRoster.mockResolvedValue({
+			kind: "cooldown",
+			retryAfterSeconds: 3 * 60 * 60,
+			reason: "recent",
+		});
+		await mount(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: /Email a sign-in link to/ }),
+			);
+		});
+		expect(screen.getByRole("status").textContent).toBe(CHECK_YOUR_EMAIL);
 	});
 
 	it("a new member starts clean: no sent state, typed text or dismissal carries over", async () => {
@@ -332,6 +379,26 @@ describe("OneTapSignIn", () => {
 		await mount(
 			<OneTapSignIn
 				{...props}
+				variant="sheet"
+				onClose={vi.fn()}
+				onUnavailable={onUnavailable}
+			/>,
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(onUnavailable).toHaveBeenCalledTimes(1);
+		expect(getTarget).not.toHaveBeenCalled();
+	});
+
+	it("sheet: no picked member falls back to /signin instead of rendering nothing", async () => {
+		// protects=a refusal with no member to email still leads somewhere
+		// fails_when=the sheet renders null for a missing member and never calls onUnavailable
+		// no_claim=inline and card still render nothing for a missing member (first tests)
+		useSession.mockReturnValue(session(null));
+		const onUnavailable = vi.fn();
+		await mount(
+			<OneTapSignIn
+				{...props}
+				memberId={null}
 				variant="sheet"
 				onClose={vi.fn()}
 				onUnavailable={onUnavailable}

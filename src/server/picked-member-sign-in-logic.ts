@@ -24,12 +24,11 @@ import { db } from "#/db";
 import { clubs, members, people, user, verification } from "#/db/schema";
 import { isClubArchived } from "#/lib/club-archive";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
-import { PICKED_SIGN_IN_MIN_GAP_SECONDS } from "#/lib/picked-sign-in-gap";
 import { safeRedirect } from "#/lib/write-proof";
 import { sendSignInEmail } from "./sign-in-request-logic";
 
 /** At most one send per member in this many seconds... */
-export { PICKED_SIGN_IN_MIN_GAP_SECONDS };
+export const PICKED_SIGN_IN_MIN_GAP_SECONDS = 120;
 /** ...and at most this many in the window below. */
 export const PICKED_SIGN_IN_MAX_PER_WINDOW = 5;
 export const PICKED_SIGN_IN_WINDOW_SECONDS = 24 * 60 * 60;
@@ -46,9 +45,14 @@ export type PickedMemberTarget =
 	| { kind: "no_email" }
 	| { kind: "ineligible" };
 
+/** Why a send was refused. `recent`: a link went out under the minimum gap
+ *  ago (even if the window is also full, that link is still good). `daily_cap`:
+ *  the window is full and the newest send is older than the gap. */
+export type CooldownReason = "recent" | "daily_cap";
+
 export type PickedMemberSignInResult =
 	| { kind: "sent"; masked: string }
-	| { kind: "cooldown"; retryAfterSeconds: number }
+	| { kind: "cooldown"; retryAfterSeconds: number; reason: CooldownReason }
 	| { kind: "no_email" }
 	| { kind: "ineligible" }
 	/** The mail did not go out (limiter, provider). The slot is released. */
@@ -154,33 +158,44 @@ export function pickedSignInIdentifier(
 }
 
 /**
- * How long until a send is allowed, in ms (0 = now), given the expiry of each
- * live slot row (ascending). A row's send time is its expiry minus the window.
- * Two rules, the longer wait wins: the newest send is under the minimum gap
- * ago, or the window already holds the maximum (the oldest row frees a place).
+ * How long until a send is allowed, in ms (0 = now), and why, given the expiry
+ * of each live slot row (ascending). A row's send time is its expiry minus the
+ * window. Two rules, the longer wait wins: the newest send is under the minimum
+ * gap ago, or the window already holds the maximum (the oldest row frees a
+ * place). The reason is `recent` whenever the newest send is under the gap ago,
+ * even if the window is also full; otherwise `daily_cap`.
  */
-export function pickedSignInWaitMs(expiries: Date[], now: Date): number {
+export function pickedSignInWait(
+	expiries: Date[],
+	now: Date,
+): { waitMs: number; reason: CooldownReason } {
 	const windowMs = PICKED_SIGN_IN_WINDOW_SECONDS * 1000;
 	const sorted = [...expiries].sort((a, b) => a.getTime() - b.getTime());
 	let waitMs = 0;
+	let reason: CooldownReason = "daily_cap";
 	const newest = sorted[sorted.length - 1];
 	if (newest) {
 		const sentAt = newest.getTime() - windowMs;
-		waitMs = Math.max(
-			waitMs,
-			sentAt + PICKED_SIGN_IN_MIN_GAP_SECONDS * 1000 - now.getTime(),
-		);
+		const gapMs =
+			sentAt + PICKED_SIGN_IN_MIN_GAP_SECONDS * 1000 - now.getTime();
+		waitMs = Math.max(waitMs, gapMs);
+		if (gapMs > 0) reason = "recent";
 	}
 	const oldest = sorted[0];
 	if (oldest && sorted.length >= PICKED_SIGN_IN_MAX_PER_WINDOW) {
 		waitMs = Math.max(waitMs, oldest.getTime() - now.getTime());
 	}
-	return waitMs;
+	return { waitMs, reason };
+}
+
+/** The wait alone, in ms (0 = now). See `pickedSignInWait`. */
+export function pickedSignInWaitMs(expiries: Date[], now: Date): number {
+	return pickedSignInWait(expiries, now).waitMs;
 }
 
 export type SlotResult =
 	| { ok: true; rowId: string }
-	| { ok: false; retryAfterSeconds: number };
+	| { ok: false; retryAfterSeconds: number; reason: CooldownReason };
 
 /**
  * Take one send slot for this member, or say how long until one frees.
@@ -223,7 +238,7 @@ export async function takePickedSignInSlot(
 			)
 			.orderBy(asc(verification.expiresAt));
 		const windowMs = PICKED_SIGN_IN_WINDOW_SECONDS * 1000;
-		const waitMs = pickedSignInWaitMs(
+		const { waitMs, reason } = pickedSignInWait(
 			live.map((r) => r.expiresAt),
 			now,
 		);
@@ -231,6 +246,7 @@ export async function takePickedSignInSlot(
 			return {
 				ok: false,
 				retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)),
+				reason,
 			};
 		}
 		const rowId = randomUUID();
@@ -279,7 +295,11 @@ export async function requestPickedMemberSignIn(
 	}
 	const slot = await takePickedSignInSlot(input.memberId, secret, now);
 	if (!slot.ok) {
-		return { kind: "cooldown", retryAfterSeconds: slot.retryAfterSeconds };
+		return {
+			kind: "cooldown",
+			retryAfterSeconds: slot.retryAfterSeconds,
+			reason: slot.reason,
+		};
 	}
 	let result: Awaited<ReturnType<typeof sendSignInEmail>>;
 	try {

@@ -18,7 +18,6 @@ import {
 import { authClient } from "#/lib/auth-client";
 import { assignLocation } from "#/lib/browser-location";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
-import { PICKED_SIGN_IN_MIN_GAP_SECONDS } from "#/lib/picked-sign-in-gap";
 import { safeRedirect, signInHref } from "#/lib/write-proof";
 import {
 	getPickedMemberSignInTarget,
@@ -130,7 +129,7 @@ function OneTapSignInInner({
 	// no membership here is refused too, and has nothing to offer.
 	const nothingToOffer =
 		(wanted && (loaded === "error" || loaded?.kind === "ineligible")) ||
-		(variant === "sheet" && sessionSettled && signedIn);
+		(variant === "sheet" && sessionSettled && (signedIn || !memberId));
 	useEffect(() => {
 		if (nothingToOffer) onUnavailable?.();
 	}, [nothingToOffer, onUnavailable]);
@@ -149,7 +148,7 @@ function OneTapSignInInner({
 				data: { clubId, memberId: memberId as string, returnTo: target },
 			});
 			if (result.kind === "cooldown") {
-				if (result.retryAfterSeconds > PICKED_SIGN_IN_MIN_GAP_SECONDS) {
+				if (result.reason === "daily_cap") {
 					setCapWait(result.retryAfterSeconds);
 					setPhase("capped");
 					return;

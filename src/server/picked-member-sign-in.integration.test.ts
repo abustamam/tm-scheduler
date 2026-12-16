@@ -199,7 +199,11 @@ describe.skipIf(!hasTestDb)("requestPickedMemberSignIn (#1862)", () => {
 		});
 
 		const soon = await ask(s, s.memberId, new Date(T0.getTime() + 30_000));
-		expect(soon).toEqual({ kind: "cooldown", retryAfterSeconds: 90 });
+		expect(soon).toEqual({
+			kind: "cooldown",
+			retryAfterSeconds: 90,
+			reason: "recent",
+		});
 		expect(send).toHaveBeenCalledTimes(1);
 
 		// Four more, each past the gap: five in all.
@@ -213,6 +217,7 @@ describe.skipIf(!hasTestDb)("requestPickedMemberSignIn (#1862)", () => {
 		const sixth = await ask(s, s.memberId, minutes(15));
 		expect(sixth.kind).toBe("cooldown");
 		if (sixth.kind === "cooldown") {
+			expect(sixth.reason).toBe("daily_cap");
 			// The first slot frees 24h after T0: 23h45m from here.
 			expect(sixth.retryAfterSeconds).toBe(23 * 3600 + 45 * 60);
 		}
@@ -223,6 +228,29 @@ describe.skipIf(!hasTestDb)("requestPickedMemberSignIn (#1862)", () => {
 			ask(s, s.memberId, new Date(T0.getTime() + 24 * 3600_000 + 1000)),
 		).resolves.toMatchObject({ kind: "sent" });
 		expect(send).toHaveBeenCalledTimes(6);
+	});
+
+	it("AC3: in the window's last two minutes the cap says daily_cap, and a send under two minutes ago says recent even when the window is full", async () => {
+		// protects=the reason is the server's, not inferred from the wait: a short wait that is the daily cap is not 'one just went out'
+		// fails_when=the reason is derived from the wait length, or a full window hides a fresh send
+		// no_claim=uses injected clock values; the real clock is not waited on
+		const s = await seed();
+		for (const m of [0, 3, 6, 9, 12]) {
+			await expect(ask(s, s.memberId, minutes(m))).resolves.toMatchObject({
+				kind: "sent",
+			});
+		}
+		// 23h59m after the first send: the first slot frees in one minute.
+		const late = await ask(s, s.memberId, minutes(23 * 60 + 59));
+		expect(late).toMatchObject({ kind: "cooldown", reason: "daily_cap" });
+		if (late.kind === "cooldown") {
+			expect(late.retryAfterSeconds).toBeGreaterThan(0);
+			expect(late.retryAfterSeconds).toBeLessThanOrEqual(120);
+		}
+		// Within two minutes of the newest send (minute 12), window full: recent.
+		const fresh = await ask(s, s.memberId, minutes(13));
+		expect(fresh).toMatchObject({ kind: "cooldown", reason: "recent" });
+		expect(send).toHaveBeenCalledTimes(5);
 	});
 
 	it("AC3: the same member id in another letter case shares the one cap", async () => {
@@ -240,7 +268,11 @@ describe.skipIf(!hasTestDb)("requestPickedMemberSignIn (#1862)", () => {
 
 		await expect(
 			ask(s, memberId.toUpperCase(), new Date(T0.getTime() + 30_000)),
-		).resolves.toEqual({ kind: "cooldown", retryAfterSeconds: 90 });
+		).resolves.toEqual({
+			kind: "cooldown",
+			retryAfterSeconds: 90,
+			reason: "recent",
+		});
 		expect(send).toHaveBeenCalledTimes(1);
 	});
 
