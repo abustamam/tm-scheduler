@@ -1814,3 +1814,121 @@ describe("the awards slide's drum-roll reveal (#1654)", () => {
 		expect(text()).toContain("And the winners are");
 	});
 });
+
+describe("the slideshow keeps the screen awake (#1877)", () => {
+	function stubWakeLock(requestImpl?: () => Promise<unknown>) {
+		const release = vi.fn(async () => {});
+		const request = vi.fn(requestImpl ?? (async () => ({ release })));
+		vi.stubGlobal("navigator", { ...navigator, wakeLock: { request } });
+		return { request, release };
+	}
+
+	function setVisibility(state: "visible" | "hidden") {
+		Object.defineProperty(document, "visibilityState", {
+			configurable: true,
+			get: () => state,
+		});
+		document.dispatchEvent(new Event("visibilitychange"));
+	}
+
+	/** One QueryClient across rerenders, so a deck swap is a rerender and not a remount. */
+	function mount() {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const tree = (d: Slide[]) => (
+			<QueryClientProvider client={qc}>
+				<MeetingPresent deck={d} clubName={CLUB_NAME} meetingId={MEETING_ID} />
+			</QueryClientProvider>
+		);
+		const view = render(tree(deck));
+		return { ...view, rebuild: (d: Slide[]) => view.rerender(tree(d)) };
+	}
+
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(document, "visibilityState");
+	});
+
+	// protects=opening the slideshow takes one screen lock with no input; fails_when=MeetingPresent stops calling useWakeLock(true); no_claim=a real screen stays on (jsdom has no wake lock)
+	it("requests one screen lock on open, with no key press or click", async () => {
+		const { request } = stubWakeLock();
+		mount();
+		await act(async () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(request).toHaveBeenCalledWith("screen");
+	});
+
+	// protects=slide changes, the overview and a live deck rebuild never re-take or drop the lock; fails_when=the hook's argument depends on the slide or the overview; no_claim=visibility returns (next test)
+	it("makes no further request or release on navigation, overview or deck rebuild", async () => {
+		const { request, release } = stubWakeLock();
+		const view = mount();
+		await act(async () => {});
+		expect(screen.getByText("1 / 4")).toBeTruthy();
+		clickNext();
+		press("ArrowRight");
+		expect(screen.getByText("3 / 4")).toBeTruthy();
+		press("o");
+		await act(async () => {});
+		expect(overview()).not.toBeNull();
+		press("Escape");
+		expect(overview()).toBeNull();
+		view.rebuild(longDeck);
+		await act(async () => {});
+		expect(screen.getByText("3 / 10")).toBeTruthy();
+		clickNext();
+		await act(async () => {});
+		expect(screen.getByText("4 / 10")).toBeTruthy();
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(release).not.toHaveBeenCalled();
+	});
+
+	// protects=the lock is taken again on return to a visible page; fails_when=the visibilitychange listener is dropped; no_claim=the browser actually dropped the lock while hidden
+	it("requests again when the page becomes visible after being hidden", async () => {
+		const { request } = stubWakeLock();
+		mount();
+		await act(async () => {});
+		await act(async () => setVisibility("hidden"));
+		expect(request).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("visible"));
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	// protects=closing the slideshow releases the lock and stops listening; fails_when=cleanup skips release or leaves the listener; no_claim=release timing in a real browser
+	it("releases on unmount and requests nothing on a later visible event", async () => {
+		const { request, release } = stubWakeLock();
+		const view = mount();
+		await act(async () => {});
+		expect(release).not.toHaveBeenCalled();
+		view.unmount();
+		await act(async () => {});
+		expect(release).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("visible"));
+		expect(request).toHaveBeenCalledTimes(1);
+	});
+
+	// protects=no wakeLock API, or a refused request, leaves the slideshow working and silent; fails_when=the missing API or a rejection throws or logs an error; no_claim=which browsers support the API
+	it("still renders and navigates with no API or a rejecting request", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.stubGlobal("navigator", { ...navigator, wakeLock: undefined });
+		const none = mount();
+		await act(async () => {});
+		expect(screen.getByText("1 / 4")).toBeTruthy();
+		clickNext();
+		expect(screen.getByText("2 / 4")).toBeTruthy();
+		none.unmount();
+		const { request } = stubWakeLock(async () => {
+			throw new Error("NotAllowedError");
+		});
+		mount();
+		await act(async () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("1 / 4")).toBeTruthy();
+		clickNext();
+		await act(async () => {});
+		expect(screen.getByText("2 / 4")).toBeTruthy();
+		expect(errors).not.toHaveBeenCalled();
+		errors.mockRestore();
+	});
+});
