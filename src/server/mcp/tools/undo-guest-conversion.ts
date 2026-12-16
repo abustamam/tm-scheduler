@@ -24,12 +24,16 @@
  */
 import { z } from "zod";
 import { planHash } from "#/lib/mcp-plan";
+import { localDateKey } from "#/lib/meeting-url";
 import {
 	applyUndoGuestConversion,
 	previewUndoGuestConversion,
 	type UndoOutcome,
 	type UndoPreviewSlot,
+	UndoRefusal,
+	undoRefusalCode,
 } from "#/server/guest-pipeline-logic";
+import { RECORD_CHANGED_MESSAGE } from "#/server/guests-logic";
 import { authorizeToken } from "../authz-logic";
 import { McpError } from "../errors";
 import type { McpToolDefinition } from "../tool";
@@ -64,9 +68,11 @@ const slotLine = (s: UndoPreviewSlot): SlotLine => ({
 	roleName: s.roleName,
 });
 
-const roleList = (slots: UndoPreviewSlot[]) =>
+/** "Speaker on 2026-12-16": the meeting's day in the CLUB's timezone, so an
+ *  evening meeting is not read as the next day in UTC. */
+const roleList = (slots: UndoPreviewSlot[], timezone: string) =>
 	slots
-		.map((s) => `${s.roleName} on ${s.scheduledAt.toISOString().slice(0, 10)}`)
+		.map((s) => `${s.roleName} on ${localDateKey(s.scheduledAt, timezone)}`)
 		.join("; ");
 
 /** Thrown from the writer's `beforeWrite`: the plan under the lock is not the approved one. */
@@ -85,6 +91,12 @@ interface Plan {
 	slotsReturned: SlotLine[];
 	/** Roles that stay with the member (changed since the conversion). */
 	slotsLeftWithMember: SlotLine[];
+	/** Upcoming roles a restore to inactive/former empties. */
+	slotsReleased: SlotLine[];
+	/** Attendance-plan answers a restore to `former` deletes. */
+	planRowsDeleted: number;
+	/** Which speeches go back; the hash covers the ids, not just the count. */
+	speechIds: string[];
 	statusLeftAs: string | null;
 	willSay: string[];
 	blocking: { code: string; message: string }[];
@@ -123,6 +135,7 @@ export const undoGuestConversionTool: McpToolDefinition = {
 		const args = z.object(inputSchema).parse(input);
 		const { club, user } = await authorizeToken(ctx, args.clubId);
 		const guestId = args.guestId.toLowerCase();
+		const tz = club.timezone;
 
 		const buildPlan = async (
 			tx?: Parameters<typeof previewUndoGuestConversion>[1],
@@ -138,6 +151,9 @@ export const undoGuestConversionTool: McpToolDefinition = {
 					outcome: null,
 					slotsReturned: [],
 					slotsLeftWithMember: [],
+					slotsReleased: [],
+					planRowsDeleted: 0,
+					speechIds: [],
 					statusLeftAs: null,
 					willSay: [],
 					blocking: [{ code: pv.code, message: pv.message }],
@@ -157,10 +173,13 @@ export const undoGuestConversionTool: McpToolDefinition = {
 						`${pv.statusLeftAs ? ` (status: ${pv.statusLeftAs})` : ""}, with the roles it holds.`,
 				);
 			} else {
+				const restores = pv.statusRestoredTo || pv.clubRoleRestoredTo;
 				willSay.push(
-					`${who} stays a member: the conversion used an existing membership, so it is not removed; only the guest is detached.`,
+					pv.statusRestoredTo
+						? `${who}'s membership is not removed, but it goes back to ${pv.statusRestoredTo}: the conversion woke them, and the undo puts the lapse back.`
+						: `${who}'s membership stays: the conversion used an existing membership, so it is not removed; only the guest is detached.`,
 				);
-				if (pv.statusRestoredTo || pv.clubRoleRestoredTo) {
+				if (restores) {
 					willSay.push(
 						`The conversion changed ${who}'s ${[
 							pv.statusRestoredTo
@@ -180,24 +199,39 @@ export const undoGuestConversionTool: McpToolDefinition = {
 								? "they are no longer active"
 								: pv.leftBecause === "other_guest"
 									? "another guest has since been attached to them"
-									: "an admin changed them since"
+									: "an admin has changed their status, role or end date since, or another membership was merged into theirs"
 						}.`,
 					);
 				}
 				if (pv.carriedVotes > 0 || pv.carriedDisqualifications > 0) {
 					willSay.push(
-						`Open ballot rows go with the guest: ${pv.carriedVotes} vote${pv.carriedVotes === 1 ? "" : "s"} and ${pv.carriedDisqualifications} candidate disqualification${pv.carriedDisqualifications === 1 ? "" : "s"}.`,
+						`Award-ballot rows for the roles that go back, open or already decided, go with the guest: ${pv.carriedVotes} vote${pv.carriedVotes === 1 ? "" : "s"} and ${pv.carriedDisqualifications} candidate disqualification${pv.carriedDisqualifications === 1 ? "" : "s"}.`,
 					);
 				}
 			}
 			willSay.push(
 				pv.slotsReturned.length === 0
 					? "No role goes back to the guest."
-					: `${pv.slotsReturned.length} role${pv.slotsReturned.length === 1 ? "" : "s"} go${pv.slotsReturned.length === 1 ? "es" : ""} back to the guest: ${roleList(pv.slotsReturned)}.`,
+					: `${pv.slotsReturned.length} role${pv.slotsReturned.length === 1 ? "" : "s"} go${pv.slotsReturned.length === 1 ? "es" : ""} back to the guest: ${roleList(pv.slotsReturned, tz)}.`,
 			);
 			if (pv.slotsLeftWithMember.length > 0) {
 				willSay.push(
-					`${pv.slotsLeftWithMember.length} role${pv.slotsLeftWithMember.length === 1 ? "" : "s"} the conversion moved ${pv.slotsLeftWithMember.length === 1 ? "was" : "were"} changed since and stay${pv.slotsLeftWithMember.length === 1 ? "s" : ""} with ${who}: ${roleList(pv.slotsLeftWithMember)}.`,
+					`${pv.slotsLeftWithMember.length} role${pv.slotsLeftWithMember.length === 1 ? "" : "s"} the conversion moved ${pv.slotsLeftWithMember.length === 1 ? "was" : "were"} changed since and stay${pv.slotsLeftWithMember.length === 1 ? "s" : ""} with ${who}: ${roleList(pv.slotsLeftWithMember, tz)}.`,
+				);
+			}
+			if (pv.slotsReleased.length > 0) {
+				willSay.push(
+					`Putting ${who} back to ${pv.statusRestoredTo ?? "their prior status"} also EMPTIES the ${pv.slotsReleased.length} upcoming role${pv.slotsReleased.length === 1 ? "" : "s"} they hold now (each role opens and any speech linked to it is unlinked): ${roleList(pv.slotsReleased, tz)}.`,
+				);
+			}
+			if (pv.planRowsDeleted > 0) {
+				willSay.push(
+					`Going back to former also deletes ${pv.planRowsDeleted} of ${who}'s attendance-plan answer${pv.planRowsDeleted === 1 ? "" : "s"}.`,
+				);
+			}
+			if (pv.speechIds.length > 0) {
+				willSay.push(
+					`${pv.speechIds.length} speech${pv.speechIds.length === 1 ? "" : "es"} the conversion re-owned go${pv.speechIds.length === 1 ? "es" : ""} back to the guest.`,
 				);
 			}
 			return {
@@ -206,6 +240,9 @@ export const undoGuestConversionTool: McpToolDefinition = {
 				outcome: pv.outcome,
 				slotsReturned: pv.slotsReturned.map(slotLine),
 				slotsLeftWithMember: pv.slotsLeftWithMember.map(slotLine),
+				slotsReleased: pv.slotsReleased.map(slotLine),
+				planRowsDeleted: pv.planRowsDeleted,
+				speechIds: pv.speechIds,
 				statusLeftAs: pv.statusLeftAs ?? null,
 				willSay,
 				blocking: [],
@@ -240,23 +277,28 @@ export const undoGuestConversionTool: McpToolDefinition = {
 		}
 
 		try {
-			const r = await applyUndoGuestConversion({
-				clubId: club.clubId,
-				guestId,
-				actorMemberId: club.membershipId,
-				// Under the writer's locks: the plan as it is NOW must be the plan
-				// the officer approved.
-				beforeWrite: async (tx) => {
-					const fresh = await buildPlan(tx);
-					if (hashOf(fresh) !== args.planHash) throw new StalePlan(fresh);
+			let moved = 0;
+			const r = await applyUndoGuestConversion(
+				{
+					clubId: club.clubId,
+					guestId,
+					actorMemberId: club.membershipId,
+					// Under the writer's locks: the plan as it is NOW must be the plan
+					// the officer approved.
+					beforeWrite: async (tx) => {
+						const fresh = await buildPlan(tx);
+						if (hashOf(fresh) !== args.planHash) throw new StalePlan(fresh);
+					},
 				},
-			});
+				// What the UPDATE actually moved, not every recorded slot.
+				{ report: (run) => (moved = run.movedSlotIds.length) },
+			);
 			return {
 				applied: true,
 				clubId: club.clubId,
 				outcome: plan.outcome,
 				membershipDeleted: r.membershipDeleted,
-				movedSlotCount: r.slotIds.length,
+				movedSlotCount: moved,
 				plan: withClub(plan),
 				note: "GavelUp tells no one.",
 			};
@@ -265,6 +307,22 @@ export const undoGuestConversionTool: McpToolDefinition = {
 				throw new McpError("PLAN_STALE", PLAN_STALE_MESSAGE, {
 					plan: withClub(e.plan),
 					planHash: hashOf(e.plan),
+				});
+			}
+			if (e instanceof UndoRefusal) {
+				if (e.message === RECORD_CHANGED_MESSAGE) {
+					// The guest's pointer moved between the writer's peek and its
+					// lock: plan again, outside the aborted transaction.
+					const fresh = await buildPlan();
+					throw new McpError("PLAN_STALE", PLAN_STALE_MESSAGE, {
+						plan: withClub(fresh),
+						planHash: hashOf(fresh),
+					});
+				}
+				// Lost a race to a refusal the writer makes before `beforeWrite`
+				// (converted away, merged, guest gone): nothing was written.
+				throw new McpError("BLOCKED", e.message, {
+					blocking: [{ code: undoRefusalCode(e.message), message: e.message }],
 				});
 			}
 			throw e;

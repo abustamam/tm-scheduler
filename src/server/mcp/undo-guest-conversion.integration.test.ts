@@ -19,12 +19,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	activityLog,
 	apiTokens,
+	clubs,
 	duesPeriods,
 	guests,
+	meetingAttendancePlan,
+	meetingAwards,
+	meetingCandidateDisqualifications,
+	meetings,
+	meetingVoteSessions,
+	meetingVotes,
 	memberDues,
 	members,
 	people,
+	roleDefinitions,
 	roleSlots,
+	speeches,
 } from "#/db/schema";
 import {
 	cleanup,
@@ -41,6 +50,9 @@ vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 // after that check and before the writer takes its locks.
 const seam = vi.hoisted(() => ({
 	beforeApply: null as null | (() => Promise<void>),
+	// Replaces the writer: what it throws when it loses a race this file cannot
+	// stage for real (the guest's pointer moving between its peek and its lock).
+	failWith: null as null | (() => Error),
 }));
 vi.mock("#/server/guest-pipeline-logic", async (importOriginal) => {
 	const real =
@@ -49,11 +61,15 @@ vi.mock("#/server/guest-pipeline-logic", async (importOriginal) => {
 		...real,
 		applyUndoGuestConversion: async (
 			input: Parameters<typeof real.applyUndoGuestConversion>[0],
+			opts?: Parameters<typeof real.applyUndoGuestConversion>[1],
 		) => {
 			const hook = seam.beforeApply;
 			seam.beforeApply = null;
 			await hook?.();
-			return real.applyUndoGuestConversion(input);
+			const fail = seam.failWith;
+			seam.failWith = null;
+			if (fail) throw fail();
+			return real.applyUndoGuestConversion(input, opts);
 		},
 	};
 });
@@ -63,15 +79,24 @@ const { undoGuestConversionTool } = await import(
 );
 const { hashApiToken } = await import("#/server/api-tokens-logic");
 const { NOT_OFFICER_MESSAGE } = await import("#/server/mcp/authz-logic");
-const { applyConvertGuestToMember, applyUndoGuestConversion } = await import(
-	"#/server/guest-pipeline-logic"
+const {
+	applyConvertGuestToMember,
+	applyUndoGuestConversion,
+	previewUndoGuestConversion,
+	UNDO_GUEST_NOT_FOUND_MESSAGE,
+	UndoRefusal,
+	undoRefusalCode,
+} = await import("#/server/guest-pipeline-logic");
+const { RECORD_CHANGED_MESSAGE } = await import("#/server/guests-logic");
+const { applyMemberMerge, applySetMemberStatus } = await import(
+	"#/server/members-logic"
 );
-const { applySetMemberStatus } = await import("#/server/members-logic");
 
 const seeded: SeededClub[] = [];
 const strayPeople: string[] = [];
 afterEach(async () => {
 	seam.beforeApply = null;
+	seam.failWith = null;
 	for (const s of seeded.splice(0).reverse()) {
 		await cleanup(s.clubId, [s.adminUserId, s.memberUserId]);
 	}
@@ -275,7 +300,7 @@ describe.skipIf(!hasTestDb)("undo_guest_conversion (#1736)", () => {
 		const p = (await undo(token, input)) as Preview;
 		expect(p.plan.blocking).toEqual([]);
 		expect(p.plan.outcome).toBe("membership_reused");
-		expect(p.plan.willSay.join(" ")).toContain("stays a member");
+		expect(p.plan.willSay.join(" ")).toContain("membership stays");
 		expect(
 			p.plan.slotsReturned.map((x: { slotId: string }) => x.slotId),
 		).toEqual([c.slotId]);
@@ -446,3 +471,531 @@ describe.skipIf(!hasTestDb)("undo_guest_conversion (#1736)", () => {
 		expect((await guestRow(c.guestId))?.stage).toBe("joined");
 	});
 });
+
+// -----------------------------------------------------------------------
+// Fix round 1: every plan branch runs the real convert, mutate, preview,
+// apply path. (A) released roles, (B) roles that do not go back, (C) every
+// willSay sentence and refusal code, (D) lost races, (E) the club's day.
+// -----------------------------------------------------------------------
+
+const sayOf = (p: Preview) => (p.plan.willSay as string[]).join("\n");
+const slotIdsOf = (list: { slotId: string }[]) => list.map((x) => x.slotId);
+
+/** A lapsed member the conversion WOKE (matched on email), holding one
+ *  recorded role the guest held. */
+async function convertedWoken(
+	s: SeededClub,
+	name: string,
+	fields: {
+		status: "inactive" | "former";
+		endedAt?: string;
+		clubRole?: "admin" | "member";
+	},
+) {
+	const email = `woken-${randomUUID()}@test.example`;
+	const [p] = await testDb
+		.insert(people)
+		.values({ name, email })
+		.returning({ id: people.id });
+	strayPeople.push(p!.id);
+	const [m] = await testDb
+		.insert(members)
+		.values({
+			clubId: s.clubId,
+			personId: p!.id,
+			name,
+			status: fields.status,
+			endedAt: fields.endedAt ?? null,
+			clubRole: fields.clubRole ?? "member",
+		})
+		.returning({ id: members.id });
+	const guestId = await mkGuest(s.clubId, name, { email });
+	const slotId = await giveSlot(s, guestId);
+	await applyConvertGuestToMember({
+		clubId: s.clubId,
+		guestId,
+		actorMemberId: s.adminMemberId,
+		confirmedEmail: email,
+	});
+	return { guestId, slotId, membershipId: m!.id };
+}
+
+/** An upcoming role the member holds now, which the conversion never moved. */
+async function holdNewSlot(s: SeededClub, membershipId: string, index = 5) {
+	const [row] = await testDb
+		.insert(roleSlots)
+		.values({
+			meetingId: s.meetingId,
+			roleDefinitionId: s.roleDefinitionId,
+			slotIndex: index,
+			assignedMemberId: membershipId,
+			status: "claimed",
+		})
+		.returning({ id: roleSlots.id });
+	return row!.id;
+}
+
+async function slotRow(id: string) {
+	return (await testDb.select().from(roleSlots).where(eq(roleSlots.id, id)))[0];
+}
+
+describe.skipIf(!hasTestDb)(
+	"undo_guest_conversion: roles the undo empties (fix round 1, A)",
+	() => {
+		it("a woken member's upcoming roles are listed, hashed and emptied; the wording no longer says they stay a member", async () => {
+			const { s, token } = await setup();
+			const c = await convertedWoken(s, "Wake Wanda", {
+				status: "inactive",
+			});
+			const extra = await holdNewSlot(s, c.membershipId);
+			const input = { clubId: s.clubId, guestId: c.guestId };
+
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			expect(p.plan.outcome).toBe("membership_reused");
+			expect(slotIdsOf(p.plan.slotsReleased)).toEqual([extra]);
+			expect(slotIdsOf(p.plan.slotsReturned)).toEqual([c.slotId]);
+			const say = sayOf(p);
+			expect(say).toContain("goes back to inactive");
+			expect(say).toContain("EMPTIES the 1 upcoming role");
+			expect(say).not.toContain("stays a member");
+			// A preview writes nothing: the slot is still the member's.
+			expect((await slotRow(extra))?.assignedMemberId).toBe(c.membershipId);
+
+			const r = (await undo(token, { ...input, planHash: p.planHash })) as {
+				applied: boolean;
+			};
+			expect(r.applied).toBe(true);
+			const after = await slotRow(extra);
+			expect(after?.assignedMemberId).toBeNull();
+			expect(after?.status).toBe("open");
+			expect((await memberRow(c.membershipId))?.status).toBe("inactive");
+		});
+
+		it("a role the member takes AFTER the preview changes the plan: PLAN_STALE, and the role is not emptied", async () => {
+			const { s, token } = await setup();
+			const c = await convertedWoken(s, "Wake Walt", { status: "inactive" });
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.slotsReleased).toEqual([]);
+
+			const late = await holdNewSlot(s, c.membershipId);
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("PLAN_STALE");
+			const fresh = (
+				o.err as { detail: { plan: { slotsReleased: { slotId: string }[] } } }
+			).detail.plan;
+			expect(slotIdsOf(fresh.slotsReleased)).toEqual([late]);
+			// Nothing was written: the role is still held, the guest still joined.
+			expect((await slotRow(late))?.assignedMemberId).toBe(c.membershipId);
+			expect((await guestRow(c.guestId))?.stage).toBe("joined");
+			expect((await memberRow(c.membershipId))?.status).toBe("active");
+		});
+
+		it("a restore to former also names the attendance-plan answers it deletes, and they are hashed", async () => {
+			const { s, token } = await setup();
+			const c = await convertedWoken(s, "Wake Fay", {
+				status: "former",
+				endedAt: "2020-01-15",
+			});
+			await testDb.insert(meetingAttendancePlan).values({
+				memberId: c.membershipId,
+				meetingId: s.meetingId,
+				status: "not_coming",
+			});
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.planRowsDeleted).toBe(1);
+			expect(sayOf(p)).toContain("goes back to former");
+			expect(sayOf(p)).toContain("deletes 1 of Wake Fay's attendance-plan");
+
+			await undo(token, { ...input, planHash: p.planHash });
+			const rows = await testDb
+				.select({ id: meetingAttendancePlan.id })
+				.from(meetingAttendancePlan)
+				.where(eq(meetingAttendancePlan.memberId, c.membershipId));
+			expect(rows).toEqual([]);
+		});
+
+		it("a restored club role is named", async () => {
+			const { s, token } = await setup();
+			const c = await convertedWoken(s, "Wake Ada", {
+				status: "inactive",
+				clubRole: "admin",
+			});
+			const p = (await undo(token, {
+				clubId: s.clubId,
+				guestId: c.guestId,
+			})) as Preview;
+			expect(sayOf(p)).toContain("club role (back to admin)");
+			expect(sayOf(p)).toContain("status (back to inactive)");
+		});
+	},
+);
+
+describe.skipIf(!hasTestDb)(
+	"undo_guest_conversion: roles that do not go back (fix round 1, B)",
+	() => {
+		it("a recorded role someone else holds now is not listed and not counted; reassigning it after the preview is PLAN_STALE", async () => {
+			const { s, token } = await setup();
+			const c = await convertedReuse(s, "Moved Mo");
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(slotIdsOf(p.plan.slotsReturned)).toEqual([c.slotId]);
+
+			// Between preview and apply the role is given to somebody else.
+			await testDb
+				.update(roleSlots)
+				.set({ assignedMemberId: s.memberId })
+				.where(eq(roleSlots.id, c.slotId));
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("PLAN_STALE");
+			const fresh = (
+				o.err as { detail: { plan: { slotsReturned: unknown[] } } }
+			).detail.plan;
+			expect(fresh.slotsReturned).toEqual([]);
+			expect((await guestRow(c.guestId))?.stage).toBe("joined");
+			expect((await holder(c.slotId))?.m).toBe(s.memberId);
+		});
+
+		it("a preview taken after the reassignment says no role goes back, and the apply counts none", async () => {
+			const { s, token } = await setup();
+			const c = await convertedReuse(s, "Moved Mia");
+			await testDb
+				.update(roleSlots)
+				.set({ assignedMemberId: s.memberId })
+				.where(eq(roleSlots.id, c.slotId));
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.slotsReturned).toEqual([]);
+			expect(sayOf(p)).toContain("No role goes back to the guest.");
+			const r = (await undo(token, { ...input, planHash: p.planHash })) as {
+				movedSlotCount: number;
+			};
+			expect(r.movedSlotCount).toBe(0);
+			expect((await holder(c.slotId))?.m).toBe(s.memberId);
+		});
+	},
+);
+
+describe.skipIf(!hasTestDb)(
+	"undo_guest_conversion: every plan branch (fix round 1, C, G, H)",
+	() => {
+		it("a recorded role changed since the conversion stays with the member and is listed", async () => {
+			const { s, token } = await setup();
+			const c = await convertedReuse(s, "Stay Sue");
+			await testDb
+				.update(roleSlots)
+				.set({ claimedAt: new Date(Date.now() + 60_000) })
+				.where(eq(roleSlots.id, c.slotId));
+			const p = (await undo(token, {
+				clubId: s.clubId,
+				guestId: c.guestId,
+			})) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			expect(slotIdsOf(p.plan.slotsLeftWithMember)).toEqual([c.slotId]);
+			expect(p.plan.slotsReturned).toEqual([]);
+			expect(sayOf(p)).toContain("stays with Stay Sue");
+		});
+
+		it.each([
+			["not_active", "no longer active", "former"],
+			["changed_since", "merged into theirs", "active"],
+			["other_guest", "another guest has since been attached", "active"],
+		] as const)("leftBecause %s names the reason and the status they stay at", async (because, phrase, leftAs) => {
+			const { s, token } = await setup();
+			const c = await convertedWoken(s, `Left ${because}`, {
+				status: "inactive",
+			});
+			if (because === "not_active") {
+				await applySetMemberStatus({
+					clubId: s.clubId,
+					memberId: c.membershipId,
+					status: "former",
+					actorMemberId: s.adminMemberId,
+				});
+			} else if (because === "changed_since") {
+				await applySetMemberStatus({
+					clubId: s.clubId,
+					memberId: c.membershipId,
+					status: "former",
+					actorMemberId: s.adminMemberId,
+				});
+				await applySetMemberStatus({
+					clubId: s.clubId,
+					memberId: c.membershipId,
+					status: "active",
+					actorMemberId: s.adminMemberId,
+				});
+			} else {
+				await testDb.insert(guests).values(
+					await withGuestPerson(
+						{
+							clubId: s.clubId,
+							name: "Other Guest",
+							email: `other-${randomUUID()}@test.example`,
+							stage: "joined",
+							convertedMembershipId: c.membershipId,
+						},
+						testDb,
+					),
+				);
+			}
+			const p = (await undo(token, {
+				clubId: s.clubId,
+				guestId: c.guestId,
+			})) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			expect(p.plan.outcome).toBe("membership_reused");
+			expect(sayOf(p)).toContain(phrase);
+			// (G) the status they are left at is named, not "unchanged".
+			expect(p.plan.statusLeftAs).toBe(leftAs);
+			expect(sayOf(p)).toContain(`(${leftAs})`);
+			expect(sayOf(p)).not.toContain("unchanged");
+			// Nothing is emptied where the undo leaves the member alone.
+			expect(p.plan.slotsReleased).toEqual([]);
+		});
+
+		it("a merge into a created membership is a blocking MEMBERSHIP_MERGED item", async () => {
+			const { s, token } = await setup();
+			const c = await convertedNew(s, "Merged Meg");
+			const [older] = await testDb
+				.insert(people)
+				.values({ name: "Older Meg" })
+				.returning({ id: people.id });
+			strayPeople.push(older!.id);
+			const [old] = await testDb
+				.insert(members)
+				.values({
+					clubId: s.clubId,
+					personId: older!.id,
+					name: "Older Meg",
+					joinedAt: new Date("2019-03-01T00:00:00Z"),
+				})
+				.returning({ id: members.id });
+			await applyMemberMerge({
+				clubId: s.clubId,
+				keeperId: c.membershipId,
+				absorbedId: old!.id,
+				actorMemberId: s.adminMemberId,
+			});
+			const p = (await undo(token, {
+				clubId: s.clubId,
+				guestId: c.guestId,
+			})) as Preview;
+			expect(p.plan.blocking.map((b: { code: string }) => b.code)).toEqual([
+				"MEMBERSHIP_MERGED",
+			]);
+		});
+
+		it("carried votes and disqualifications are named, decided ballots included", async () => {
+			const { s, token } = await setup();
+			const email = `carry-${randomUUID()}@test.example`;
+			const [pp] = await testDb
+				.insert(people)
+				.values({ name: "Carry Cy", email })
+				.returning({ id: people.id });
+			strayPeople.push(pp!.id);
+			const [m] = await testDb
+				.insert(members)
+				.values({ clubId: s.clubId, personId: pp!.id, name: "Carry Cy" })
+				.returning({ id: members.id });
+			const guestId = await mkGuest(s.clubId, "Carry Cy", { email });
+			const [speaker] = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: s.clubId,
+					name: "Speaker",
+					category: "speaker",
+					isSpeakerRole: true,
+				})
+				.returning({ id: roleDefinitions.id });
+			await testDb.insert(roleSlots).values({
+				meetingId: s.meetingId,
+				roleDefinitionId: speaker!.id,
+				slotIndex: 0,
+				assignedGuestId: guestId,
+				status: "claimed",
+			});
+			await applyConvertGuestToMember({
+				clubId: s.clubId,
+				guestId,
+				actorMemberId: s.adminMemberId,
+			});
+			const [session] = await testDb
+				.insert(meetingVoteSessions)
+				.values({ meetingId: s.meetingId, category: "best_speaker" })
+				.returning({ id: meetingVoteSessions.id });
+			await testDb.insert(meetingVotes).values({
+				sessionId: session!.id,
+				voterMemberId: s.memberId,
+				candidateMemberId: m!.id,
+			});
+			// The ballot is DECIDED: its award is recorded.
+			await testDb.insert(meetingAwards).values({
+				meetingId: s.meetingId,
+				category: "best_speaker",
+				memberId: s.memberId,
+			});
+			await testDb.insert(meetingCandidateDisqualifications).values({
+				meetingId: s.meetingId,
+				category: "best_speaker",
+				candidateMemberId: m!.id,
+				reason: "ruled out",
+			});
+			const input = { clubId: s.clubId, guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			const say = sayOf(p);
+			expect(say).toContain("open or already decided");
+			expect(say).toContain("1 vote and 1 candidate disqualification");
+			expect(say).not.toContain("Open ballot rows");
+			await undo(token, { ...input, planHash: p.planHash });
+			const [v] = await testDb
+				.select({ g: meetingVotes.candidateGuestId })
+				.from(meetingVotes)
+				.where(eq(meetingVotes.sessionId, session!.id));
+			expect(v?.g).toBe(guestId);
+		});
+
+		it("speeches the conversion re-owned are listed (and hashed), as unlink_guest does", async () => {
+			const { s, token } = await setup();
+			const guestId = await mkGuest(s.clubId, "Speech Sal");
+			const [sp] = await testDb
+				.insert(speeches)
+				.values({ guestId, title: "Imported" })
+				.returning({ id: speeches.id });
+			const res = await applyConvertGuestToMember({
+				clubId: s.clubId,
+				guestId,
+				actorMemberId: s.adminMemberId,
+			});
+			strayPeople.push(res.personId);
+			const p = (await undo(token, {
+				clubId: s.clubId,
+				guestId,
+			})) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			expect(p.plan.speechIds).toEqual([sp!.id]);
+			expect(sayOf(p)).toContain("1 speech the conversion re-owned");
+		});
+
+		it("a RECORD_CHANGED refusal keeps its own code", () => {
+			expect(undoRefusalCode(RECORD_CHANGED_MESSAGE)).toBe("RECORD_CHANGED");
+			expect(undoRefusalCode(UNDO_GUEST_NOT_FOUND_MESSAGE)).toBe(
+				"GUEST_NOT_IN_CLUB",
+			);
+		});
+	},
+);
+
+describe.skipIf(!hasTestDb)(
+	"undo_guest_conversion: lost races and honest errors (fix round 1, D, F)",
+	() => {
+		it("a guest un-converted between the hash check and the writer is BLOCKED, not INTERNAL", async () => {
+			const { s, token } = await setup();
+			const c = await convertedNew(s, "Race Ned");
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			seam.beforeApply = async () => {
+				await applyUndoGuestConversion({
+					clubId: s.clubId,
+					guestId: c.guestId,
+					actorMemberId: s.adminMemberId,
+				});
+			};
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("BLOCKED");
+			expect(
+				(o.err as { detail: { blocking: { code: string }[] } }).detail
+					.blocking[0]?.code,
+			).toBe("NOT_CONVERTED");
+		});
+
+		it("a guest deleted between the hash check and the writer is BLOCKED with GUEST_NOT_IN_CLUB", async () => {
+			const { s, token } = await setup();
+			const c = await convertedNew(s, "Race Gus");
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			seam.beforeApply = async () => {
+				await testDb.delete(guests).where(eq(guests.id, c.guestId));
+			};
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("BLOCKED");
+			expect(
+				(o.err as { detail: { blocking: { code: string }[] } }).detail
+					.blocking[0]?.code,
+			).toBe("GUEST_NOT_IN_CLUB");
+		});
+
+		it("a RECORD_CHANGED refusal from the writer is PLAN_STALE with a fresh plan", async () => {
+			const { s, token } = await setup();
+			const c = await convertedNew(s, "Race Rhea");
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			seam.failWith = () => new UndoRefusal(RECORD_CHANGED_MESSAGE);
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("PLAN_STALE");
+			expect(
+				(o.err as { detail: { plan: { outcome: string } } }).detail.plan
+					.outcome,
+			).toBe("membership_removed");
+		});
+
+		it("an Error that is not one of the undo's refusals is not a blocking item: the preview rethrows it", async () => {
+			const boom = new TypeError("developer bug");
+			const fakeTx = {
+				transaction: async () => {
+					throw boom;
+				},
+			} as unknown as Parameters<typeof previewUndoGuestConversion>[1];
+			await expect(
+				previewUndoGuestConversion(
+					{ clubId: randomUUID(), guestId: randomUUID() },
+					fakeTx,
+				),
+			).rejects.toBe(boom);
+		});
+	},
+);
+
+describe.skipIf(!hasTestDb)(
+	"undo_guest_conversion: the club's day (fix round 1, E)",
+	() => {
+		it("a 7 pm Los Angeles meeting is dated on its own day, not the next UTC day", async () => {
+			const { s, token } = await setup();
+			const c = await convertedNew(s, "Evening Eve");
+			await testDb
+				.update(clubs)
+				.set({ timezone: "America/Los_Angeles" })
+				.where(eq(clubs.id, s.clubId));
+			// 03:00 UTC on D+1 is 7 pm (PST) or 8 pm (PDT) on D in Los Angeles.
+			const d = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+			const day = d.toISOString().slice(0, 10);
+			const next = new Date(
+				Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 3),
+			);
+			await testDb
+				.update(meetings)
+				.set({ scheduledAt: next })
+				.where(eq(meetings.id, s.meetingId));
+			const p = (await undo(token, {
+				clubId: s.clubId,
+				guestId: c.guestId,
+			})) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			expect(sayOf(p)).toContain(`on ${day}`);
+			expect(sayOf(p)).not.toContain(`on ${next.toISOString().slice(0, 10)}`);
+		});
+	},
+);
