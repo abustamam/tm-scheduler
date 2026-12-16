@@ -348,6 +348,83 @@ describe.skipIf(!hasTestDb)("requestPickedMemberSignIn (#1862)", () => {
 		expect(rows).toHaveLength(2);
 	});
 
+	it("AC3: a request that arrives while the first mail is still being sent gets pending, sends nothing, and a retry after the first fails sends", async () => {
+		// protects=a request inside the gap is never told a link is on its way while the mail that would carry it can still fail
+		// fails_when=the in-flight slot reads recent, or B sends a second mail, or a failed send keeps its slot
+		// no_claim=one controllable sender stands in for a slow provider; two server processes are not run
+		const s = await seed();
+		let finish: (r: { ok: false; message: string }) => void = () => {};
+		send.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finish = resolve as typeof finish;
+				}),
+		);
+		const a = ask(s, s.memberId, T0);
+		await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+		const b = await ask(s, s.memberId, new Date(T0.getTime() + 30_000));
+		expect(b).toEqual({
+			kind: "cooldown",
+			retryAfterSeconds: 90,
+			reason: "pending",
+		});
+		expect(send).toHaveBeenCalledTimes(1);
+
+		finish({ ok: false, message: "provider down" });
+		await expect(a).resolves.toEqual({ kind: "failed" });
+
+		await expect(
+			ask(s, s.memberId, new Date(T0.getTime() + 31_000)),
+		).resolves.toMatchObject({ kind: "sent" });
+		expect(send).toHaveBeenCalledTimes(2);
+	});
+
+	it("AC3: once the first mail has gone out, a request 30 seconds later gets recent", async () => {
+		// protects=pending turns into recent after a successful send, so 'check your email' is true
+		// fails_when=the row is never marked sent, so a good send keeps reading pending
+		// no_claim=none beyond protects
+		const s = await seed();
+		await expect(ask(s, s.memberId, T0)).resolves.toMatchObject({
+			kind: "sent",
+		});
+		await expect(
+			ask(s, s.memberId, new Date(T0.getTime() + 30_000)),
+		).resolves.toEqual({
+			kind: "cooldown",
+			retryAfterSeconds: 90,
+			reason: "recent",
+		});
+		expect(send).toHaveBeenCalledTimes(1);
+	});
+
+	it("AC3: if marking the slot sent fails, the send still reports sent", async () => {
+		// protects=a bookkeeping failure after the mail went out is not reported as a failed send
+		// fails_when=the update throws out of requestPickedMemberSignIn, or releases the slot so a second mail could go
+		// no_claim=the row then stays pending, so a retry inside the gap reads pending rather than recent
+		const s = await seed();
+		const spy = vi.spyOn(testDb, "update").mockImplementationOnce(() => {
+			throw new Error("db down");
+		});
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			await expect(ask(s, s.memberId, T0)).resolves.toMatchObject({
+				kind: "sent",
+			});
+			expect(errors).toHaveBeenCalledWith(
+				"picked-member sign-in slot update failed",
+				"Error",
+			);
+			await expect(
+				ask(s, s.memberId, new Date(T0.getTime() + 30_000)),
+			).resolves.toMatchObject({ kind: "cooldown", reason: "pending" });
+			expect(send).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+			errors.mockRestore();
+		}
+	});
+
 	it("AC4: a member whose linked account email differs is mailed at the account address", async () => {
 		// protects=the address that actually signs in is the one emailed
 		// fails_when=people.email wins over user.email

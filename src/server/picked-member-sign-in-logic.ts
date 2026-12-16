@@ -46,9 +46,16 @@ export type PickedMemberTarget =
 	| { kind: "ineligible" };
 
 /** Why a send was refused. `recent`: a link went out under the minimum gap
- *  ago (even if the window is also full, that link is still good). `daily_cap`:
- *  the window is full and the newest send is older than the gap. */
-export type CooldownReason = "recent" | "daily_cap";
+ *  ago (even if the window is also full, that link is still good). `pending`:
+ *  the newest send is under the gap ago but its mail is still being sent, so
+ *  nothing is known to be in an inbox yet. `daily_cap`: the window is full and
+ *  the newest send is older than the gap (an older row a crash left pending
+ *  counts toward it). */
+export type CooldownReason = "recent" | "pending" | "daily_cap";
+
+/** A slot row's `value`: `pending` from the commit until the mail is sent. */
+const SLOT_PENDING = "pending";
+const SLOT_SENT = "sent";
 
 export type PickedMemberSignInResult =
 	| { kind: "sent"; masked: string }
@@ -163,11 +170,13 @@ export function pickedSignInIdentifier(
  * window. Two rules, the longer wait wins: the newest send is under the minimum
  * gap ago, or the window already holds the maximum (the oldest row frees a
  * place). The reason is `recent` whenever the newest send is under the gap ago,
- * even if the window is also full; otherwise `daily_cap`.
+ * even if the window is also full (`pending` instead when `newestPending`: the
+ * newest row's mail has not gone out yet); otherwise `daily_cap`.
  */
 export function pickedSignInWait(
 	expiries: Date[],
 	now: Date,
+	newestPending = false,
 ): { waitMs: number; reason: CooldownReason } {
 	const windowMs = PICKED_SIGN_IN_WINDOW_SECONDS * 1000;
 	const sorted = [...expiries].sort((a, b) => a.getTime() - b.getTime());
@@ -179,7 +188,7 @@ export function pickedSignInWait(
 		const gapMs =
 			sentAt + PICKED_SIGN_IN_MIN_GAP_SECONDS * 1000 - now.getTime();
 		waitMs = Math.max(waitMs, gapMs);
-		if (gapMs > 0) reason = "recent";
+		if (gapMs > 0) reason = newestPending ? "pending" : "recent";
 	}
 	const oldest = sorted[0];
 	if (oldest && sorted.length >= PICKED_SIGN_IN_MAX_PER_WINDOW) {
@@ -228,7 +237,10 @@ export async function takePickedSignInSlot(
 				),
 			);
 		const live = await tx
-			.select({ expiresAt: verification.expiresAt })
+			.select({
+				expiresAt: verification.expiresAt,
+				value: verification.value,
+			})
 			.from(verification)
 			.where(
 				and(
@@ -241,6 +253,7 @@ export async function takePickedSignInSlot(
 		const { waitMs, reason } = pickedSignInWait(
 			live.map((r) => r.expiresAt),
 			now,
+			live[live.length - 1]?.value === SLOT_PENDING,
 		);
 		if (waitMs > 0) {
 			return {
@@ -253,7 +266,7 @@ export async function takePickedSignInSlot(
 		await tx.insert(verification).values({
 			id: rowId,
 			identifier,
-			value: "rate-limit",
+			value: SLOT_PENDING,
 			expiresAt: new Date(now.getTime() + windowMs),
 		});
 		return { ok: true, rowId };
@@ -269,6 +282,23 @@ async function releaseSlot(rowId: string): Promise<void> {
 	} catch (err) {
 		console.error(
 			"picked-member sign-in slot release failed",
+			err instanceof Error ? err.name : "unknown",
+		);
+	}
+}
+
+/** Mark a slot's mail as sent, so a request inside the gap reads `recent`.
+ *  Best effort: if it fails the row stays `pending`, which only changes the
+ *  copy a retry sees, and the mail has gone out. */
+async function markSlotSent(rowId: string): Promise<void> {
+	try {
+		await db
+			.update(verification)
+			.set({ value: SLOT_SENT })
+			.where(eq(verification.id, rowId));
+	} catch (err) {
+		console.error(
+			"picked-member sign-in slot update failed",
 			err instanceof Error ? err.name : "unknown",
 		);
 	}
@@ -319,5 +349,6 @@ export async function requestPickedMemberSignIn(
 		await releaseSlot(slot.rowId);
 		return { kind: "failed" };
 	}
+	await markSlotSent(slot.rowId);
 	return { kind: "sent", masked: maskEmail(target.email) };
 }

@@ -31,6 +31,8 @@ export type OneTapVariant = "inline" | "card" | "sheet";
 /** Said after any send, and when one went out moments ago. Link only: there is
  *  no code field here (#1862, decided 2026-12-15), so nothing on this page can
  *  mint a session, and the full address is never shown. */
+export const LINK_PENDING =
+	"A link is already being sent. If it doesn't arrive, try again in a couple of minutes.";
 export const CHECK_YOUR_EMAIL = "Check your email for the sign-in link";
 
 const SEND_FAILED = "Couldn't send the email. Try again in a moment.";
@@ -151,6 +153,11 @@ function OneTapSignInInner({
 				if (result.reason === "daily_cap") {
 					setCapWait(result.retryAfterSeconds);
 					setPhase("capped");
+					return;
+				}
+				if (result.reason === "pending") {
+					setPhase("idle");
+					setError(LINK_PENDING);
 					return;
 				}
 				setPhase("sent");

@@ -30,6 +30,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 import {
 	CHECK_YOUR_EMAIL,
+	LINK_PENDING,
 	OneTapSignIn,
 	SignInSheetHost,
 } from "#/components/club/one-tap-sign-in";
@@ -189,6 +190,31 @@ describe("OneTapSignIn", () => {
 		expect(text).not.toBe(CHECK_YOUR_EMAIL);
 		expect(text).toContain("most links we can send today");
 		expect(text).toContain("about 1 minute");
+		expect(
+			screen.getByRole("button", { name: "Different email?" }),
+		).toBeTruthy();
+	});
+
+	it("pending keeps the send button and Different email?, and does not claim the link went out", async () => {
+		// protects=a request that lost a race with a still-sending mail is not told 'check your email' with no way to retry
+		// fails_when=pending falls through to the sent phase, or hides the button
+		// no_claim=the server's pending arithmetic is picked-member-sign-in-logic's
+		sendRoster.mockResolvedValue({
+			kind: "cooldown",
+			retryAfterSeconds: 90,
+			reason: "pending",
+		});
+		await mount(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {
+			fireEvent.click(
+				screen.getByRole("button", { name: /Email a sign-in link to/ }),
+			);
+		});
+		expect(screen.queryByText(CHECK_YOUR_EMAIL)).toBeNull();
+		expect(screen.getByRole("alert").textContent).toBe(LINK_PENDING);
+		expect(
+			screen.getByRole("button", { name: /Email a sign-in link to/ }),
+		).toBeTruthy();
 		expect(
 			screen.getByRole("button", { name: "Different email?" }),
 		).toBeTruthy();
