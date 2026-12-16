@@ -48,25 +48,42 @@ const slide: Extract<Slide, { kind: "templateBeat" }> = {
 
 /**
  * MEASURED on `main` at 3f5de29f, BEFORE the change (Playwright
- * chrome-headless-shell, old headless, fallback face pinned by `CHROME_ENV`,
- * 2026-12-15): four bullets, 82.56px type (4.3cqw of 1920), lines of 103.2px
- * (`leading-tight`), the third bullet (the signals line) wrapping onto a second
- * line, so FIVE lines; natural body 694px tall in 685px of box, fit scale
- * 0.7795. The old `Signals: 5:00 green · 6:00 yellow · 7:00 red` string and the
- * new dotted line measured the same here. CI's Chrome lays text out wider than
- * the local one, so the wrap is the number most likely to move there; the
- * assertion is on the SAME slide, not on a hand-picked threshold.
+ * chrome-headless-shell on one Mac, old headless, fallback face pinned by
+ * `CHROME_ENV`, 2026-12-15): four bullets, 82.56px type (4.3cqw of 1920), lines
+ * of 103.2px (`leading-tight`), the third bullet (the signals line) wrapping onto
+ * a second line, so FIVE lines; natural body 694px tall in 685px of box, fit
+ * scale 0.7795. The test does NOT assert these: CI's Chrome and fonts lay text
+ * out differently, so absolute pixels are machine-dependent. It measures a
+ * CONTROL in the same browser run instead, and compares.
  */
-const BASELINE = {
-	rows: 4,
-	rowFontPx: 82.56,
-	rowLines: [1, 1, 2, 1],
-	naturalHeight: 694,
-	scale: 0.7795,
-};
+
+/**
+ * What `main` rendered for the same slide: no `signals`, and the old string
+ * `Signals: 5:00 green · 6:00 yellow · 7:00 red` at the same index, through the
+ * same real `ContentSlide` and the same fit maths.
+ */
+function controlMarkup(): string {
+	const layout = slideLayout(slide, null);
+	if (layout.chrome !== "content" || layout.body.form !== "bullets") {
+		throw new Error("expected a content slide with bullets");
+	}
+	const { body } = layout;
+	if (!body.signals) throw new Error("the fixture must be timed");
+	const { green, yellow, red, before } = body.signals;
+	const items = [...body.items];
+	items.splice(
+		before,
+		0,
+		`Signals: ${green} green \u00b7 ${yellow} yellow \u00b7 ${red} red`,
+	);
+	return render({ ...layout, body: { ...body, items, signals: null } });
+}
 
 function markup(): string {
-	const layout = slideLayout(slide, null);
+	return render(slideLayout(slide, null));
+}
+
+function render(layout: ReturnType<typeof slideLayout>): string {
 	if (layout.chrome !== "content") throw new Error("expected a content slide");
 	return renderToStaticMarkup(
 		<ContentSlide
@@ -171,31 +188,39 @@ describe.skipIf(!hasChrome)(
 	() => {
 		let frame: Frame;
 		let scale: number;
+		let control: Frame;
+		let controlScale: number;
 
 		beforeAll(async () => {
 			const html = markup();
-			const css = await buildAppCss(candidatesIn(html));
+			const controlHtml = controlMarkup();
+			const css = await buildAppCss([
+				...candidatesIn(html),
+				...candidatesIn(controlHtml),
+			]);
 			frame = measure(css, html);
 			scale = fitScale(frame.box, frame.natural);
+			control = measure(css, controlHtml);
+			controlScale = fitScale(control.box, control.natural);
 			console.info(
-				`timed beat fit: ${JSON.stringify({ ...frame, scale: scale })}`,
+				`timed beat fit: ${JSON.stringify({ ...frame, scale })} control (main's string): ${JSON.stringify({ ...control, scale: controlScale })}`,
 			);
-		}, CHROME_TEST_TIMEOUT_MS * 2);
+		}, CHROME_TEST_TIMEOUT_MS * 3);
 
-		// protects=a timed beat (marks 5/6/7, a two-line note) fits exactly as it did before the signals line gained coloured dots: same row count, same row font size, same natural body height, same fit scale;
+		// protects=a timed beat (marks 5/6/7, a two-line note) fits exactly as it did before the signals line gained coloured dots: same row count, row font size, line count, natural body height and fit scale as the old string did, measured in the same run;
 		// fails_when=the signals line wraps, gains padding or a taller line box, is split into extra rows, or the dots change the row's font size;
 		// no_claim=the Manrope face (the harness pins a fallback; row height is font-independent while no row wraps), the PPTX's shrink-to-fit (PowerPoint does that at open time)
-		it("keeps the row count, font size, body height and fit scale it had on main", () => {
-			expect(frame.rows).toBe(BASELINE.rows);
-			expect(frame.rowFontPx).toBeCloseTo(BASELINE.rowFontPx, 1);
-			const lineHeight = frame.rowFontPx * 1.25;
-			expect(frame.rowHeights.map((h) => Math.round(h / lineHeight))).toEqual(
-				BASELINE.rowLines,
-			);
+		it("keeps the row count, font size, line count and fit scale the string had on main", () => {
+			expect(control.rows).toBe(4);
+			expect(frame.rows).toBe(control.rows);
+			expect(frame.rowFontPx).toBeCloseTo(control.rowFontPx, 1);
+			const lines = (f: Frame) =>
+				f.rowHeights.map((h) => Math.round(h / (f.rowFontPx * 1.25)));
+			expect(lines(frame)).toEqual(lines(control));
 			expect(
-				Math.abs(frame.natural.height - BASELINE.naturalHeight),
+				Math.abs(frame.natural.height - control.natural.height),
 			).toBeLessThanOrEqual(1);
-			expect(scale).toBeCloseTo(BASELINE.scale, 2);
+			expect(scale).toBeCloseTo(controlScale, 2);
 		});
 	},
 );
