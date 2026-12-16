@@ -103,6 +103,7 @@ Turn the connector on in a chat (the tools icon), then just ask. Claude picks th
 | `assign_roles` | Officers | writes immediately | "Put Dana in the Speaker 2 slot", "clear the Timer role" |
 | `set_awards` | Members who are the Ballot Counter or Toastmaster at that meeting, and officers | writes immediately | "Best Speaker was Dana, Table Topics was Rizwan" — record or clear a meeting's winners |
 | `cancel_meeting` | Officers | writes immediately | "We're not meeting this Saturday — cancel it." Everyone keeps their role; Claude gets a drafted notice naming the date and every role holder, for you to copy and send |
+| `cancel_meetings_in_range` | Officers | preview, then apply | "We're off from 8 February to 8 March — cancel those meetings." Covers dates the standing schedule has not created yet, so they never fill in; Claude gets a drafted notice per meeting that had role holders |
 | `restore_meeting` | Officers | writes immediately | "Put Saturday's meeting back." Every role is exactly as it was; possible until the end of the meeting's day |
 | `edit_agenda` | Officers | preview, then apply | "Open with 15 minutes of Introductions so the program starts at 12:15" — add, remove, move or retime agenda rows |
 | `list_agenda_templates` | Officers | reads | "What agenda templates does our club have?" The club's own (disabled ones too) and the global ones, which is the default, and one template's rows on request |
@@ -173,6 +174,13 @@ Turn the connector on in a chat (the tools icon), then just ask. Claude picks th
   send it. A completed meeting, or one that has already started, cannot be cancelled. Keep the tool
   permission on **ask** for these too; a cancel by mistake is one `restore_meeting` away, or
   the Restore button on the meeting page.
+- **`cancel_meetings_in_range` asks twice.** The first call writes nothing: it lists the dates that
+  will be added already cancelled (the ones the standing schedule would create later), the meetings
+  that will be cancelled with their role holders, and the ones left alone (completed, started or
+  already cancelled). It applies only when Claude calls again with the plan's hash; if the schedule
+  changed in between, nothing is written and Claude gets a fresh plan. A range starts today or
+  later, spans at most 366 days and holds at most 52 schedule dates. There is no bulk undo:
+  `restore_meeting` puts meetings back one at a time. Nothing is sent to anyone.
 - **`complete_meeting` and `reopen_meeting` change the meeting the moment Claude calls them.**
   Completing locks the meeting against further edits and closes any ballots still open on it (the
   result says how many); it is refused before the meeting's date. Reopening puts a completed

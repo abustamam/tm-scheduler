@@ -63,6 +63,7 @@ describe("MCP tool annotations", () => {
 			"apply_agenda_template",
 			"assign_roles",
 			"cancel_meeting",
+			"cancel_meetings_in_range",
 			"claim_open_role",
 			"convert_guest",
 			"delete_agenda_template",
@@ -101,6 +102,7 @@ describe("MCP tool annotations", () => {
 			.sort();
 		expect(idempotent).toEqual([
 			"cancel_meeting",
+			"cancel_meetings_in_range",
 			"create_meetings",
 			"edit_agenda_template",
 			"edit_member",

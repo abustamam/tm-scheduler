@@ -19,6 +19,7 @@ import { adoptStandardAgendaTool } from "./adopt-standard-agenda";
 import { applyAgendaTemplateTool } from "./apply-agenda-template";
 import { assignRolesTool } from "./assign-roles";
 import { cancelMeetingTool } from "./cancel-meeting";
+import { cancelMeetingsInRangeTool } from "./cancel-meetings-in-range";
 import { claimOpenRoleTool } from "./claim-open-role";
 import { completeMeetingTool } from "./complete-meeting";
 import { confirmMyRoleTool } from "./confirm-my-role";
@@ -110,6 +111,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	editRoleSlotsTool,
 	editSpeakerSlotsTool,
 	cancelMeetingTool,
+	cancelMeetingsInRangeTool,
 	restoreMeetingTool,
 	createMeetingsTool,
 	completeMeetingTool,

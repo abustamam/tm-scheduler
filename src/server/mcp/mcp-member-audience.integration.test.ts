@@ -105,6 +105,11 @@ function officerInputs(
 			assignments: [{ slotId: s.slotId, memberId: s.memberId }],
 		},
 		cancel_meeting: { meetingId: s.meetingId },
+		cancel_meetings_in_range: {
+			clubId: s.clubId,
+			startDate: "2031-02-01",
+			endDate: "2031-02-28",
+		},
 		complete_meeting: { meetingId: s.meetingId },
 		create_meetings: { clubId: s.clubId, dates: ["2031-02-04T19:00"] },
 		reopen_meeting: { meetingId: s.meetingId },
@@ -209,7 +214,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(40);
+		expect(OFFICER_TOOLS).toHaveLength(41);
 	});
 
 	it.each(

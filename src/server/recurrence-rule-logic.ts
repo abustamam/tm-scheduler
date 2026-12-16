@@ -17,8 +17,6 @@ import {
 	roleSlots,
 } from "#/db/schema";
 import { utcToZonedWallTime } from "#/lib/datetime";
-import { generateOccurrences } from "#/lib/meeting-recurrence";
-import { buildTopUpRecurrenceInput } from "#/lib/recurrence-rule";
 import {
 	listNotComingForMeetings,
 	lockPlanRowsForMeetings,
@@ -27,6 +25,7 @@ import {
 	type DbOrTx,
 	ensureScheduleToppedUp,
 	newMeetingDefaults,
+	ruleOccurrenceWindows,
 } from "./schedule-topup-logic";
 import { resolveVenuePick, resolveVenueWriteKeeping } from "./venue-logic";
 
@@ -313,11 +312,12 @@ export async function selectOldPatternMeetings(
 	kept: { id: string; scheduledAt: Date; reason: KeptReason }[];
 }> {
 	const notBefore = utcToZonedWallTime(now, timezone).slice(0, 10);
-	const oldDates = new Set(
-		generateOccurrences(
-			buildTopUpRecurrenceInput(oldRule, notBefore),
-		).occurrences.map((o) => o.date),
-	);
+	// Every window the top-up can reach (`ruleOccurrenceWindows`), not just the
+	// first: a long run of cancelled dates pushes the top-up's meetings past it.
+	const oldDates = new Set<string>();
+	for (const occurrences of ruleOccurrenceWindows(oldRule, notBefore)) {
+		for (const o of occurrences) oldDates.add(o.date);
+	}
 
 	const future = await conn
 		.select({

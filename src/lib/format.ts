@@ -183,12 +183,13 @@ export function formatHistoryDate(
  */
 export function formatCalendarDay(
 	ymd: string,
-	options?: { withYear?: boolean },
+	options?: { withYear?: boolean; withWeekday?: boolean },
 ) {
 	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
 	if (!m) return ymd;
 	const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 	return new Intl.DateTimeFormat(APP_LOCALE, {
+		...(options?.withWeekday ? { weekday: "short" as const } : {}),
 		month: "short",
 		day: "numeric",
 		...(options?.withYear ? { year: "numeric" as const } : {}),

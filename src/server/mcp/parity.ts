@@ -542,6 +542,9 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("meetings", "setMeetingDigitalVoting", "admin", { gap: true }),
 	row("meetings", "reopenMeeting", "admin", { tool: "reopen_meeting" }),
 	row("meetings", "cancelMeeting", "admin", { tool: "cancel_meeting" }),
+	row("meetings", "cancelMeetingsInRange", "admin", {
+		tool: "cancel_meetings_in_range",
+	}),
 	row("meetings", "restoreMeeting", "admin", { tool: "restore_meeting" }),
 	row("role-feedback", "leaveFeedback", "public", { gap: true }),
 	row("role-feedback", "deleteMyFeedback", "self", { gap: true }),

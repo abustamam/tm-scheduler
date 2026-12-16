@@ -940,6 +940,8 @@ the nouns in `src/db/schema.ts`.
   sits in one area per year; a term is current only in this year's division. Nothing is copied
   forward on July 1 and nothing needs a scheduled job: the year check alone changes what is current.
 
+**Range cancel** (#1855) — one admin action that cancels every meeting between two club-local dates, both inclusive, including dates the standing schedule has not generated yet. Meetings already in the range get the ordinary cancel (roles kept, restorable); each date the rule would generate gets a meeting created already cancelled, so the top-up treats the date as taken and never fills it. It stores no range: re-running a range writes nothing, and a rule edit leaves the placeholders where they are. It previews first (a plan with a hash, shared by the app and the connector's `cancel_meetings_in_range`) and drafts a notice per meeting that had role holders; a human sends it (ADR-0028).
+
 **Venue** — a club-level place meetings happen: a familiar name and one free-text address (at least one of the two). The club default, the standing schedule and each meeting point at a venue live, so editing its address changes every meeting that uses it, past ones included. Admin or VP Education adds, edits and archives venues (Club settings); a venue is archived, never deleted, and the club default's venue and the schedule's venue cannot be archived. Active venues' labels are unique within a club, ignoring case. A meeting's TMOD may pick any active venue of the club but never manage one (#1703, #1700).
 
 **Room** — free text beside a venue (at most 200 characters) at each level: club default, schedule, meeting. It never exists without its venue: "No venue" clears it. Rendered after the venue's label, `Hall · Room B`.

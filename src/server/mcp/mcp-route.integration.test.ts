@@ -201,6 +201,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"apply_agenda_template",
 			"assign_roles",
 			"cancel_meeting",
+			"cancel_meetings_in_range",
 			"claim_open_role",
 			"complete_meeting",
 			"confirm_my_role",
@@ -598,6 +599,15 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			theme: "Past",
 		});
 		const pastDate = utcToZonedWallTime(past, "America/Chicago").slice(0, 10);
+		const [seedMeeting] = await testDb
+			.select({ scheduledAt: meetings.scheduledAt, timezone: clubs.timezone })
+			.from(meetings)
+			.innerJoin(clubs, eq(clubs.id, meetings.clubId))
+			.where(eq(meetings.id, seed.meetingId));
+		const seedMeetingDate = utcToZonedWallTime(
+			seedMeeting.scheduledAt,
+			seedMeeting.timezone,
+		).slice(0, 10);
 		// #1630. The template tools preview against one of the club's own.
 		const [sweepTemplate] = await testDb
 			.insert(meetingTemplates)
@@ -751,6 +761,13 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			// role holder, so this is the one tool in the sweep whose text is BUILT
 			// from a guest row. It must name the guest and never the address. The
 			// restore follows so the meeting is back as the cases after this expect.
+			// #1855. A PREVIEW (no planHash), while the guest still holds a slot and
+			// the meeting is live: the plan lists each meeting's holders by name.
+			toolsCall("cancel_meetings_in_range", {
+				clubId: seed.clubId,
+				startDate: seedMeetingDate,
+				endDate: seedMeetingDate,
+			}),
 			toolsCall("cancel_meeting", { meetingId: seed.meetingId }),
 			toolsCall("restore_meeting", { meetingId: seed.meetingId }),
 			// #1283. The two member writes, LAST so the meeting is live again, and
@@ -993,6 +1010,11 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 		expect(
 			rawByTool.get("cancel_meeting"),
 			"cancel_meeting's notice must name the guest holding a role",
+		).toContain("Contactful Guest");
+		// The same positive half for the range preview (#1855).
+		expect(
+			rawByTool.get("cancel_meetings_in_range"),
+			"cancel_meetings_in_range's plan must name the guest holding a role",
 		).toContain("Contactful Guest");
 
 		// The positive half for `set_awards` and the awards in `get_agenda` (#1172,
