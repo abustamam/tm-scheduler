@@ -1301,6 +1301,14 @@ export interface PipelineGuestRow {
 	 * type-checking.
 	 */
 	conversionCreatedMembership?: boolean;
+	/**
+	 * For a conversion that CREATED the membership: whether an admin has changed
+	 * its status, club role or end date since (#1736), the undo's own test
+	 * (`membershipStatusEditedSince`). True means the undo only detaches the guest
+	 * and leaves the membership. Absent when the conversion reused one, or is not
+	 * undoable.
+	 */
+	conversionEditedSince?: boolean;
 	/** Earliest visited meeting date (derived — see `loadGuestPipeline`); null if none. */
 	firstVisitAt: Date | null;
 	/**
@@ -1627,7 +1635,12 @@ export async function loadGuestPipeline(
 		// board offering an Undo the server then refuses is precisely the bug the
 		// link comment above records.
 		db
-			.select({ guestId: guests.id, detail: activityLog.detail })
+			.select({
+				guestId: guests.id,
+				membershipId: guests.convertedMembershipId,
+				detail: activityLog.detail,
+				convertedAt: activityLog.createdAt,
+			})
 			.from(activityLog)
 			.innerJoin(
 				guests,
@@ -1641,7 +1654,8 @@ export async function loadGuestPipeline(
 					eq(activityLog.clubId, clubId),
 					eq(activityLog.action, "member_add"),
 				),
-			),
+			)
+			.orderBy(desc(activityLog.createdAt), desc(activityLog.id)),
 		// Invite drafts (#899). An invite to a meeting cancelled afterwards stays
 		// in the table but is not shown, so the filter is here rather than a
 		// delete on cancel. Latest first, so the first row per guest is
@@ -1694,10 +1708,38 @@ export async function loadGuestPipeline(
 	const slotsByGuest = new Map(slotRows.map((s) => [s.guestId, s]));
 	const reversible = new Set(linkRows.map((l) => l.guestId));
 	const undoable = new Map<string, boolean>();
+	// Whether an admin has changed a CREATED membership's status, club role or end
+	// date since the conversion (#1736): the undo's own predicate
+	// (`membershipStatusEditedSince`), so the confirm text names the outcome the
+	// undo will have (it detaches and leaves the membership) and not the removal.
+	const editedSince = new Map<string, boolean>();
+	// Newest record first and ONE per guest, as the writer reads it
+	// (`desc(createdAt), desc(id)`): an older conversion of the same guest onto the
+	// same membership must not decide what the undo will do.
+	const decided = new Set<string>();
+	const created: { guestId: string; membershipId: string; since: Date }[] = [];
 	for (const c of conversionRows) {
+		if (decided.has(c.guestId)) continue;
+		decided.add(c.guestId);
 		const rec = readConversionRecord(c.detail);
-		if (rec) undoable.set(c.guestId, rec.createdMembership);
+		if (!rec) continue;
+		undoable.set(c.guestId, rec.createdMembership);
+		if (rec.createdMembership && c.membershipId) {
+			created.push({
+				guestId: c.guestId,
+				membershipId: c.membershipId,
+				since: c.convertedAt,
+			});
+		}
 	}
+	const editedMemberships = await membershipsStatusEditedSince(
+		db,
+		clubId,
+		created.map((c) => ({ membershipId: c.membershipId, since: c.since })),
+	);
+	created.forEach((c, i) => {
+		editedSince.set(c.guestId, editedMemberships[i] === true);
+	});
 	const invitesByGuest = new Map<
 		string,
 		{
@@ -1745,6 +1787,7 @@ export async function loadGuestPipeline(
 			linkReversible: reversible.has(r.id),
 			conversionUndoable: undoable.has(r.id),
 			conversionCreatedMembership: undoable.get(r.id),
+			conversionEditedSince: editedSince.get(r.id),
 			visitCount: Number(v?.visitCount ?? 0),
 			firstVisitAt: v?.firstVisitAt ? new Date(v.firstVisitAt) : null,
 			inviteVisitCount: Number(inv?.visitCount ?? 0),
@@ -3991,12 +4034,14 @@ async function restoreGuestSpeeches(
 	guestId: string,
 	ownerPersonId: string,
 	ids: string[],
-): Promise<void> {
-	if (ids.length === 0) return;
-	await tx
+): Promise<string[]> {
+	if (ids.length === 0) return [];
+	const moved = await tx
 		.update(speeches)
 		.set({ personId: null, guestId })
-		.where(restorableSpeechesWhere(tx, guestId, ownerPersonId, ids));
+		.where(restorableSpeechesWhere(tx, guestId, ownerPersonId, ids))
+		.returning({ id: speeches.id });
+	return moved.map((s) => s.id);
 }
 
 /**
@@ -4121,6 +4166,13 @@ export interface UndoConversionInput {
 	clubId: string;
 	guestId: string;
 	actorMemberId: string | null;
+	/**
+	 * Runs inside the writer's transaction once every lock is held and the
+	 * conversion record is read, before anything is written (the `confirm_roles`
+	 * pattern, as `UnlinkInput.beforeWrite`). The connector re-derives the plan it
+	 * showed here and throws when it is no longer the approved one.
+	 */
+	beforeWrite?: (tx: DbOrTx) => Promise<void>;
 }
 
 /** A moved slot's `claimed_at` (ISO) and `speech_id` at convert time (#1754). */
@@ -4958,20 +5010,58 @@ async function membershipStatusEditedSince(
 		.from(activityLog)
 		.where(
 			and(
-				eq(activityLog.clubId, clubId),
-				eq(activityLog.action, "member_edit"),
-				eq(activityLog.targetType, "member"),
+				memberStatusEditRows(clubId),
 				eq(activityLog.targetId, membershipId),
 				since ? gte(activityLog.createdAt, since) : undefined,
-				or(
-					sql`${activityLog.detail}->'after'->>'status' is not null`,
-					sql`${activityLog.detail}->'after'->>'clubRole' is not null`,
-					sql`${activityLog.detail}->'endedAt' is not null`,
-				),
 			),
 		)
 		.limit(1);
 	return rows.length > 0;
+}
+
+/** What counts as an admin's status, role or end-date edit of a membership: the
+ *  ONE definition, shared by the undo's per-membership read above and the board's
+ *  batched read below (#1736). */
+function memberStatusEditRows(clubId: string) {
+	return and(
+		eq(activityLog.clubId, clubId),
+		eq(activityLog.action, "member_edit"),
+		eq(activityLog.targetType, "member"),
+		or(
+			sql`${activityLog.detail}->'after'->>'status' is not null`,
+			sql`${activityLog.detail}->'after'->>'clubRole' is not null`,
+			sql`${activityLog.detail}->'endedAt' is not null`,
+		),
+	);
+}
+
+/** `membershipStatusEditedSince` for many conversions in ONE query: one answer
+ *  per row, in order. */
+async function membershipsStatusEditedSince(
+	tx: DbOrTx,
+	clubId: string,
+	rows: { membershipId: string; since: Date }[],
+): Promise<boolean[]> {
+	if (rows.length === 0) return [];
+	const edits = await tx
+		.select({
+			membershipId: activityLog.targetId,
+			createdAt: activityLog.createdAt,
+		})
+		.from(activityLog)
+		.where(
+			and(
+				memberStatusEditRows(clubId),
+				inArray(activityLog.targetId, [
+					...new Set(rows.map((r) => r.membershipId)),
+				]),
+			),
+		);
+	return rows.map((r) =>
+		edits.some(
+			(e) => e.membershipId === r.membershipId && e.createdAt >= r.since,
+		),
+	);
 }
 
 /**
@@ -5260,6 +5350,54 @@ async function carryBallotRowsToGuest(
 	return out;
 }
 
+type UndoTx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+
+/** What one run of the undo did, beyond `UndoConversionResult`: the half of the
+ *  story a preview needs (#1736). Internal; `applyUndoGuestConversion` returns
+ *  only `result`, so what callers get is unchanged. */
+export interface UndoRun {
+	result: UndoConversionResult;
+	createdMembership: boolean;
+	guestName: string;
+	memberId: string;
+	memberName: string;
+	/** The status/role the undo wrote back onto a reused membership. */
+	statusRestoredTo?: "inactive" | "former";
+	clubRoleRestoredTo?: string;
+	/** Why a reused membership's lapse was left alone (#1752). */
+	leftBecause?: "not_active" | "other_guest" | "changed_since";
+	/** The status a membership the undo left alone stays at (a reused one too). */
+	statusLeftAs?: (typeof members.$inferSelect)["status"];
+	/** The slots the move-back UPDATE actually handed to the guest: the ids it
+	 *  RETURNED, not `result.slotIds` (a recorded slot someone else holds now is in
+	 *  that list and is skipped by the UPDATE). */
+	movedSlotIds: string[];
+	/** Upcoming slots a restore to `inactive`/`former` emptied (opened, speech
+	 *  link cleared). */
+	releasedSlotIds: string[];
+	/** Attendance-plan answers a restore to `former` deleted. */
+	planRowsDeleted: number;
+	/** Speeches the undo handed back to the guest. */
+	speechIds: string[];
+	/** Rows the membership's delete blanks (a key of `undoKeyPlan` to a count);
+	 *  empty unless the membership was deleted. */
+	blanked: Record<string, number>;
+	/** Ballot rows (open OR decided) the reuse path handed to the guest (#1735). */
+	carried: { votes: number; disqualifications: number };
+}
+
+/** A refusal `applyUndoGuestConversion` makes on purpose. The preview reports
+ *  these and ONLY these as blocking items: any other Error (a driver error, a
+ *  developer throw) is a bug and is rethrown. The message is the writer's own. */
+export class UndoRefusal extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "UndoRefusal";
+	}
+}
+
+export const UNDO_GUEST_NOT_FOUND_MESSAGE = "Guest not found in this club.";
+
 /**
  * Undo a convert-to-member (#618): the reverse of `applyConvertGuestToMember`.
  *
@@ -5386,8 +5524,20 @@ async function carryBallotRowsToGuest(
  */
 export async function applyUndoGuestConversion(
 	input: UndoConversionInput,
+	opts: {
+		/** Run on this transaction instead of opening one: the preview's savepoint. */
+		tx?: UndoTx;
+		/** Receives what the run decided, for the preview. It runs INSIDE the
+		 *  transaction, after the body and before commit, so a throw from it rolls
+		 *  the whole undo back: the connector uses that to refuse a run that
+		 *  differs from the plan the officer approved. */
+		report?: (run: UndoRun) => void;
+	} = {},
 ): Promise<UndoConversionResult> {
-	return db.transaction(async (tx) => {
+	// ONE body for the writer and the preview (`previewUndoGuestConversion` runs it
+	// in a savepoint it rolls back), so what a preview says and what an apply does
+	// cannot drift: one set of decisions, one set of refusals (#1736).
+	const body = async (tx: UndoTx): Promise<UndoRun> => {
 		// The lock protocol (ADR-0031): the club write lock, then the membership
 		// merge lock EXCLUSIVE (this path deletes the membership, #1217), then the
 		// Persons, then the guest row, then the membership row.
@@ -5405,7 +5555,7 @@ export async function applyUndoGuestConversion(
 			.from(guests)
 			.where(and(eq(guests.id, input.guestId), eq(guests.clubId, input.clubId)))
 			.limit(1);
-		if (!peek) throw new Error("Guest not found in this club.");
+		if (!peek) throw new UndoRefusal(UNDO_GUEST_NOT_FOUND_MESSAGE);
 		// The membership merge lock (#1035), EXCLUSIVE, before the guest row lock
 		// (#1217): this path deletes the membership, as a removal does, so it takes
 		// the same lock the removal takes, in the same place. The removal holds it,
@@ -5435,19 +5585,19 @@ export async function applyUndoGuestConversion(
 			.where(and(eq(guests.id, input.guestId), eq(guests.clubId, input.clubId)))
 			.limit(1)
 			.for("update");
-		if (!guest) throw new Error("Guest not found in this club.");
+		if (!guest) throw new UndoRefusal(UNDO_GUEST_NOT_FOUND_MESSAGE);
 		// A STRANDED guest lands here too, and refusing is right: its membership
 		// is already gone, so there is nothing to unwind, and #632 gave that row
 		// its ordinary stage and delete controls back.
 		if (!guest.convertedMembershipId) {
-			throw new Error(UNDO_NOT_CONVERTED_MESSAGE);
+			throw new UndoRefusal(UNDO_NOT_CONVERTED_MESSAGE);
 		}
 		const membershipId = guest.convertedMembershipId;
 		if (
 			(guest.personId ?? null) !== (peek.personId ?? null) ||
 			membershipId !== peek.convertedMembershipId
 		) {
-			throw new Error(RECORD_CHANGED_MESSAGE);
+			throw new UndoRefusal(RECORD_CHANGED_MESSAGE);
 		}
 
 		// Newest first and tie-broken on id, for the reason `findGuestByContact`
@@ -5473,7 +5623,7 @@ export async function applyUndoGuestConversion(
 			// absorbed side's `member_add`, and the guest now points at the keeper
 			// (#1322). The "remove the member from the roster" advice of
 			// `UNDO_NO_RECORD_MESSAGE` would delete THAT member, so say what happened.
-			throw new Error(
+			throw new UndoRefusal(
 				(await membershipHasMergeHistory(
 					tx,
 					input.clubId,
@@ -5499,6 +5649,7 @@ export async function applyUndoGuestConversion(
 			.select({
 				id: members.id,
 				personId: members.personId,
+				name: members.name,
 				status: members.status,
 				joinedAt: members.joinedAt,
 			})
@@ -5507,13 +5658,21 @@ export async function applyUndoGuestConversion(
 			.limit(1)
 			.for("update");
 		if (!membership || membership.personId !== peekMember?.personId) {
-			throw new Error(RECORD_CHANGED_MESSAGE);
+			throw new UndoRefusal(RECORD_CHANGED_MESSAGE);
 		}
 		// The Person the membership names NOW. The record's `personId` is who it
 		// named when convert ran, and a merge since may have deleted that Person: an
 		// account check read off a deleted row finds no account and lets the undo
 		// delete the membership of somebody who has signed in.
 		const memberPersonId = membership.personId;
+		if (input.beforeWrite) {
+			// Only when a caller re-derives its plan here (#1736), so the board's
+			// path is unchanged. No slot lock here: release takes slot then member and
+			// this takes member then slot, so an extra lock here would add another such
+			// path (40P01). The gap this leaves is closed by the caller comparing what the run really did, in
+			// `opts.report`, which throws to roll the transaction back.
+			await input.beforeWrite(tx);
+		}
 
 		if (record.createdMembership) {
 			// A merge since the convert (#1322). The merge folds an older row's join
@@ -5542,7 +5701,7 @@ export async function applyUndoGuestConversion(
 				(entry !== undefined &&
 					joinedBeforeConversion(membership.joinedAt, entry.createdAt))
 			) {
-				throw new Error(UNDO_MEMBERSHIP_MERGED_MESSAGE);
+				throw new UndoRefusal(UNDO_MEMBERSHIP_MERGED_MESSAGE);
 			}
 			// An admin decided something about this membership since the convert: a
 			// promotion, an end date, an inactive flag (#1698). The delete would take
@@ -5589,10 +5748,23 @@ export async function applyUndoGuestConversion(
 					},
 				});
 				return {
-					ok: true as const,
-					slotIds: [],
-					membershipDeleted: false,
+					result: {
+						ok: true as const,
+						slotIds: [],
+						membershipDeleted: false,
+						statusLeftAs: membership.status,
+					},
+					createdMembership: true,
+					guestName: guest.name,
+					memberId: membershipId,
+					memberName: membership.name,
 					statusLeftAs: membership.status,
+					movedSlotIds: [],
+					releasedSlotIds: [],
+					planRowsDeleted: 0,
+					speechIds: [],
+					blanked: {},
+					carried: { votes: 0, disqualifications: 0 },
 				};
 			}
 			// Another guest linked to this membership (#1322, decided 2026-10-26:
@@ -5605,7 +5777,7 @@ export async function applyUndoGuestConversion(
 				input.guestId,
 			);
 			if (firstLinked !== undefined) {
-				throw new Error(
+				throw new UndoRefusal(
 					UNDO_OTHER_GUEST_LINKED_MESSAGE([firstLinked, ...otherLinked]),
 				);
 			}
@@ -5690,10 +5862,10 @@ export async function applyUndoGuestConversion(
 				leftBecause === undefined);
 		if (person?.userId) {
 			if (record.createdMembership) {
-				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
+				throw new UndoRefusal(UNDO_MEMBER_HAS_ACCOUNT_MESSAGE);
 			}
 			if (restoresReusedMembership) {
-				throw new Error(UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE);
+				throw new UndoRefusal(UNDO_MEMBER_HAS_ACCOUNT_RESTORE_MESSAGE);
 			}
 		}
 
@@ -5716,7 +5888,7 @@ export async function applyUndoGuestConversion(
 		// deletes nothing, so a slot the convert did not move is not at risk, and
 		// #1202's rule is that old history must not block it.
 		if (record.createdMembership && held.some((s) => !moved.has(s.id))) {
-			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
+			throw new UndoRefusal(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
 		}
 
 		// Recorded slots the member holds that are no longer as convert left them
@@ -5740,7 +5912,7 @@ export async function applyUndoGuestConversion(
 			(record.createdMembership || record.reactivatedFrom) &&
 			leftWithMemberAtRead.length > 0
 		) {
-			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
+			throw new UndoRefusal(UNDO_MEMBER_HAS_HISTORY_MESSAGE("roles"));
 		}
 		const leftIds = new Set(leftWithMemberAtRead.map((s) => s.slotId));
 		const returnIds = record.slotIds.filter((id) => !leftIds.has(id));
@@ -5766,7 +5938,7 @@ export async function applyUndoGuestConversion(
 			// rows are untouched and refusing would strand the card at Joined.
 			if (check.scope === "touches" && !undoWritesMembership) continue;
 			if (await check.has(tx, membershipId, checkCtx)) {
-				throw new Error(
+				throw new UndoRefusal(
 					check.kind === "name"
 						? UNDO_MEMBER_NAME_HISTORY_MESSAGE(check.label)
 						: UNDO_MEMBER_HAS_HISTORY_MESSAGE(check.label),
@@ -5796,7 +5968,7 @@ export async function applyUndoGuestConversion(
 					.limit(1)
 			).length > 0
 		) {
-			throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("speech requests"));
+			throw new UndoRefusal(UNDO_MEMBER_HAS_HISTORY_MESSAGE("speech requests"));
 		}
 
 		// Votes still being counted (#1323): the delete nulls them. Only when the
@@ -5805,7 +5977,7 @@ export async function applyUndoGuestConversion(
 			record.createdMembership &&
 			(await hasOpenBallotVote(tx, membershipId, checkCtx))
 		) {
-			throw new Error(UNDO_OPEN_BALLOT_MESSAGE);
+			throw new UndoRefusal(UNDO_OPEN_BALLOT_MESSAGE);
 		}
 
 		if (record.createdMembership) {
@@ -5823,7 +5995,7 @@ export async function applyUndoGuestConversion(
 					),
 				);
 			if (Number(spoken?.n ?? 0) > 0) {
-				throw new Error(UNDO_MEMBER_HAS_HISTORY_MESSAGE("speeches"));
+				throw new UndoRefusal(UNDO_MEMBER_HAS_HISTORY_MESSAGE("speeches"));
 			}
 			const [enrolled] = await tx
 				.select({ n: count() })
@@ -5839,7 +6011,7 @@ export async function applyUndoGuestConversion(
 					),
 				);
 			if (Number(enrolled?.n ?? 0) > 0) {
-				throw new Error(
+				throw new UndoRefusal(
 					UNDO_MEMBER_HAS_HISTORY_MESSAGE("a Pathways enrolment"),
 				);
 			}
@@ -5849,6 +6021,7 @@ export async function applyUndoGuestConversion(
 		// guard is still required, because drizzle compiles `inArray(col, [])` to
 		// `false` and the UPDATE would be a no-op that reads exactly like success.
 		let movedMeetingIds: string[] = [];
+		let movedSlotIds: string[] = [];
 		if (returnIds.length > 0) {
 			const movedSlots = await tx
 				.update(roleSlots)
@@ -5866,11 +6039,12 @@ export async function applyUndoGuestConversion(
 				)
 				.returning({ id: roleSlots.id, meetingId: roleSlots.meetingId });
 			movedMeetingIds = [...new Set(movedSlots.map((s) => s.meetingId))];
+			movedSlotIds = movedSlots.map((s) => s.id);
 		}
 
 		// The speeches the conversion re-owned go back to the guest (#1523), before
 		// the membership or its Person can be deleted below.
-		await restoreGuestSpeeches(
+		const speechesReturned = await restoreGuestSpeeches(
 			tx,
 			input.guestId,
 			memberPersonId,
@@ -5884,6 +6058,8 @@ export async function applyUndoGuestConversion(
 		// What the delete blanks without refusing (#1322): counted just before it,
 		// under the locks, and named on the `member_remove` record below.
 		let blanked: Record<string, number> = {};
+		const releasedSlotIds: string[] = [];
+		let planRowsDeleted = 0;
 		if (record.createdMembership) {
 			blanked = await countBlankedKeys(tx, membershipId);
 			await tx.delete(members).where(eq(members.id, membershipId));
@@ -5946,8 +6122,9 @@ export async function applyUndoGuestConversion(
 					.where(eq(members.id, membershipId));
 				// Back to `former` is an ending like any other (#1342): a plan row
 				// written while the conversion had them active must not outlive it.
-				if (record.reactivatedFrom === "former")
-					await deletePlanRowsOfEndedMember(tx, membershipId);
+				if (record.reactivatedFrom === "former") {
+					planRowsDeleted = await deletePlanRowsOfEndedMember(tx, membershipId);
+				}
 				// Any non-active status releases upcoming roles, as
 				// `applySetMemberStatus` does (`releasing`, members-logic.ts, which inlines it
 				// and exports no helper; the same predicate and per-slot UPDATE, in slot-id order): a convert-woken member the
@@ -5989,6 +6166,7 @@ export async function applyUndoGuestConversion(
 							)
 							.returning({ id: roleSlots.id });
 						if (released.length === 0) continue;
+						releasedSlotIds.push(s.id);
 						await logActivity(tx, {
 							clubId: input.clubId,
 							actorMemberId: input.actorMemberId,
@@ -6090,12 +6268,223 @@ export async function applyUndoGuestConversion(
 		});
 
 		return {
-			ok: true as const,
-			slotIds: returnIds,
-			leftWithMember,
-			membershipDeleted: record.createdMembership,
+			result: {
+				ok: true as const,
+				slotIds: returnIds,
+				leftWithMember,
+				membershipDeleted: record.createdMembership,
+			},
+			createdMembership: record.createdMembership,
+			guestName: guest.name,
+			memberId: membershipId,
+			memberName: membership.name,
+			...(statusLeftAs === undefined && !record.createdMembership
+				? {
+						...(record.reactivatedFrom
+							? { statusRestoredTo: record.reactivatedFrom }
+							: {}),
+						...(record.demotedFrom
+							? { clubRoleRestoredTo: record.demotedFrom }
+							: {}),
+					}
+				: {}),
+			...(leftBecause !== undefined ? { leftBecause } : {}),
+			...(statusLeftAs !== undefined ? { statusLeftAs } : {}),
+			movedSlotIds,
+			releasedSlotIds,
+			planRowsDeleted,
+			speechIds: speechesReturned,
+			blanked,
+			carried: {
+				votes: carried.votes.length,
+				disqualifications: carried.disqualifications.length,
+			},
 		};
-	});
+	};
+	const exec = async (tx: UndoTx): Promise<UndoConversionResult> => {
+		const run = await body(tx);
+		opts.report?.(run);
+		return run.result;
+	};
+	return opts.tx ? exec(opts.tx) : db.transaction(exec);
+}
+
+/** The three things an undo can do to the membership (#1698, #1735). */
+export type UndoOutcome =
+	/** The conversion created the membership and nothing has changed it: it is
+	 *  removed and its roles go back to the guest. */
+	| "membership_removed"
+	/** The conversion created it but an admin has since changed its status, club
+	 *  role or end date: only the guest card returns to Following up. */
+	| "membership_kept_edited"
+	/** The conversion reused an existing membership: it stays, the guest is
+	 *  detached. */
+	| "membership_reused";
+
+export interface UndoPreviewSlot {
+	slotId: string;
+	meetingId: string;
+	scheduledAt: Date;
+	roleName: string;
+}
+
+export type UndoPreview =
+	| {
+			ok: true;
+			outcome: UndoOutcome;
+			guestName: string;
+			member: { id: string; name: string };
+			/** Roles the move-back actually hands to the guest (what its UPDATE
+			 *  returned, not every recorded slot). */
+			slotsReturned: UndoPreviewSlot[];
+			/** Roles that stay with the member (changed since the conversion). */
+			slotsLeftWithMember: UndoPreviewSlot[];
+			/** Upcoming roles the member holds that a restore to inactive/former
+			 *  empties (open, speech link cleared). */
+			slotsReleased: UndoPreviewSlot[];
+			/** Attendance-plan answers a restore to `former` deletes. */
+			planRowsDeleted: number;
+			/** Speeches that go back to the guest. */
+			speechIds: string[];
+			/** Rows the membership's delete blanks, by key (empty when it is kept). */
+			blanked: Record<string, number>;
+			/** The status the membership is left at, when an edit or a lapse made
+			 *  the undo leave it alone. */
+			statusLeftAs?: (typeof members.$inferSelect)["status"];
+			leftBecause?: "not_active" | "other_guest" | "changed_since";
+			/** A reused membership's wake-up the undo puts back. */
+			statusRestoredTo?: "inactive" | "former";
+			clubRoleRestoredTo?: string;
+			carriedVotes: number;
+			carriedDisqualifications: number;
+	  }
+	| { ok: false; code: UndoRefusalCode; message: string };
+
+export type UndoRefusalCode =
+	| "GUEST_NOT_IN_CLUB"
+	| "NOT_CONVERTED"
+	| "MEMBERSHIP_MERGED"
+	| "RECORD_CHANGED"
+	| "UNDO_REFUSED";
+
+/** Thrown inside the dry run's savepoint to roll it back with the answer. */
+class UndoDryRun extends Error {
+	constructor(readonly preview: UndoPreview) {
+		super("undo dry run");
+	}
+}
+
+/**
+ * What `applyUndoGuestConversion` would do for this guest right now, and the
+ * refusal it would make instead (#1736). Writes nothing.
+ *
+ * It RUNS the undo's own body (`applyUndoGuestConversion`) in a savepoint and
+ * rolls it back, so there is no second copy of the undo's predicates to drift:
+ * the three outcomes and every refusal are read off what the real code decided.
+ * The cost is that it takes the undo's locks for the length of the dry run. A
+ * refusal the body throws comes back as a `UNDO_REFUSED` item carrying the
+ * message the writer would have thrown; a database error is rethrown.
+ *
+ * Pass the writer's transaction to re-derive the plan under its locks.
+ */
+export async function previewUndoGuestConversion(
+	input: { clubId: string; guestId: string },
+	tx: DbOrTx = db,
+): Promise<UndoPreview> {
+	try {
+		await tx.transaction(async (sp) => {
+			let run: UndoRun | undefined;
+			await applyUndoGuestConversion(
+				{ ...input, actorMemberId: null },
+				{ tx: sp, report: (r) => (run = r) },
+			);
+			if (!run) throw new Error("previewUndoGuestConversion: no run");
+			const slotIds = [
+				...run.movedSlotIds,
+				...run.releasedSlotIds,
+				...(run.result.leftWithMember ?? []).map((s) => s.slotId),
+			];
+			const rows =
+				slotIds.length === 0
+					? []
+					: await sp
+							.select({
+								slotId: roleSlots.id,
+								meetingId: roleSlots.meetingId,
+								scheduledAt: meetings.scheduledAt,
+								roleName: roleDefinitions.name,
+							})
+							.from(roleSlots)
+							.innerJoin(meetings, eq(meetings.id, roleSlots.meetingId))
+							.innerJoin(
+								roleDefinitions,
+								eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+							)
+							.where(inArray(roleSlots.id, slotIds));
+			const byId = new Map(rows.map((r) => [r.slotId, r]));
+			const lines = (ids: string[]) =>
+				ids
+					.map((id) => byId.get(id))
+					.filter((r): r is UndoPreviewSlot => r !== undefined)
+					.sort(
+						(a, b) =>
+							a.scheduledAt.getTime() - b.scheduledAt.getTime() ||
+							a.slotId.localeCompare(b.slotId),
+					);
+			const outcome: UndoOutcome = !run.createdMembership
+				? "membership_reused"
+				: run.result.membershipDeleted
+					? "membership_removed"
+					: "membership_kept_edited";
+			throw new UndoDryRun({
+				ok: true,
+				outcome,
+				guestName: run.guestName,
+				member: { id: run.memberId, name: run.memberName },
+				slotsReturned: lines(run.movedSlotIds),
+				slotsReleased: lines(run.releasedSlotIds),
+				planRowsDeleted: run.planRowsDeleted,
+				speechIds: [...run.speechIds].sort(),
+				blanked: run.blanked,
+				slotsLeftWithMember: lines(
+					(run.result.leftWithMember ?? []).map((s) => s.slotId),
+				),
+				...(run.statusLeftAs !== undefined
+					? { statusLeftAs: run.statusLeftAs }
+					: {}),
+				...(run.leftBecause !== undefined
+					? { leftBecause: run.leftBecause }
+					: {}),
+				...(run.statusRestoredTo
+					? { statusRestoredTo: run.statusRestoredTo }
+					: {}),
+				...(run.clubRoleRestoredTo
+					? { clubRoleRestoredTo: run.clubRoleRestoredTo }
+					: {}),
+				carriedVotes: run.carried.votes,
+				carriedDisqualifications: run.carried.disqualifications,
+			});
+		});
+	} catch (e) {
+		if (e instanceof UndoDryRun) return e.preview;
+		// Only the undo's own refusals are blocking items. A driver error or a
+		// developer throw is a bug, not a refusal the officer can act on.
+		if (!(e instanceof UndoRefusal)) throw e;
+		return {
+			ok: false,
+			code: undoRefusalCode(e.message),
+			message: e.message,
+		};
+	}
+	throw new Error("previewUndoGuestConversion: dry run did not finish");
+}
+
+export function undoRefusalCode(message: string): UndoRefusalCode {
+	if (message === UNDO_NOT_CONVERTED_MESSAGE) return "NOT_CONVERTED";
+	if (message === UNDO_MEMBERSHIP_MERGED_MESSAGE) return "MEMBERSHIP_MERGED";
+	if (message === RECORD_CHANGED_MESSAGE) return "RECORD_CHANGED";
+	if (message === UNDO_GUEST_NOT_FOUND_MESSAGE) return "GUEST_NOT_IN_CLUB";
+	return "UNDO_REFUSED";
 }
 
 export interface LinkCandidate {

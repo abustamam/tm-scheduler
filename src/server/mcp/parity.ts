@@ -401,7 +401,9 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("guest-pipeline", "unlinkGuestFromMember", "admin", {
 		tool: "unlink_guest",
 	}),
-	row("guest-pipeline", "undoGuestConversion", "admin", { gap: true }),
+	row("guest-pipeline", "undoGuestConversion", "admin", {
+		tool: "undo_guest_conversion",
+	}),
 	row("guest-pipeline", "addGuestToClub", "admin", { gap: true }),
 	row("guest-pipeline", "separateGuest", "admin", { gap: true }),
 	row("guest-pipeline", "linkGuestAcrossClubs", "admin", { gap: true }),
