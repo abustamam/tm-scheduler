@@ -259,7 +259,9 @@ size:
   `captureMeetingGuestVisit` (`src/server/guest-pipeline-logic.ts`, #1690) and
   `submitAccessRequestLogic` (`src/server/access-requests-logic.ts`, #866) and
   `addTableTopicsSpeakerAsTimer` (`src/server/timings-logic.ts`, #1696: a claimed Timer
-  identity can mint a name-only guest). Add the next public PII path here.
+  identity can mint a name-only guest) and `requestPickedMemberSignIn`
+  (`src/server/picked-member-sign-in-logic.ts`, #1862: a session-less send of a sign-in
+  email to the address the club holds for a picked member). Add the next public PII path here.
 
 `/review-pr` prints a hint when a changed path is on that list; a silent hint is not a clean bill.
 gstack `/review` needs a real Codex pass, not a Claude-subagent fallback; record it as a

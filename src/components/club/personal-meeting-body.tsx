@@ -80,7 +80,7 @@ import {
 	Printer,
 	XCircle,
 } from "lucide-react";
-import { type ReactNode, useCallback, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import {
@@ -133,6 +133,7 @@ import type { PersonalMeetingView } from "#/server/personal-meeting";
 import { RoleCalendarButton } from "./add-to-calendar-button";
 import { buildDutyContext } from "./duty-context";
 import { DUTY_ROW, DutyMark, dutyLabelClass } from "./duty-row";
+import { OneTapSignIn, SignInSheetHost } from "./one-tap-sign-in";
 import { guideOpenState, RoleGuideSections } from "./role-guide-sections";
 
 /** The scannable stamp above a heading — the club shell header's own recipe,
@@ -254,6 +255,16 @@ export function PersonalMeetingBody({
 	// club-local date key and both writers validate a uuid.
 	const meetingUuid = view.meeting.id;
 
+	// Who a sign-in refusal's "Sign in" action opens the one-tap sheet for
+	// (#1862): only a name-picked viewer, since a signed-in one is never refused.
+	const signInIdentity = useMemo(
+		() =>
+			canRepick
+				? { clubId: view.club.id, memberId: view.member.id }
+				: undefined,
+		[canRepick, view.club.id, view.member.id],
+	);
+
 	// Undo writes the PREVIOUS answer back through `setPlannedAttendance`, with
 	// no release flag and no confirm flag: it restores an answer and destroys
 	// and confirms nothing (#1427).
@@ -271,12 +282,12 @@ export function PersonalMeetingBody({
 				);
 				await onChanged();
 			} catch (err) {
-				showWriteError(err, "Couldn't undo that.");
+				showWriteError(err, "Couldn't undo that.", signInIdentity);
 			} finally {
 				undoing.current = false;
 			}
 		},
-		[meetingUuid, onChanged, view.member.id],
+		[meetingUuid, onChanged, view.member.id, signInIdentity],
 	);
 
 	const sendAnswer = useCallback(
@@ -373,7 +384,7 @@ export function PersonalMeetingBody({
 				setPending(null);
 				await onChanged();
 			} catch (err) {
-				showWriteError(err, "Couldn't save that answer.");
+				showWriteError(err, "Couldn't save that answer.", signInIdentity);
 				// Deliberately NOT closing the dialog here: a failed release must stay
 				// open to retry rather than dismissing itself behind a toast.
 				setPending(null);
@@ -384,6 +395,7 @@ export function PersonalMeetingBody({
 			holdsRole,
 			meetingUuid,
 			onChanged,
+			signInIdentity,
 			undoAnswer,
 			view.planStatus,
 			view.club.id,
@@ -425,6 +437,21 @@ export function PersonalMeetingBody({
 					</div>
 				) : null}
 			</header>
+
+			{/* Sign in without typing an address (#1862): for a name-picked viewer
+			    only, and it hides itself for a guest, an ended membership or a
+			    signed-in session. The host below opens the same control as a sheet
+			    from a refused write's toast. */}
+			{canRepick ? (
+				<OneTapSignIn
+					variant="card"
+					clubId={view.club.id}
+					memberId={view.member.id}
+					returnTo={personalMeetingHref({ clubId, meetingId })}
+					lead="Sign in to change answers and manage your roles."
+				/>
+			) : null}
+			<SignInSheetHost />
 
 			{/* The one thing still owed, above the answer buttons (#1689): on a
 			    phone the checklist below starts after about eight other elements. */}
