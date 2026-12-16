@@ -7,6 +7,7 @@
  */
 import { renderToBuffer } from "@react-pdf/renderer";
 import { describe, expect, it } from "vitest";
+import { GREEN, RED, YELLOW } from "#/components/agenda/print-theme";
 import { ROLE_SHEETS } from "#/data/role-sheets";
 import type { AgendaSlot } from "#/lib/agenda-runsheet";
 import {
@@ -1400,5 +1401,59 @@ describe("sheet scripts adopt the club's role names (#520)", () => {
 			roleNames: { ...CANONICAL_SHEET_ROLE_NAMES, timer: "T".repeat(5_000) },
 		});
 		expect(capped.roleNames?.timer.length).toBe(RENDER_CAPS.roleName);
+	});
+});
+
+// #1772 — the Timer's log draws the Green / Yellow / Red VALUES like the printed
+// agenda's `TimingTrio`: bold, in print-theme's GREEN / YELLOW / RED.
+describe("Timer sheet timing cells are coloured like the printed agenda (#1772)", () => {
+	type El = { type?: unknown; props?: Record<string, unknown> };
+	/** Every Text element in a react-pdf tree whose only child is a string. */
+	function textNodes(node: unknown): { text: string; style: unknown[] }[] {
+		if (node == null || typeof node === "string") return [];
+		if (Array.isArray(node)) return node.flatMap(textNodes);
+		const el = node as El;
+		const children = el.props?.children;
+		const own =
+			typeof children === "string" && el.props?.style !== undefined
+				? [{ text: children, style: [el.props.style].flat(Infinity) }]
+				: [];
+		return [...own, ...textNodes(children)];
+	}
+	const nodes = textNodes(buildRoleSheetDoc("timer"));
+	const styleOf = (text: string) => {
+		const hit = nodes.find((n) => n.text === text);
+		if (!hit) throw new Error(`no cell reads "${text}"`);
+		return Object.assign({}, ...hit.style) as {
+			color?: string;
+			fontFamily?: string;
+		};
+	};
+
+	// protects=on the Timer's sheet the Green, Yellow and Red cell VALUES of a standard-window row are bold and drawn in print-theme's GREEN / YELLOW / RED, and the Assignment and Qualifies cells keep their ink;
+	// fails_when=a value cell falls back to the header's colour or ink, loses bold, or the colour moves onto the Assignment or Qualifies cell;
+	// no_claim=the cell TEXT (asserted unchanged below), page fit (the one-page suite), or the committed PDF (role-sheet-artifacts.test.ts)
+	it("draws Green, Yellow and Red values bold in GREEN / YELLOW / RED", () => {
+		const [assignment, g, y, r, qualifies] = standardTimingRows()[0];
+		// A value can repeat across columns of other rows; the FIRST row's cells
+		// are the ones asserted, and only where unique within the sheet.
+		const tones = [
+			[g, GREEN],
+			[y, YELLOW],
+			[r, RED],
+		] as const;
+		for (const [text, hex] of tones) {
+			const style = styleOf(text);
+			expect(style.color).toBe(hex);
+			expect(style.fontFamily).toBe("Helvetica-Bold");
+		}
+		expect(styleOf(assignment).color).not.toBe(GREEN);
+		expect(styleOf(qualifies).fontFamily).not.toBe("Helvetica-Bold");
+	});
+
+	it("leaves the cell text exactly as standardTimingRows gives it", () => {
+		const words = new Set(nodes.map((n) => n.text));
+		for (const row of standardTimingRows())
+			for (const cell of row) expect(words.has(cell), cell).toBe(true);
 	});
 });

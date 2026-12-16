@@ -38,6 +38,7 @@ import {
 	type ReactElement,
 	type ReactNode,
 } from "react";
+import { GREEN, RED, YELLOW } from "../components/agenda/print-theme";
 import type { RoleSheetKey } from "../data/role-sheets";
 import {
 	EVALUATION_TIMING_ASK,
@@ -256,7 +257,16 @@ const s = StyleSheet.create({
 	},
 });
 
-type Col = { label: string; flex: number; color?: string };
+type Col = {
+	label: string;
+	flex: number;
+	/** The header's colour, and the cells' too unless `cellColor` says otherwise. */
+	color?: string;
+	/** The cells' own colour and weight, for a column whose VALUES are drawn
+	 *  like the printed agenda's timing marks (#1772). */
+	cellColor?: string;
+	cellBold?: boolean;
+};
 
 /** A header row plus one row per entry in `rows` (empty strings = blank cells).
  *  A column's optional `color` tints both its header label and its cell text. */
@@ -288,7 +298,13 @@ function table(cols: Col[], rows: string[][]): ReactNode {
 					{ key: i, style: [s.td, { flexGrow: c.flex, flexBasis: 0 }] },
 					h(
 						Text,
-						{ style: [s.tdText, { color: c.color ?? C.ink }] },
+						{
+							style: [
+								s.tdText,
+								{ color: c.cellColor ?? c.color ?? C.ink },
+								...(c.cellBold ? [{ fontFamily: "Helvetica-Bold" }] : []),
+							],
+						},
 						row[i] ?? "",
 					),
 				),
@@ -676,9 +692,30 @@ function timer(fill?: RoleSheetFill): ReactNode {
 				table(
 					[
 						{ label: "Assignment", flex: 2 },
-						{ label: "Green (min)", flex: 1, color: C.green },
-						{ label: "Yellow", flex: 1, color: C.yellow },
-						{ label: "Red (max)", flex: 1, color: C.red },
+						// The VALUES are bold in the printed agenda's own green / yellow /
+						// red (`TimingTrio`, #1772) so the Timer's two papers look alike;
+						// the headers keep the Timer-card colours they had.
+						{
+							label: "Green (min)",
+							flex: 1,
+							color: C.green,
+							cellColor: GREEN,
+							cellBold: true,
+						},
+						{
+							label: "Yellow",
+							flex: 1,
+							color: C.yellow,
+							cellColor: YELLOW,
+							cellBold: true,
+						},
+						{
+							label: "Red (max)",
+							flex: 1,
+							color: C.red,
+							cellColor: RED,
+							cellBold: true,
+						},
 						{ label: "Qualifies", flex: 1.6 },
 					],
 					standardTimingRows(fill?.tableTopicsLimits),

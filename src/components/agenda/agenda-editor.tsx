@@ -1361,6 +1361,21 @@ function RowActions({
  * The route re-checks the id against the viewer's own admin clubs, so this is a
  * hint about which club is meant, not a grant.
  */
+/** The coloured dot before a timing mark (#1772). Decoration only: the word
+ *  after it names the colour, so the text stays in the ink it always had. */
+function SignalDot({ tone }: { tone: "green" | "yellow" | "red" }) {
+	const cls = {
+		green: "text-timer-green",
+		yellow: "text-timer-yellow",
+		red: "text-timer-red",
+	}[tone];
+	return (
+		<span aria-hidden="true" data-testid="signal-dot" className={cls}>
+			●
+		</span>
+	);
+}
+
 function ClubSettingsLink({ clubUuid }: { clubUuid: string }) {
 	return (
 		<Link
@@ -1534,10 +1549,11 @@ function RowDetail({
 							data-testid={`agenda-row-club-marks-${row.id}`}
 						>
 							<span className="font-semibold text-sm">Timing</span>
-							<p className="text-sm tabular-nums">
-								Green {formatTimingClock(row.markGreen)} · Yellow{" "}
-								{formatTimingClock(row.markYellow)} · Red{" "}
-								{formatTimingClock(row.markRed)}
+							<p className="text-sm tabular-nums" data-testid="club-marks-line">
+								<SignalDot tone="green" /> Green{" "}
+								{formatTimingClock(row.markGreen)} · <SignalDot tone="yellow" />{" "}
+								Yellow {formatTimingClock(row.markYellow)} ·{" "}
+								<SignalDot tone="red" /> Red {formatTimingClock(row.markRed)}
 							</p>
 							<p className="text-muted-foreground text-xs">
 								Set once for the whole club, not per meeting — every agenda, the

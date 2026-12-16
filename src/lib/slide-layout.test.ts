@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { VISITING_TOASTMASTER_LEGEND } from "./agenda";
 import type { HandoffTarget, Slide } from "./agenda-slides";
-import { slideLayout, slideName } from "./slide-layout";
+import { bulletRows, slideLayout, slideName } from "./slide-layout";
 
 // `slideLayout` maps `ballotUrl` straight through without reading it — this
 // suite is about the resulting header/body, never the QR (#510), so one
@@ -1382,12 +1382,85 @@ describe("templated-meeting layouts (#agenda-templates)", () => {
 			},
 		});
 		expect(body.items[0]).toBe("5–7 minutes, judged");
-		expect(body.items[1]).toBe("Signals: 5:00 green · 6:00 yellow · 7:00 red");
+		// #1772: the signals are no longer a `Signals: …` string item. They ride
+		// in `body.signals` and `bulletRows` draws them between the detail and
+		// `Qualifies:`, the place the string sat.
+		expect(body.items.some((i) => i.startsWith("Signals:"))).toBe(false);
 		// The ±30s grace window (#357) spelled out, because in a contest it is the
 		// disqualification rule rather than a courtesy — and the one number the
 		// room and the Chief Judge must not learn differently.
-		expect(body.items[2]).toBe("Qualifies: 4:30–7:30");
+		expect(body.items[1]).toBe("Qualifies: 4:30–7:30");
 		expect(body.link).toBeNull();
+	});
+
+	const timedBeat = (word: string | null, detail: string | null): Slide => ({
+		kind: "templateBeat",
+		notes: [],
+		word,
+		definition: word ? "a happy accident" : null,
+		label: "Prepared speech 1 · Ada Lovelace",
+		detail,
+		minutes: 7,
+		timing: {
+			green: "5:00",
+			yellow: "6:00",
+			red: "7:00",
+			qualifies: "4:30–7:30",
+		},
+	});
+
+	// protects=a timed beat's marks reach the renderers as `signals` (3 marks, positioned where the grey string sat) and as exactly ONE bullet row in `bulletRows`, ahead of Qualifies and the Word of the Day;
+	// fails_when=the `Signals:` string comes back, the marks are dropped or reordered, the signals line is counted as zero or several bullets, or it moves after the Word of the Day (the note under the word would then attach to the signals);
+	// no_claim=how the line is drawn (meeting-present.test.tsx, deck-to-pptx.test.ts)
+	it("a timed beat carries its marks as signals, one bullet in its old place (#1772)", () => {
+		const body = bulletsOf(timedBeat("Serendipity", "5–7 minutes, judged"));
+		expect(body.signals).toEqual({
+			green: "5:00",
+			yellow: "6:00",
+			red: "7:00",
+			before: 1,
+		});
+		expect(bulletRows(body).map((r) => r.kind)).toEqual([
+			"text",
+			"signals",
+			"text",
+			"text",
+		]);
+		expect(
+			bulletRows(body).map((r) => (r.kind === "text" ? r.text : "signals")),
+		).toEqual([
+			"5–7 minutes, judged",
+			"signals",
+			"Qualifies: 4:30–7:30",
+			"Word of the Day: “Serendipity”",
+		]);
+	});
+
+	// protects=a beat with no marks draws no signals line, and every other bullets slide sets `signals: null`;
+	// fails_when=an untimed beat (or the speech / Table Topics bullets) gets a signals object, so the room is shown three dots for marks nobody set;
+	// no_claim=the "Time: N min" line, asserted below
+	it("an untimed beat and the standard bullets slides have no signals (#1772)", () => {
+		const untimed: Slide = {
+			...(timedBeat(null, null) as Extract<Slide, { kind: "templateBeat" }>),
+			timing: null,
+		};
+		const body = bulletsOf(untimed);
+		expect(body.signals).toBeNull();
+		expect(bulletRows(body).every((r) => r.kind === "text")).toBe(true);
+		const l = slideLayout(
+			{
+				kind: "tableTopics",
+				master: "Ada",
+				timing: "1:00–2:00",
+				word: null,
+				definition: null,
+				notes: [],
+			},
+			null,
+		);
+		if (l.chrome !== "content" || l.body.form !== "bullets")
+			throw new Error("expected bullets");
+		expect(l.body.signals).toBeNull();
 	});
 
 	const ttBeat = (word: string | null, definition: string | null): Slide => ({

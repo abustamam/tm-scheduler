@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { PanelTop, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import {
+	Fragment,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -37,8 +38,10 @@ import {
 import type { AwardWinner } from "#/lib/project-awards";
 import { fitScale } from "#/lib/slide-fit";
 import {
+	bulletRows,
 	footerDate,
 	type Line,
+	type SignalMarks,
 	type SlideLayout,
 	SPLASH_LOGO_HEIGHT_PCT,
 	SPLASH_LOGO_MAX_WIDTH_PCT,
@@ -1131,14 +1134,18 @@ function BodyView({
 	if (body.form === "bullets") {
 		return (
 			<div className="flex flex-col gap-[3cqw]">
-				{body.items.map((t, idx) => (
+				{bulletRows(body).map((row, idx) => (
 					<div
 						// biome-ignore lint/suspicious/noArrayIndexKey: bullet items have no stable id and can repeat
 						key={idx}
 						className="flex gap-[1.6cqw] text-[4.3cqw] font-bold leading-tight"
 					>
 						<span>•</span>
-						<span>{t}</span>
+						{row.kind === "signals" ? (
+							<SignalsLine marks={row.marks} />
+						) : (
+							<span>{row.text}</span>
+						)}
 					</div>
 				))}
 				{body.link ? (
@@ -1270,5 +1277,33 @@ function LineView({
 		>
 			{line.text}
 		</div>
+	);
+}
+
+/** The timed beat's marks, one coloured dot before each, in the ink of the
+ *  rest of the slide so the words keep their contrast on every ground (#1772).
+ *  The dot is decoration: the word after it carries the meaning. */
+function SignalsLine({ marks }: { marks: SignalMarks }) {
+	const items = [
+		{ dot: "text-timer-green", text: `${marks.green} green` },
+		{ dot: "text-timer-yellow", text: `${marks.yellow} yellow` },
+		{ dot: "text-timer-red", text: `${marks.red} red` },
+	];
+	return (
+		<span data-testid="signals-line">
+			{items.map((m, i) => (
+				// A real space between marks, so a copied or read-aloud line does
+				// not run "green" into the next "5:00"; the margin is the extra gap.
+				<Fragment key={m.dot}>
+					{i > 0 ? " " : null}
+					<span className={i > 0 ? "ml-[1.6cqw]" : undefined}>
+						<span aria-hidden="true" data-testid="signal-dot" className={m.dot}>
+							●
+						</span>{" "}
+						{m.text}
+					</span>
+				</Fragment>
+			))}
+		</span>
 	);
 }
