@@ -37,7 +37,6 @@ import {
 	guestInvites,
 	guests,
 	meetingAttendance,
-	meetingAttendancePlan,
 	meetingAwards,
 	meetingCandidateDisqualifications,
 	meetings,
@@ -5380,6 +5379,9 @@ export interface UndoRun {
 	planRowsDeleted: number;
 	/** Speeches the undo handed back to the guest. */
 	speechIds: string[];
+	/** Rows the membership's delete blanks (a key of `undoKeyPlan` to a count);
+	 *  empty unless the membership was deleted. */
+	blanked: Record<string, number>;
 	/** Ballot rows (open OR decided) the reuse path handed to the guest (#1735). */
 	carried: { votes: number; disqualifications: number };
 }
@@ -5525,7 +5527,10 @@ export async function applyUndoGuestConversion(
 	opts: {
 		/** Run on this transaction instead of opening one: the preview's savepoint. */
 		tx?: UndoTx;
-		/** Receives what the run decided, for the preview. */
+		/** Receives what the run decided, for the preview. It runs INSIDE the
+		 *  transaction, after the body and before commit, so a throw from it rolls
+		 *  the whole undo back: the connector uses that to refuse a run that
+		 *  differs from the plan the officer approved. */
 		report?: (run: UndoRun) => void;
 	} = {},
 ): Promise<UndoConversionResult> {
@@ -5661,27 +5666,11 @@ export async function applyUndoGuestConversion(
 		// delete the membership of somebody who has signed in.
 		const memberPersonId = membership.personId;
 		if (input.beforeWrite) {
-			// Only when a caller re-derives its plan here (#1736), so the board's path
-			// is unchanged. The dry run inside `beforeWrite` runs in a savepoint whose
-			// rollback frees the locks it took, so without this a reassignment could
-			// land between the re-check and the write below. Locks the recorded slots
-			// and every slot the member holds (the ones a restore may empty), in id
-			// order, AFTER the member row: the order the writes below take them in, so
-			// no new inversion.
-			const lockIds = record.slotIds;
-			await tx
-				.select({ id: roleSlots.id })
-				.from(roleSlots)
-				.where(
-					lockIds.length > 0
-						? or(
-								inArray(roleSlots.id, lockIds),
-								eq(roleSlots.assignedMemberId, membershipId),
-							)
-						: eq(roleSlots.assignedMemberId, membershipId),
-				)
-				.orderBy(asc(roleSlots.id))
-				.for("update");
+			// Only when a caller re-derives its plan here (#1736), so the board's
+			// path is unchanged. No slot lock here: release takes slot then member and
+			// this takes member then slot, so one would deadlock (40P01). The gap this
+			// leaves is closed by the caller comparing what the run really did, in
+			// `opts.report`, which throws to roll the transaction back.
 			await input.beforeWrite(tx);
 		}
 
@@ -5774,6 +5763,7 @@ export async function applyUndoGuestConversion(
 					releasedSlotIds: [],
 					planRowsDeleted: 0,
 					speechIds: [],
+					blanked: {},
 					carried: { votes: 0, disqualifications: 0 },
 				};
 			}
@@ -6133,17 +6123,7 @@ export async function applyUndoGuestConversion(
 				// Back to `former` is an ending like any other (#1342): a plan row
 				// written while the conversion had them active must not outlive it.
 				if (record.reactivatedFrom === "former") {
-					// The helper returns nothing, so the count is the member's rows
-					// before less the rows after: no second copy of its predicate.
-					const planRows = () =>
-						tx
-							.select({ n: count() })
-							.from(meetingAttendancePlan)
-							.where(eq(meetingAttendancePlan.memberId, membershipId))
-							.then((r) => Number(r[0]?.n ?? 0));
-					const before = await planRows();
-					await deletePlanRowsOfEndedMember(tx, membershipId);
-					planRowsDeleted = before - (await planRows());
+					planRowsDeleted = await deletePlanRowsOfEndedMember(tx, membershipId);
 				}
 				// Any non-active status releases upcoming roles, as
 				// `applySetMemberStatus` does (`releasing`, members-logic.ts, which inlines it
@@ -6314,6 +6294,7 @@ export async function applyUndoGuestConversion(
 			releasedSlotIds,
 			planRowsDeleted,
 			speechIds: speechesReturned,
+			blanked,
 			carried: {
 				votes: carried.votes.length,
 				disqualifications: carried.disqualifications.length,
@@ -6365,6 +6346,8 @@ export type UndoPreview =
 			planRowsDeleted: number;
 			/** Speeches that go back to the guest. */
 			speechIds: string[];
+			/** Rows the membership's delete blanks, by key (empty when it is kept). */
+			blanked: Record<string, number>;
 			/** The status the membership is left at, when an edit or a lapse made
 			 *  the undo leave it alone. */
 			statusLeftAs?: (typeof members.$inferSelect)["status"];
@@ -6462,6 +6445,7 @@ export async function previewUndoGuestConversion(
 				slotsReleased: lines(run.releasedSlotIds),
 				planRowsDeleted: run.planRowsDeleted,
 				speechIds: [...run.speechIds].sort(),
+				blanked: run.blanked,
 				slotsLeftWithMember: lines(
 					(run.result.leftWithMember ?? []).map((s) => s.slotId),
 				),

@@ -31,6 +31,7 @@ import {
 	type UndoOutcome,
 	type UndoPreviewSlot,
 	UndoRefusal,
+	type UndoRun,
 	undoRefusalCode,
 } from "#/server/guest-pipeline-logic";
 import { RECORD_CHANGED_MESSAGE } from "#/server/guests-logic";
@@ -75,12 +76,64 @@ const roleList = (slots: UndoPreviewSlot[], timezone: string) =>
 		.map((s) => `${s.roleName} on ${localDateKey(s.scheduledAt, timezone)}`)
 		.join("; ");
 
-/** Thrown from the writer's `beforeWrite`: the plan under the lock is not the approved one. */
+/** Thrown from the writer's `beforeWrite` (the plan under the lock is not the
+ *  approved one) or from `report` (the run differs from the plan re-derived in
+ *  `beforeWrite`; the throw rolls the transaction back). Without a `plan`, the
+ *  catch builds a fresh one outside the aborted transaction. */
 class StalePlan extends Error {
-	constructor(readonly plan: Plan) {
+	constructor(readonly plan?: Plan) {
 		super("PLAN_STALE");
 	}
 }
+
+const sortedIds = (a: string[]) => [...a].sort();
+
+/** What a plan and a run must agree on, in one comparable string. */
+function signature(x: {
+	outcome: UndoOutcome | null;
+	moved: string[];
+	released: string[];
+	leftWith: string[];
+	planRowsDeleted: number;
+	speechIds: string[];
+	blanked: Record<string, number>;
+}): string {
+	return JSON.stringify([
+		x.outcome,
+		sortedIds(x.moved),
+		sortedIds(x.released),
+		sortedIds(x.leftWith),
+		x.planRowsDeleted,
+		sortedIds(x.speechIds),
+		Object.entries(x.blanked).sort(([a], [b]) => a.localeCompare(b)),
+	]);
+}
+
+const planSignature = (p: Plan) =>
+	signature({
+		outcome: p.outcome,
+		moved: p.slotsReturned.map((s) => s.slotId),
+		released: p.slotsReleased.map((s) => s.slotId),
+		leftWith: p.slotsLeftWithMember.map((s) => s.slotId),
+		planRowsDeleted: p.planRowsDeleted,
+		speechIds: p.speechIds,
+		blanked: p.blanked,
+	});
+
+const runSignature = (r: UndoRun) =>
+	signature({
+		outcome: !r.createdMembership
+			? "membership_reused"
+			: r.result.membershipDeleted
+				? "membership_removed"
+				: "membership_kept_edited",
+		moved: r.movedSlotIds,
+		released: r.releasedSlotIds,
+		leftWith: (r.result.leftWithMember ?? []).map((s) => s.slotId),
+		planRowsDeleted: r.planRowsDeleted,
+		speechIds: r.speechIds,
+		blanked: r.blanked,
+	});
 
 interface Plan {
 	guest: { id: string; name: string } | null;
@@ -97,6 +150,8 @@ interface Plan {
 	planRowsDeleted: number;
 	/** Which speeches go back; the hash covers the ids, not just the count. */
 	speechIds: string[];
+	/** Rows elsewhere the membership's delete blanks, by key (counts only). */
+	blanked: Record<string, number>;
 	statusLeftAs: string | null;
 	willSay: string[];
 	blocking: { code: string; message: string }[];
@@ -122,7 +177,9 @@ export const undoGuestConversionTool: McpToolDefinition = {
 			"held go back to the guest, listed; (2) the conversion created it but an " +
 			"admin has since changed its status or club role: only the guest card " +
 			"returns, and the member is left as they are; (3) the conversion used an " +
-			"existing member: the membership stays and the guest is detached. " +
+			"existing member: the membership stays and the guest is detached; a member " +
+			"the conversion woke goes back to inactive or former and loses their " +
+			"upcoming roles. " +
 			"Refused, with the reason, for a guest that is not converted, whose " +
 			"membership has been merged, or whose membership holds history a removal " +
 			"would destroy. To reverse a mere link, use unlink_guest. Call once " +
@@ -154,6 +211,7 @@ export const undoGuestConversionTool: McpToolDefinition = {
 					slotsReleased: [],
 					planRowsDeleted: 0,
 					speechIds: [],
+					blanked: {},
 					statusLeftAs: null,
 					willSay: [],
 					blocking: [{ code: pv.code, message: pv.message }],
@@ -234,6 +292,16 @@ export const undoGuestConversionTool: McpToolDefinition = {
 					`${pv.speechIds.length} speech${pv.speechIds.length === 1 ? "" : "es"} the conversion re-owned go${pv.speechIds.length === 1 ? "es" : ""} back to the guest.`,
 				);
 			}
+			const blankedTotal = Object.values(pv.blanked).reduce((a, b) => a + b, 0);
+			if (blankedTotal > 0) {
+				willSay.push(
+					`Removing the membership also blanks ${blankedTotal} reference${blankedTotal === 1 ? "" : "s"} to it elsewhere (${Object.entries(
+						pv.blanked,
+					)
+						.map(([k, n]) => `${k}: ${n}`)
+						.join(", ")}); the rows stay, the member link is cleared.`,
+				);
+			}
 			return {
 				guest: { id: guestId, name: pv.guestName },
 				member: pv.member,
@@ -243,6 +311,7 @@ export const undoGuestConversionTool: McpToolDefinition = {
 				slotsReleased: pv.slotsReleased.map(slotLine),
 				planRowsDeleted: pv.planRowsDeleted,
 				speechIds: pv.speechIds,
+				blanked: pv.blanked,
 				statusLeftAs: pv.statusLeftAs ?? null,
 				willSay,
 				blocking: [],
@@ -278,6 +347,9 @@ export const undoGuestConversionTool: McpToolDefinition = {
 
 		try {
 			let moved = 0;
+			// Set by `beforeWrite`: the plan re-derived under the writer's locks,
+			// which `report` compares the real run against.
+			let derived: Plan | undefined;
 			const r = await applyUndoGuestConversion(
 				{
 					clubId: club.clubId,
@@ -288,10 +360,22 @@ export const undoGuestConversionTool: McpToolDefinition = {
 					beforeWrite: async (tx) => {
 						const fresh = await buildPlan(tx);
 						if (hashOf(fresh) !== args.planHash) throw new StalePlan(fresh);
+						derived = fresh;
 					},
 				},
-				// What the UPDATE actually moved, not every recorded slot.
-				{ report: (run) => (moved = run.movedSlotIds.length) },
+				{
+					// Runs inside the writer's transaction, after the body and before
+					// commit: a throw rolls the undo back. The slot locks the plan was
+					// derived without (taking them deadlocks against a release) leave a
+					// window for a reassignment; this closes it by comparing what the
+					// run really did with what was approved.
+					report: (run) => {
+						moved = run.movedSlotIds.length;
+						if (!derived || planSignature(derived) !== runSignature(run)) {
+							throw new StalePlan();
+						}
+					},
+				},
 			);
 			return {
 				applied: true,
@@ -304,9 +388,11 @@ export const undoGuestConversionTool: McpToolDefinition = {
 			};
 		} catch (e) {
 			if (e instanceof StalePlan) {
+				// Outside the aborted transaction when the throw came from `report`.
+				const fresh = e.plan ?? (await buildPlan());
 				throw new McpError("PLAN_STALE", PLAN_STALE_MESSAGE, {
-					plan: withClub(e.plan),
-					planHash: hashOf(e.plan),
+					plan: withClub(fresh),
+					planHash: hashOf(fresh),
 				});
 			}
 			if (e instanceof UndoRefusal) {

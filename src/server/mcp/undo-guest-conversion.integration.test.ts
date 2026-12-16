@@ -53,6 +53,9 @@ const seam = vi.hoisted(() => ({
 	// Replaces the writer: what it throws when it loses a race this file cannot
 	// stage for real (the guest's pointer moving between its peek and its lock).
 	failWith: null as null | (() => Error),
+	// Runs right after the tool's `beforeWrite` re-check passed, inside the
+	// writer's transaction: the window only the report-time comparison covers.
+	afterBeforeWrite: null as null | (() => Promise<void>),
 }));
 vi.mock("#/server/guest-pipeline-logic", async (importOriginal) => {
 	const real =
@@ -69,7 +72,21 @@ vi.mock("#/server/guest-pipeline-logic", async (importOriginal) => {
 			const fail = seam.failWith;
 			seam.failWith = null;
 			if (fail) throw fail();
-			return real.applyUndoGuestConversion(input, opts);
+			const after = seam.afterBeforeWrite;
+			seam.afterBeforeWrite = null;
+			const wrapped =
+				after && input.beforeWrite
+					? {
+							...input,
+							beforeWrite: async (
+								tx: Parameters<typeof input.beforeWrite>[0],
+							) => {
+								await input.beforeWrite?.(tx);
+								await after();
+							},
+						}
+					: input;
+			return real.applyUndoGuestConversion(wrapped, opts);
 		},
 	};
 });
@@ -97,6 +114,7 @@ const strayPeople: string[] = [];
 afterEach(async () => {
 	seam.beforeApply = null;
 	seam.failWith = null;
+	seam.afterBeforeWrite = null;
 	for (const s of seeded.splice(0).reverse()) {
 		await cleanup(s.clubId, [s.adminUserId, s.memberUserId]);
 	}
@@ -638,6 +656,36 @@ describe.skipIf(!hasTestDb)(
 describe.skipIf(!hasTestDb)(
 	"undo_guest_conversion: roles that do not go back (fix round 1, B)",
 	() => {
+		it("a role that changes after the tool's re-check but before the write is caught at report time: PLAN_STALE, nothing written", async () => {
+			const { s, token } = await setup();
+			const c = await convertedReuse(s, "Window Wes");
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(slotIdsOf(p.plan.slotsReturned)).toEqual([c.slotId]);
+			// After `beforeWrite` agreed with the plan, the recorded role is opened,
+			// so the real move-back would hand the guest nothing.
+			seam.afterBeforeWrite = async () => {
+				await testDb
+					.update(roleSlots)
+					.set({ assignedMemberId: null, status: "open" })
+					.where(eq(roleSlots.id, c.slotId));
+			};
+			const before = await logCount(s.clubId);
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("PLAN_STALE");
+			const fresh = (
+				o.err as { detail: { plan: { slotsReturned: unknown[] } } }
+			).detail.plan;
+			expect(fresh.slotsReturned).toEqual([]);
+			// The transaction rolled back: still joined, the role not handed over,
+			// and no activity row written.
+			expect((await guestRow(c.guestId))?.stage).toBe("joined");
+			expect((await holder(c.slotId))?.g).toBeNull();
+			expect(await logCount(s.clubId)).toBe(before);
+		});
+
 		it("a recorded role someone else holds now is not listed and not counted; reassigning it after the preview is PLAN_STALE", async () => {
 			const { s, token } = await setup();
 			const c = await convertedReuse(s, "Moved Mo");
@@ -867,7 +915,14 @@ describe.skipIf(!hasTestDb)(
 			const guestId = await mkGuest(s.clubId, "Speech Sal");
 			const [sp] = await testDb
 				.insert(speeches)
-				.values({ guestId, title: "Imported" })
+				.values({
+					guestId,
+					title: "Imported",
+					// Backdated: the writer compares this (microseconds) with the
+					// conversion entry's createdAt cut to milliseconds, so a speech
+					// inserted in the same millisecond as the convert reads as later.
+					createdAt: new Date(Date.now() - 3_600_000),
+				})
 				.returning({ id: speeches.id });
 			const res = await applyConvertGuestToMember({
 				clubId: s.clubId,
