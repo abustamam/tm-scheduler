@@ -50,6 +50,12 @@ export interface NewMeeting {
 	 */
 	joinUrl?: string | null;
 	/**
+	 * The status the row is born with. Defaults to `scheduled`. A range cancel
+	 * (#1855) inserts a placeholder as `cancelled`, so the top-up treats its date
+	 * as taken (ADR-0021 decision 4) and never creates a live meeting there.
+	 */
+	status?: "scheduled" | "cancelled";
+	/**
 	 * The club's timezone, when the caller already holds it; otherwise
 	 * `insertMeetingWithSlots` reads it, to derive `slot_date` (#1521).
 	 */
@@ -127,6 +133,7 @@ export async function insertMeetingWithSlots(
 			clubId: m.clubId,
 			scheduledAt: m.scheduledAt,
 			slotDate,
+			status: m.status ?? "scheduled",
 			lengthMinutes: m.lengthMinutes,
 			location: m.location,
 			venueId: m.venueId ?? null,

@@ -1219,11 +1219,19 @@ export async function applyReopenMeeting(input: {
  * can be cancelled, one that has started cannot, even before its club-local day
  * ends. Restore keeps the day rule; see `applyRestoreMeeting`.
  */
-export async function applyCancelMeeting(input: {
-	meetingId: string;
-	actorMemberId: string | null;
-}) {
-	return db.transaction(async (tx) => {
+export async function applyCancelMeeting(
+	input: {
+		meetingId: string;
+		actorMemberId: string | null;
+		via?: "range";
+		withinLocalDates?: { start: string; end: string };
+	},
+	/** A transaction the caller holds (#1855); omitted, this opens its own. */
+	conn?: CancelTx,
+) {
+	// The write stays inside THIS function, whichever transaction it runs on:
+	// `meeting-writers.guard.test.ts` classifies it by name as a lifecycle unit.
+	const run = async (tx: CancelTx) => {
 		const meeting = await lockMeetingForSlotEdit(tx, input.meetingId);
 		if (isMeetingLocked(meeting.status)) {
 			throw new Error(MEETING_CANCEL_COMPLETED_MESSAGE);
@@ -1236,6 +1244,23 @@ export async function applyCancelMeeting(input: {
 		if (isMeetingCancelled(meeting.status)) {
 			throw new Error(MEETING_ALREADY_CANCELLED_MESSAGE);
 		}
+		if (input.withinLocalDates) {
+			const club = await tx.query.clubs.findFirst({
+				where: eq(clubs.id, meeting.clubId),
+				columns: { timezone: true },
+			});
+			if (!club) throw new Error("Club not found.");
+			const date = utcToZonedWallTime(meeting.scheduledAt, club.timezone).slice(
+				0,
+				10,
+			);
+			if (
+				date < input.withinLocalDates.start ||
+				date > input.withinLocalDates.end
+			) {
+				throw new Error(MEETING_MOVED_OUT_OF_RANGE_MESSAGE);
+			}
+		}
 		await tx
 			.update(meetings)
 			.set({ status: "cancelled" })
@@ -1246,10 +1271,40 @@ export async function applyCancelMeeting(input: {
 			action: "meeting_edit",
 			targetType: "meeting",
 			targetId: input.meetingId,
-			detail: { change: "cancel" },
+			detail: input.via
+				? { change: "cancel", via: input.via }
+				: { change: "cancel" },
 		});
 		return { clubId: meeting.clubId };
-	});
+	};
+	return conn ? run(conn) : db.transaction(run);
+}
+
+type CancelTx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+
+/** `applyCancelMeeting` found the meeting's club-local date outside the range
+ *  the caller planned (#1855): it was moved since. Compared by identity. */
+export const MEETING_MOVED_OUT_OF_RANGE_MESSAGE =
+	"That meeting is no longer in the date range.";
+
+/**
+ * The cancel on a transaction the caller holds (#1855): a range cancel calls it
+ * once per meeting inside its one transaction, with `via: "range"` (written
+ * into the activity detail) and `withinLocalDates`, which re-reads the LOCKED
+ * row's club-local date so a meeting moved out of the range since the plan is
+ * never cancelled: it throws `MEETING_MOVED_OUT_OF_RANGE_MESSAGE`. Same lock,
+ * refusals, update and log as `applyCancelMeeting`, which holds the body.
+ */
+export function cancelMeetingIn(
+	tx: CancelTx,
+	input: {
+		meetingId: string;
+		actorMemberId: string | null;
+		via?: "range";
+		withinLocalDates?: { start: string; end: string };
+	},
+) {
+	return applyCancelMeeting(input, tx);
 }
 
 /**

@@ -87,3 +87,15 @@ The deciding facts, from the codebase:
 - **Reconciliation can, in principle, delete a manually-created empty meeting** — but only if it
   lands on the *old rule's* dates and is pristine; off-pattern manual meetings are protected by the
   date filter, and touched meetings by the emptiness check.
+
+## Later
+
+- **Range cancel (#1855, from #1853) extends decision 4 to dates not generated yet.** One action
+  cancels every meeting in a club-local date range: meetings already there get the normal cancel,
+  and each date the rule would generate gets a meeting created *already cancelled*, so the top-up
+  never creates a live meeting there. The range is the action's input, not a record: nothing is
+  stored, and re-running the same range writes nothing. A rule edit leaves those placeholders on
+  the old dates by design (reconciliation selects only `scheduled` meetings), so after changing
+  the rule an officer re-runs the range. A long break can fill a whole 52-date window with
+  cancelled dates, so `planTopUpInstants` pages: when a window leaves `keep_ahead` unmet it
+  generates the next one from the day after, up to 5 windows (260 occurrences).

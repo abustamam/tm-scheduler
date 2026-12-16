@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CancelRangeDialog } from "#/components/club/cancel-range-dialog";
+import {
+	RANGE_NO_RULE_MESSAGE,
+	RANGE_STALE_MESSAGE,
+	type RangeCancelPlan,
+} from "#/lib/meeting-range-cancel";
+
+afterEach(cleanup);
+
+const PLAN: RangeCancelPlan = {
+	startDate: "2027-02-08",
+	endDate: "2027-03-08",
+	noRule: false,
+	toCreate: [
+		{ date: "2027-02-25", scheduledAt: "2027-02-26T00:45:00.000Z" },
+		{ date: "2027-03-04", scheduledAt: "2027-03-05T00:45:00.000Z" },
+	],
+	toCancel: [
+		{
+			meetingId: "m1",
+			date: "2027-02-18",
+			scheduledAt: "2027-02-19T00:45:00.000Z",
+			holders: [{ roleName: "Timer", name: "Ana Ruiz" }],
+		},
+	],
+	skipped: [
+		{
+			meetingId: "m2",
+			date: "2027-02-11",
+			scheduledAt: "2027-02-12T00:45:00.000Z",
+			reason: "already_cancelled",
+		},
+	],
+};
+
+function mount(over: Partial<React.ComponentProps<typeof CancelRangeDialog>>) {
+	const onConfirm = vi.fn();
+	const onOpenChange = vi.fn();
+	render(
+		<CancelRangeDialog
+			open
+			onOpenChange={onOpenChange}
+			plan={PLAN}
+			stale={false}
+			submitting={false}
+			done={null}
+			onConfirm={onConfirm}
+			{...over}
+		/>,
+	);
+	return { onConfirm, onOpenChange };
+}
+
+describe("CancelRangeDialog (#1855)", () => {
+	// protects=the officer sees all three groups, with counts, holders and the
+	// skip reason, and a confirm button that counts A + C;
+	// fails_when=a group is missing, a count is wrong or the button counts
+	// skipped meetings; no_claim=layout (a geometry check covers 375px).
+	it("renders the three groups and counts the confirm button as A + C", async () => {
+		const { onConfirm } = mount({});
+		expect(screen.getByText("Will be added as cancelled (2)")).toBeTruthy();
+		expect(screen.getByText("Will be cancelled (1)")).toBeTruthy();
+		expect(screen.getByText("Left as they are (1)")).toBeTruthy();
+		expect(screen.getByText("Timer: Ana Ruiz")).toBeTruthy();
+		expect(screen.getByText(/Already cancelled/)).toBeTruthy();
+		const button = screen.getByRole("button", { name: "Cancel 3 meetings" });
+		await userEvent.click(button);
+		expect(onConfirm).toHaveBeenCalledOnce();
+	});
+
+	// protects=a group with nothing in it is not shown at all;
+	// fails_when=an empty heading "(0)" renders; no_claim=none beyond protects.
+	it("hides empty groups", () => {
+		mount({ plan: { ...PLAN, toCreate: [], skipped: [] } });
+		expect(screen.queryByText(/Will be added as cancelled/)).toBeNull();
+		expect(screen.queryByText(/Left as they are/)).toBeNull();
+		expect(screen.getByText("Will be cancelled (1)")).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Cancel 1 meeting" }),
+		).toBeTruthy();
+	});
+
+	// protects=a club with no schedule is told no future dates are blocked, and a
+	// stale plan says the list changed; fails_when=either sentence is missing;
+	// no_claim=none beyond protects.
+	it("shows the no-schedule and stale sentences", () => {
+		mount({ plan: { ...PLAN, noRule: true, toCreate: [] }, stale: true });
+		expect(screen.getByText(RANGE_NO_RULE_MESSAGE)).toBeTruthy();
+		expect(screen.getByText(RANGE_STALE_MESSAGE)).toBeTruthy();
+	});
+
+	// protects=nothing to do cannot be confirmed; fails_when=the button is
+	// enabled at N = 0 (a click would apply an empty plan); no_claim=none.
+	it("disables the button when nothing would change", () => {
+		mount({ plan: { ...PLAN, toCreate: [], toCancel: [] } });
+		expect(screen.getByText("Nothing to cancel in this range.")).toBeTruthy();
+		const button = screen.getByRole("button", {
+			name: "Cancel 0 meetings",
+		}) as HTMLButtonElement;
+		expect(button.disabled).toBe(true);
+	});
+
+	// protects=after the apply the drafted notices are listed, each with Copy, and
+	// the no-holder case says so; fails_when=the notices are dropped or the empty
+	// message is missing; no_claim=clipboard behaviour is not exercised.
+	it("lists the drafted notices after success", () => {
+		mount({
+			done: {
+				created: 2,
+				cancelled: 1,
+				notices: [
+					{
+						meetingId: "m1",
+						date: "2027-02-18",
+						text: "Our meeting on Feb 18 is cancelled.\n\nTimer: Ana Ruiz",
+					},
+				],
+			},
+		});
+		const list = screen.getByTestId("range-notices");
+		expect(within(list).getByText(/Timer: Ana Ruiz/)).toBeTruthy();
+		expect(within(list).getByRole("button", { name: /Copy/ })).toBeTruthy();
+	});
+
+	it("says there is no one to tell when no notices were drafted", () => {
+		mount({ done: { created: 2, cancelled: 0, notices: [] } });
+		expect(
+			screen.getByText(
+				"No one was assigned to these meetings, so there is no one to tell.",
+			),
+		).toBeTruthy();
+		// The dialog's corner X is also named Close; the footer button is the second.
+		expect(screen.getAllByRole("button", { name: "Close" }).length).toBe(2);
+	});
+});

@@ -3,6 +3,10 @@ import { Loader2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import {
+	CancelRangeDialog,
+	type RangeCancelDone,
+} from "#/components/club/cancel-range-dialog";
+import {
 	archivedCurrentOption,
 	VenuePicker,
 } from "#/components/club/venue-picker";
@@ -11,6 +15,7 @@ import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
 import { effectiveAdminClub } from "#/lib/effective-admin";
+import type { RangeCancelPlan } from "#/lib/meeting-range-cancel";
 import {
 	ORDINAL_OPTIONS,
 	type Ordinal,
@@ -18,6 +23,10 @@ import {
 	type Weekday,
 } from "#/lib/meeting-recurrence";
 import { navPageTitle } from "#/lib/page-title";
+import {
+	cancelMeetingsInRange,
+	previewCancelMeetingsInRange,
+} from "#/server/meetings";
 import {
 	getClubRecurrenceRule,
 	saveClubRecurrenceRule,
@@ -82,6 +91,70 @@ function RecurringSchedule() {
 	const [keepAhead, setKeepAhead] = useState(rule?.keepAhead ?? 4);
 	const [enabled, setEnabled] = useState(rule?.enabled ?? true);
 	const [submitting, setSubmitting] = useState(false);
+
+	// Range cancel (#1855): the dates are the action's input, nothing is stored.
+	const [rangeStart, setRangeStart] = useState("");
+	const [rangeEnd, setRangeEnd] = useState("");
+	const [rangePlan, setRangePlan] = useState<RangeCancelPlan | null>(null);
+	const [rangeHash, setRangeHash] = useState("");
+	const [rangeStale, setRangeStale] = useState(false);
+	const [rangeDone, setRangeDone] = useState<RangeCancelDone | null>(null);
+	const [rangeOpen, setRangeOpen] = useState(false);
+	const [rangeBusy, setRangeBusy] = useState(false);
+
+	async function onPreviewRange() {
+		setRangeBusy(true);
+		try {
+			const res = await previewCancelMeetingsInRange({
+				data: {
+					clubId: adminClub.clubId,
+					startDate: rangeStart,
+					endDate: rangeEnd,
+				},
+			});
+			setRangePlan(res.plan);
+			setRangeHash(res.planHash);
+			setRangeStale(false);
+			setRangeDone(null);
+			setRangeOpen(true);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Something went wrong.");
+		} finally {
+			setRangeBusy(false);
+		}
+	}
+
+	async function onConfirmRange() {
+		setRangeBusy(true);
+		try {
+			const res = await cancelMeetingsInRange({
+				data: {
+					clubId: adminClub.clubId,
+					startDate: rangeStart,
+					endDate: rangeEnd,
+					planHash: rangeHash,
+				},
+			});
+			if (!res.ok) {
+				setRangePlan(res.plan);
+				setRangeHash(res.planHash);
+				setRangeStale(true);
+				return;
+			}
+			const n = res.created + res.cancelled;
+			toast.success(`Cancelled ${n} ${n === 1 ? "meeting" : "meetings"}`);
+			setRangeDone({
+				created: res.created,
+				cancelled: res.cancelled,
+				notices: res.notices,
+			});
+			await router.invalidate();
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Something went wrong.");
+		} finally {
+			setRangeBusy(false);
+		}
+	}
 
 	function toggleOrdinal(o: Ordinal) {
 		setOrdinals((cur) =>
@@ -293,6 +366,65 @@ function RecurringSchedule() {
 					)}
 				</Button>
 			</div>
+
+			<section className="max-w-xl space-y-3 border-t pt-6">
+				<div>
+					<h2 className="font-display text-xl font-semibold tracking-[-0.02em]">
+						Cancel meetings in a date range
+					</h2>
+					<p className="text-sm text-muted-foreground">
+						For a break such as Ramadan or the winter holidays. Meetings in the
+						range are cancelled, and dates the schedule has not created yet are
+						added as cancelled so they never fill in. Each can be restored one
+						at a time.
+					</p>
+				</div>
+				<div className="grid grid-cols-2 gap-4">
+					<div className="space-y-2">
+						<Label htmlFor="rangeStart">From</Label>
+						<Input
+							id="rangeStart"
+							type="date"
+							value={rangeStart}
+							min={todayYmd()}
+							onChange={(e) => setRangeStart(e.target.value)}
+						/>
+					</div>
+					<div className="space-y-2">
+						<Label htmlFor="rangeEnd">To</Label>
+						<Input
+							id="rangeEnd"
+							type="date"
+							value={rangeEnd}
+							min={rangeStart || todayYmd()}
+							onChange={(e) => setRangeEnd(e.target.value)}
+						/>
+					</div>
+				</div>
+				<Button
+					variant="outline"
+					onClick={onPreviewRange}
+					disabled={rangeBusy || !rangeStart || !rangeEnd}
+				>
+					{rangeBusy && !rangeOpen ? (
+						<>
+							<Loader2 className="mr-2 size-4 animate-spin" />
+							Checking…
+						</>
+					) : (
+						"Preview"
+					)}
+				</Button>
+			</section>
+			<CancelRangeDialog
+				open={rangeOpen}
+				onOpenChange={setRangeOpen}
+				plan={rangePlan}
+				stale={rangeStale}
+				submitting={rangeBusy}
+				done={rangeDone}
+				onConfirm={onConfirmRange}
+			/>
 		</PageContainer>
 	);
 }

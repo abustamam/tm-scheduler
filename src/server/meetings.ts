@@ -61,6 +61,11 @@ import {
 	loadRosterWithContact,
 } from "./meeting-contacts-logic";
 import { resolveMeetingNumber } from "./meeting-number-logic";
+import {
+	applyRangeCancel,
+	planRangeCancel,
+	rangePlanHash,
+} from "./meeting-range-cancel-logic";
 import { resolvePublicMeetingKey } from "./meeting-resolve-logic";
 import { loadMeetingSlots } from "./meeting-slots-logic";
 import {
@@ -1116,6 +1121,49 @@ export const cancelMeeting = createServerFn({ method: "POST" })
 		]);
 		return applyCancelMeeting({
 			meetingId: data.meetingId,
+			actorMemberId: membership.id,
+		});
+	});
+
+const rangeCancelInput = z.object({
+	clubId: uuid,
+	startDate: z.string().max(10),
+	endDate: z.string().max(10),
+});
+
+/** What a range cancel would do (#1855): the plan and its hash, nothing
+ *  written. The same admin gate as `cancelMeeting`; `requireClubRole` refuses an
+ *  archived club. The range rules are `planRangeCancel`'s. AUTHED. */
+export const previewCancelMeetingsInRange = createServerFn({ method: "GET" })
+	.validator((input: unknown) => rangeCancelInput.parse(input))
+	.handler(async ({ data }) => {
+		const currentUser = await requireUser();
+		await requireClubRole(currentUser.id, data.clubId, ["admin"]);
+		const plan = await planRangeCancel(db, data, new Date());
+		return {
+			plan,
+			planHash: rangePlanHash(data.clubId, currentUser.id, plan),
+		};
+	});
+
+/** Cancel every meeting in a club-local date range, creating the not-yet-
+ *  generated dates already cancelled (#1855). Applies the plan the preview
+ *  returned (`planHash`); a changed schedule answers `{ ok: false, stale }` with
+ *  a fresh plan. Same gate as `cancelMeeting`. AUTHED. */
+export const cancelMeetingsInRange = createServerFn({ method: "POST" })
+	.validator((input: unknown) =>
+		rangeCancelInput
+			.extend({ planHash: z.string().min(1).max(200) })
+			.parse(input),
+	)
+	.handler(async ({ data }) => {
+		const currentUser = await requireUser();
+		const membership = await requireClubRole(currentUser.id, data.clubId, [
+			"admin",
+		]);
+		return applyRangeCancel({
+			...data,
+			userId: currentUser.id,
 			actorMemberId: membership.id,
 		});
 	});

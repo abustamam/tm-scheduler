@@ -18,10 +18,18 @@ import {
 } from "#/db/schema";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
 import { generateOccurrences } from "#/lib/meeting-recurrence";
-import { buildTopUpRecurrenceInput } from "#/lib/recurrence-rule";
+import {
+	addDays,
+	buildTopUpRecurrenceInput,
+	fmtYmd,
+	parseYmd,
+} from "#/lib/recurrence-rule";
 import { effectiveVenue } from "#/lib/venue";
 import { insertMeetingWithSlots } from "./meeting-create-logic";
 import { venueWriteValues } from "./venue-logic";
+
+/** How many windows of MAX_BATCH occurrences `planTopUpInstants` examines (#1855). */
+export const TOP_UP_MAX_WINDOWS = 5;
 
 export interface TopUpResult {
 	created: number;
@@ -109,23 +117,31 @@ export function planTopUpInstants(input: {
 	const needed = rule.keepAhead - futureScheduled;
 	if (needed <= 0) return [];
 
-	// Generate a window of upcoming occurrences from the rule, starting on/after
-	// today's local date, then take the first `needed` that are strictly in the
-	// future and not already taken.
-	const notBefore = utcToZonedWallTime(now, timezone).slice(0, 10);
-	const { occurrences } = generateOccurrences(
-		buildTopUpRecurrenceInput(rule, notBefore),
-	);
-
+	// Generate windows of upcoming occurrences from the rule, starting on/after
+	// today's local date, and take the first `needed` that are strictly in the
+	// future and not already taken. A window holds at most MAX_BATCH (52)
+	// occurrences; a long run of cancelled dates (a range cancel, #1855) can
+	// fill a whole window, so when a window leaves `needed` unmet the next one
+	// starts the day after its last occurrence. The cap keeps a rule that can
+	// never find a free date from looping.
+	let notBefore = utcToZonedWallTime(now, timezone).slice(0, 10);
 	const toCreate: Date[] = [];
 	const claimed = new Set(takenDates);
-	for (const occ of occurrences) {
-		if (toCreate.length >= needed) break;
-		if (claimed.has(occ.date)) continue; // date already occupied — skip
-		const instant = zonedWallTimeToUtc(occ.wallTime, timezone);
-		if (instant.getTime() <= now.getTime()) continue; // must be future
-		claimed.add(occ.date);
-		toCreate.push(instant);
+	for (let window = 0; window < TOP_UP_MAX_WINDOWS; window++) {
+		const { occurrences } = generateOccurrences(
+			buildTopUpRecurrenceInput(rule, notBefore),
+		);
+		for (const occ of occurrences) {
+			if (toCreate.length >= needed) break;
+			if (claimed.has(occ.date)) continue; // date already occupied — skip
+			const instant = zonedWallTimeToUtc(occ.wallTime, timezone);
+			if (instant.getTime() <= now.getTime()) continue; // must be future
+			claimed.add(occ.date);
+			toCreate.push(instant);
+		}
+		const last = occurrences[occurrences.length - 1];
+		if (toCreate.length >= needed || !last) break;
+		notBefore = fmtYmd(addDays(parseYmd(last.date), 1));
 	}
 	return toCreate;
 }

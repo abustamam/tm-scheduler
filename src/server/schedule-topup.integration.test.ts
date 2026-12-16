@@ -27,7 +27,8 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
-const { ensureScheduleToppedUp } = await import("./schedule-topup-logic");
+const { ensureScheduleToppedUp, planTopUpInstants, TOP_UP_MAX_WINDOWS } =
+	await import("./schedule-topup-logic");
 const { resolveVenueWrite } = await import("./venue-logic");
 
 const TZ = "America/Chicago";
@@ -273,5 +274,69 @@ describe.skipIf(!hasTestDb)("ensureScheduleToppedUp (#190)", () => {
 			.where(eq(meetings.clubId, club.clubId));
 		expect(rows.length).toBeGreaterThan(0);
 		expect(rows.every((r) => r.location === "Room 4")).toBe(true);
+	});
+});
+
+// #1855: `planTopUpInstants` pages past a window that cancelled dates fill.
+// Pure: no database, so these run in every environment.
+describe("planTopUpInstants paging (#1855)", () => {
+	const rule = {
+		mode: "interval" as const,
+		weekday: 4,
+		intervalWeeks: 1,
+		anchorDate: "2026-01-01",
+		ordinals: null,
+		timeOfDay: "18:45",
+		keepAhead: 2,
+		enabled: true,
+		location: null,
+	};
+	// Thursdays from 2026-06-04, n of them, each as a cancelled meeting.
+	const cancelledThursdays = (n: number) =>
+		Array.from({ length: n }, (_, i) => {
+			const d = new Date(Date.UTC(2026, 5, 4 + i * 7));
+			const ymd = d.toISOString().slice(0, 10);
+			return {
+				scheduledAt: zonedWallTimeToUtc(`${ymd}T18:45`, TZ),
+				status: "cancelled",
+				slotDate: ymd,
+			};
+		});
+
+	// protects=a break that fills a whole 52-date window does not stop the top-up
+	// for good; fails_when=one window is read and the result is [] (the bug this
+	// guards: a club silent forever after a long range cancel);
+	// no_claim=the pages are contiguous; a rule that skips dates is not exercised.
+	it("takes `needed` instants from the next window when the first is fully taken", () => {
+		const out = planTopUpInstants({
+			rule,
+			timezone: TZ,
+			existing: cancelledThursdays(52),
+			now: NOW,
+		});
+		expect(out.map(localDate)).toEqual(["2027-06-03", "2027-06-10"]);
+	});
+
+	// protects=the 5-window ceiling: a rule that cannot find a free date returns
+	// what it found instead of looping; fails_when=the loop is unbounded or the
+	// cap is off by one (a date in window 5 is missed, or one in window 6 found);
+	// no_claim=none beyond protects.
+	it("stops after the window cap and returns what it found", () => {
+		const full = cancelledThursdays(TOP_UP_MAX_WINDOWS * 52 - 1);
+		const found = planTopUpInstants({
+			rule,
+			timezone: TZ,
+			existing: full,
+			now: NOW,
+		});
+		// The last examined date is free, the one before it is not: one instant.
+		expect(found).toHaveLength(1);
+		const none = planTopUpInstants({
+			rule,
+			timezone: TZ,
+			existing: cancelledThursdays(TOP_UP_MAX_WINDOWS * 52),
+			now: NOW,
+		});
+		expect(none).toEqual([]);
 	});
 });
