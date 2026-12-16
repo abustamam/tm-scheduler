@@ -87,6 +87,8 @@ class StalePlan extends Error {
 }
 
 const sortedIds = (a: string[]) => [...a].sort();
+const totalOf = (m: Record<string, number>) =>
+	Object.values(m).reduce((a, b) => a + b, 0);
 
 /** What a plan and a run must agree on, in one comparable string. */
 function signature(x: {
@@ -96,7 +98,9 @@ function signature(x: {
 	leftWith: string[];
 	planRowsDeleted: number;
 	speechIds: string[];
-	blanked: Record<string, number>;
+	blanked: number;
+	carriedVotes: number;
+	carriedDisqualifications: number;
 }): string {
 	return JSON.stringify([
 		x.outcome,
@@ -105,7 +109,9 @@ function signature(x: {
 		sortedIds(x.leftWith),
 		x.planRowsDeleted,
 		sortedIds(x.speechIds),
-		Object.entries(x.blanked).sort(([a], [b]) => a.localeCompare(b)),
+		x.blanked,
+		x.carriedVotes,
+		x.carriedDisqualifications,
 	]);
 }
 
@@ -118,6 +124,8 @@ const planSignature = (p: Plan) =>
 		planRowsDeleted: p.planRowsDeleted,
 		speechIds: p.speechIds,
 		blanked: p.blanked,
+		carriedVotes: p.carriedVotes,
+		carriedDisqualifications: p.carriedDisqualifications,
 	});
 
 const runSignature = (r: UndoRun) =>
@@ -132,7 +140,9 @@ const runSignature = (r: UndoRun) =>
 		leftWith: (r.result.leftWithMember ?? []).map((s) => s.slotId),
 		planRowsDeleted: r.planRowsDeleted,
 		speechIds: r.speechIds,
-		blanked: r.blanked,
+		blanked: totalOf(r.blanked),
+		carriedVotes: r.carried.votes,
+		carriedDisqualifications: r.carried.disqualifications,
 	});
 
 interface Plan {
@@ -150,8 +160,11 @@ interface Plan {
 	planRowsDeleted: number;
 	/** Which speeches go back; the hash covers the ids, not just the count. */
 	speechIds: string[];
-	/** Rows elsewhere the membership's delete blanks, by key (counts only). */
-	blanked: Record<string, number>;
+	/** How many other rows the membership's delete blanks (a total, no names). */
+	blanked: number;
+	/** Award-ballot votes and disqualifications that go with the guest. */
+	carriedVotes: number;
+	carriedDisqualifications: number;
 	statusLeftAs: string | null;
 	willSay: string[];
 	blocking: { code: string; message: string }[];
@@ -211,7 +224,9 @@ export const undoGuestConversionTool: McpToolDefinition = {
 					slotsReleased: [],
 					planRowsDeleted: 0,
 					speechIds: [],
-					blanked: {},
+					blanked: 0,
+					carriedVotes: 0,
+					carriedDisqualifications: 0,
 					statusLeftAs: null,
 					willSay: [],
 					blocking: [{ code: pv.code, message: pv.message }],
@@ -292,14 +307,10 @@ export const undoGuestConversionTool: McpToolDefinition = {
 					`${pv.speechIds.length} speech${pv.speechIds.length === 1 ? "" : "es"} the conversion re-owned go${pv.speechIds.length === 1 ? "es" : ""} back to the guest.`,
 				);
 			}
-			const blankedTotal = Object.values(pv.blanked).reduce((a, b) => a + b, 0);
+			const blankedTotal = totalOf(pv.blanked);
 			if (blankedTotal > 0) {
 				willSay.push(
-					`Removing the membership also blanks ${blankedTotal} reference${blankedTotal === 1 ? "" : "s"} to it elsewhere (${Object.entries(
-						pv.blanked,
-					)
-						.map(([k, n]) => `${k}: ${n}`)
-						.join(", ")}); the rows stay, the member link is cleared.`,
+					`At least ${blankedTotal} other record${blankedTotal === 1 ? "" : "s"} that name${blankedTotal === 1 ? "s" : ""} this member, such as who recorded a time or made a change, ${blankedTotal === 1 ? "is" : "are"} kept but will no longer name them.`,
 				);
 			}
 			return {
@@ -311,7 +322,9 @@ export const undoGuestConversionTool: McpToolDefinition = {
 				slotsReleased: pv.slotsReleased.map(slotLine),
 				planRowsDeleted: pv.planRowsDeleted,
 				speechIds: pv.speechIds,
-				blanked: pv.blanked,
+				blanked: blankedTotal,
+				carriedVotes: pv.carriedVotes,
+				carriedDisqualifications: pv.carriedDisqualifications,
 				statusLeftAs: pv.statusLeftAs ?? null,
 				willSay,
 				blocking: [],

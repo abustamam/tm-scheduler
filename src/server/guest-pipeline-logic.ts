@@ -5668,8 +5668,8 @@ export async function applyUndoGuestConversion(
 		if (input.beforeWrite) {
 			// Only when a caller re-derives its plan here (#1736), so the board's
 			// path is unchanged. No slot lock here: release takes slot then member and
-			// this takes member then slot, so one would deadlock (40P01). The gap this
-			// leaves is closed by the caller comparing what the run really did, in
+			// this takes member then slot, so an extra lock here would add another such
+			// path (40P01). The gap this leaves is closed by the caller comparing what the run really did, in
 			// `opts.report`, which throws to roll the transaction back.
 			await input.beforeWrite(tx);
 		}

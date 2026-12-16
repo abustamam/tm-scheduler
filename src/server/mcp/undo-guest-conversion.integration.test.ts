@@ -26,6 +26,7 @@ import {
 	meetingAwards,
 	meetingCandidateDisqualifications,
 	meetings,
+	meetingTimings,
 	meetingVoteSessions,
 	meetingVotes,
 	memberDues,
@@ -1051,6 +1052,103 @@ describe.skipIf(!hasTestDb)(
 			expect(p.plan.blocking).toEqual([]);
 			expect(sayOf(p)).toContain(`on ${day}`);
 			expect(sayOf(p)).not.toContain(`on ${next.toISOString().slice(0, 10)}`);
+		});
+	},
+);
+
+describe.skipIf(!hasTestDb)(
+	"undo_guest_conversion: blanked rows and carried votes in the plan (fix round 3)",
+	() => {
+		it("the plan gives the blanked total as a number, names no table or column, and the apply blanks the row", async () => {
+			const { s, token } = await setup();
+			const c = await convertedNew(s, "Blank Bea");
+			const [row] = await testDb
+				.insert(meetingTimings)
+				.values({
+					meetingId: s.meetingId,
+					slotId: c.slotId,
+					elapsedSeconds: 61,
+					grantedVia: "officer",
+					recordedByMemberId: c.membershipId,
+				})
+				.returning({ id: meetingTimings.id });
+			const input = { clubId: s.clubId, guestId: c.guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.blocking).toEqual([]);
+			expect(p.plan.blanked).toBeGreaterThanOrEqual(1);
+			expect(typeof p.plan.blanked).toBe("number");
+			const columnName = /[a-z]+_[a-z_]+\.|\.[a-z]+_[a-z_]+/;
+			expect(sayOf(p)).toContain("will no longer name them");
+			expect(sayOf(p)).not.toMatch(columnName);
+			expect(JSON.stringify(p.plan)).not.toMatch(columnName);
+			const r = (await undo(token, { ...input, planHash: p.planHash })) as {
+				applied: boolean;
+			};
+			expect(r.applied).toBe(true);
+			const [after] = await testDb
+				.select({ a: meetingTimings.recordedByMemberId })
+				.from(meetingTimings)
+				.where(eq(meetingTimings.id, row!.id));
+			expect(after).toBeDefined();
+			expect(after?.a).toBeNull();
+		});
+
+		it("a carried vote deleted after the re-check but before the write is PLAN_STALE", async () => {
+			const { s, token } = await setup();
+			const email = `carry-${randomUUID()}@test.example`;
+			const [pp] = await testDb
+				.insert(people)
+				.values({ name: "Carry Cora", email })
+				.returning({ id: people.id });
+			strayPeople.push(pp!.id);
+			const [m] = await testDb
+				.insert(members)
+				.values({ clubId: s.clubId, personId: pp!.id, name: "Carry Cora" })
+				.returning({ id: members.id });
+			const guestId = await mkGuest(s.clubId, "Carry Cora", { email });
+			const [speaker] = await testDb
+				.insert(roleDefinitions)
+				.values({
+					clubId: s.clubId,
+					name: "Speaker",
+					category: "speaker",
+					isSpeakerRole: true,
+				})
+				.returning({ id: roleDefinitions.id });
+			await testDb.insert(roleSlots).values({
+				meetingId: s.meetingId,
+				roleDefinitionId: speaker!.id,
+				slotIndex: 0,
+				assignedGuestId: guestId,
+				status: "claimed",
+			});
+			await applyConvertGuestToMember({
+				clubId: s.clubId,
+				guestId,
+				actorMemberId: s.adminMemberId,
+			});
+			const [session] = await testDb
+				.insert(meetingVoteSessions)
+				.values({ meetingId: s.meetingId, category: "best_speaker" })
+				.returning({ id: meetingVoteSessions.id });
+			await testDb.insert(meetingVotes).values({
+				sessionId: session!.id,
+				voterMemberId: s.memberId,
+				candidateMemberId: m!.id,
+			});
+			const input = { clubId: s.clubId, guestId };
+			const p = (await undo(token, input)) as Preview;
+			expect(p.plan.carriedVotes).toBe(1);
+			seam.afterBeforeWrite = async () => {
+				await testDb
+					.delete(meetingVotes)
+					.where(eq(meetingVotes.sessionId, session!.id));
+			};
+			const o = await outcome(undo(token, { ...input, planHash: p.planHash }));
+			expect(o.ok).toBe(false);
+			if (o.ok) return;
+			expect(o.code).toBe("PLAN_STALE");
+			expect((await guestRow(guestId))?.stage).toBe("joined");
 		});
 	},
 );
