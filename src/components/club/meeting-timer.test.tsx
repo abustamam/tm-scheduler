@@ -701,6 +701,38 @@ describe("recording on stop (#730)", () => {
 		expect(pill?.textContent).toContain("Qualified");
 	});
 
+	// protects=a speech-type time inside the grace (red to red+0:30) saved through the Recorded line shows the red pill, and the line is not text-success; fails_when=the line is coloured success, or the pill takes another card's colour; no_claim=the verdict rule or the thresholds (timing-band tests)
+	it("shows a time within the grace as a red pill, never text-success", async () => {
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 435 }));
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		const line = receipt(/^Recorded 7:15/);
+		expect(line.querySelector("[data-timing-pill]")?.className).toContain(
+			"bg-timer-red",
+		);
+		expect(line.className).not.toContain("text-success");
+		expect(line.querySelector(".text-success")).toBeNull();
+	});
+
+	// protects=a time past the grace saved through the Recorded line shows the over pill and no text-success; fails_when=the line is coloured success, or over reads as red; no_claim=the verdict rule or the thresholds (timing-band tests)
+	it("shows a time past the grace as an over pill, never text-success", async () => {
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 500 }));
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		const line = receipt(/^Recorded 8:20/);
+		expect(line.querySelector("[data-timing-pill]")?.className).toContain(
+			"bg-timer-over",
+		);
+		expect(line.className).not.toContain("text-success");
+		expect(line.querySelector(".text-success")).toBeNull();
+	});
+
 	it("records the STOP's reading, not a later render's", async () => {
 		// The clock is stopped; time keeps passing. A record that re-measured on
 		// the next tick would store whatever the render loop happened to see.
