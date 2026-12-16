@@ -659,6 +659,12 @@ const WRITE_PROOF_EXCEPTIONS: Record<
 		reason:
 			"bounded guest intake for one meeting: shares the guest book's per-club hourly new-guest cap under the club lock; writes only inside the meeting's sign-in window (90 min before to 60 min after)",
 	},
+	// The sign-in request (#1861): the same shape as /signin's magic-link send.
+	"sign-in-request.ts#requestSignIn": {
+		class: "public-intake",
+		reason:
+			"the sign-in request itself, so it has no session by definition; bounded by the per-IP and per-address limiters, and it mails only the named address",
+	},
 	// The guest RSVP (#1443): same shape as the guest book. Honeypot + minimum
 	// fill time answered with a silent success; the identity half is
 	// `resolveOrCreateBookGuest`, so the 30-new-guests-per-club-per-hour cap is
@@ -1321,6 +1327,8 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		// `public-intake` rows: that class reads 5 and the total 25.
 		//
 		// #1696's two Timer Table Topics fns are `console-asserted`: 17 and 27.
+		//
+		// #1861's sign-in request is one more `public-intake` row: 6 and 28.
 		const byClass = (c: WriteProofClass) =>
 			Object.values(WRITE_PROOF_EXCEPTIONS).filter((v) => v.class === c).length;
 		expect({
@@ -1330,10 +1338,10 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 			publicIntake: byClass("public-intake"),
 			fillBlank: byClass("fill-blank"),
 		}).toEqual({
-			total: 27,
+			total: 28,
 			pendingProof: 0,
 			consoleAsserted: 17,
-			publicIntake: 5,
+			publicIntake: 6,
 			fillBlank: 5,
 		});
 	});

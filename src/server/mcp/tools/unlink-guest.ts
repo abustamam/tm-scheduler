@@ -149,7 +149,7 @@ export const unlinkGuestTool: McpToolDefinition = {
 			];
 			if (pv.slotsLeftAlone.length > 0) {
 				willSay.push(
-					`${pv.slotsLeftAlone.length} slot${pv.slotsLeftAlone.length === 1 ? " the link moved is" : "s the link moved are"} no longer held by ${pv.member.name} and ${pv.slotsLeftAlone.length === 1 ? "stays" : "stay"} where ${pv.slotsLeftAlone.length === 1 ? "it is" : "they are"}.`,
+					`${pv.slotsLeftAlone.length} slot${pv.slotsLeftAlone.length === 1 ? " the link moved is" : "s the link moved are"} no longer ${pv.member.name}'s from the link, or made ${pv.member.name}'s own since, and ${pv.slotsLeftAlone.length === 1 ? "stays" : "stay"} where ${pv.slotsLeftAlone.length === 1 ? "it is" : "they are"}.`,
 				);
 			}
 			if (pv.restoresEmailNote) {

@@ -12,6 +12,7 @@ import { ClubHomeSkeleton } from "#/components/club/season-grid-skeleton";
 import { ViewingAs } from "#/components/club/viewing-as";
 import { EvaluationResourceLinks } from "#/components/pathways/evaluation-resource-link";
 import { CLUB_HOME_WRAPPER_CLASS } from "#/components/route-layout";
+import { SignInCodeField } from "#/components/sign-in-code-field";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
@@ -36,6 +37,7 @@ import {
 	getPublicSeasonGrid,
 	type SeasonGridCount,
 } from "#/server/season-grid";
+import { requestSignIn } from "#/server/sign-in-request";
 import { releaseSlot } from "#/server/slots";
 
 type Search = { view: Orientation; count: SeasonGridCount };
@@ -323,39 +325,75 @@ function ClubHome() {
 
 /**
  * Persistent "Save this to your account" prompt on the public sign-up surface
- * (#266, Part B). Sends a standard magic link (the rate-limited sign-in path)
+ * (#266, Part B). Sends the sign-in email (a code and a link; `requestSignIn` rate-limits it)
  * with a callback that binds the picked Person to the new account after
  * verification (`/claim?person=<memberId>`). Hidden for already-signed-in
  * visitors. Linking stays safe server-side (`claimPersonForUser`): the picked
  * name is only attached when the verified email matches, so this can't hijack a
  * name that belongs to someone else.
  */
-function ClaimAccountCard({ member }: { member: StoredMember }) {
+export function ClaimAccountCard({ member }: { member: StoredMember }) {
 	const { data: session, isPending } = authClient.useSession();
+	// Where the link, and the code, land: finishing the claim for this person.
+	const claimTarget = `/claim?person=${member.id}`;
 	const [email, setEmail] = useState("");
 	const [status, setStatus] = useState<"idle" | "sending" | "sent" | "error">(
 		"idle",
 	);
 	const [error, setError] = useState<string | null>(null);
+	const [resending, setResending] = useState(false);
+	const [resendNote, setResendNote] = useState<string | null>(null);
+	const [resendError, setResendError] = useState<string | null>(null);
 
 	// Only offer this to visitors who aren't already signed in.
 	if (isPending || session) return null;
+
+	/** The one place the email is requested; the form and the resend share it. */
+	async function requestEmail(): Promise<string | null> {
+		let result: Awaited<ReturnType<typeof requestSignIn>>;
+		try {
+			result = await requestSignIn({
+				data: {
+					email: email.trim(),
+					callbackURL: claimTarget,
+					surface: "claim",
+				},
+			});
+		} catch {
+			result = {
+				ok: false,
+				message: "Something went wrong. Please try again.",
+			};
+		}
+		return result.ok ? null : result.message;
+	}
 
 	async function onSubmit(e: React.FormEvent) {
 		e.preventDefault();
 		if (!email.trim() || status === "sending") return;
 		setStatus("sending");
 		setError(null);
-		const { error: sendError } = await authClient.signIn.magicLink({
-			email: email.trim(),
-			callbackURL: `/claim?person=${member.id}`,
-		});
-		if (sendError) {
+		const message = await requestEmail();
+		if (message) {
 			setStatus("error");
-			setError(sendError.message ?? "Something went wrong. Please try again.");
+			setError(message);
 			return;
 		}
 		setStatus("sent");
+	}
+
+	async function onResend() {
+		if (resending) return;
+		setResending(true);
+		setResendNote(null);
+		setResendError(null);
+		const message = await requestEmail();
+		setResending(false);
+		if (message) {
+			setResendError(message);
+			return;
+		}
+		setResendNote("Sent again.");
 	}
 
 	if (status === "sent") {
@@ -365,15 +403,35 @@ function ClaimAccountCard({ member }: { member: StoredMember }) {
 					className="mt-0.5 size-5 shrink-0 text-success"
 					aria-hidden
 				/>
-				<div className="text-sm">
+				<div className="min-w-0 flex-1 space-y-3 text-sm">
 					<p className="font-semibold text-foreground">Check your email</p>
 					<p className="text-muted-foreground">
-						We sent a sign-in link to{" "}
-						<span className="font-semibold text-foreground">{email}</span>. Open
-						it to save{" "}
+						We sent a sign-in code and link to{" "}
+						<span className="font-semibold text-foreground">{email}</span>. Use
+						either one to save{" "}
 						<span className="font-semibold text-foreground">{member.name}</span>{" "}
 						to your account.
 					</p>
+					<SignInCodeField email={email.trim()} target={() => claimTarget} />
+					{resendError ? (
+						<p className="text-sm text-destructive" role="alert">
+							{resendError}
+						</p>
+					) : null}
+					{resendNote ? (
+						<output className="block text-muted-foreground">
+							{resendNote}
+						</output>
+					) : null}
+					<Button
+						type="button"
+						variant="outline"
+						className="min-h-11 w-full sm:w-auto"
+						disabled={resending}
+						onClick={onResend}
+					>
+						{resending ? "Sending…" : "Send it again"}
+					</Button>
 				</div>
 			</div>
 		);
@@ -390,7 +448,7 @@ function ClaimAccountCard({ member }: { member: StoredMember }) {
 						</p>
 						<p className="text-sm text-muted-foreground">
 							Create a free account so your roles and speech history follow you.
-							We'll email you a magic link — no password needed.
+							We'll email you a sign-in code and link — no password needed.
 						</p>
 					</div>
 					<form onSubmit={onSubmit} className="space-y-2">
@@ -413,7 +471,7 @@ function ClaimAccountCard({ member }: { member: StoredMember }) {
 								{status === "sending" ? (
 									<Loader2 className="size-4 animate-spin" aria-hidden />
 								) : (
-									"Send me a link"
+									"Email me a code"
 								)}
 							</Button>
 						</div>

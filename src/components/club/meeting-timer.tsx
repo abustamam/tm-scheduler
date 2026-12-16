@@ -34,10 +34,11 @@ import {
 	SegmentClock,
 	type TimerSegment,
 	type UnrecordableReason,
-	useWakeLock,
 } from "#/components/timer/timer-clock";
+import { TimingResult } from "#/components/timer/timing-result";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import { useWakeLock } from "#/hooks/use-wake-lock";
 import type { AgendaRow, AgendaSlot, TimingMarks } from "#/lib/agenda-runsheet";
 import {
 	hasTableTopicsLimits,
@@ -48,16 +49,12 @@ import { SPEAKER_NAME_MAX } from "#/lib/table-topics-timer-speakers";
 import { isTimeableRole } from "#/lib/timeable-roles";
 import {
 	elapsedSeconds,
-	formatElapsedSeconds,
 	IDLE_TIMER,
 	type TimerAction,
 	type TimerState,
 	timerReducer,
 } from "#/lib/timer-state";
-import {
-	TIMING_VERDICT_LABEL,
-	timingVerdictForRow,
-} from "#/lib/timing-verdict";
+import { storedTimingPill } from "#/lib/timing-band";
 import {
 	addTableTopicsSpeakerAsTimerFn,
 	listTableTopicsSpeakersForTimerFn,
@@ -319,10 +316,7 @@ export function MeetingTimer({
 						// truth and the Timer should be reading it.
 						// The kind comes from the stored ROW: a Table Topics speaker is
 						// judged against the window stored on it, not against marks.
-						verdict:
-							TIMING_VERDICT_LABEL[
-								timingVerdictForRow(saved.elapsedSeconds, saved)
-							],
+						...storedTimingPill(saved),
 					},
 				}));
 			} catch (err) {
@@ -629,8 +623,23 @@ function TableTopicsSpeakersPanel({
 								onRetry={() => onRetry(segment)}
 							/>
 							{stored && !outcomes[segment.key] ? (
-								<p className="text-muted-foreground text-xs">
-									Already recorded {formatElapsedSeconds(stored.elapsedSeconds)}
+								<p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+									Already recorded
+									<TimingResult
+										size="md"
+										elapsedSeconds={stored.elapsedSeconds}
+										// The window STORED on the row, not the club's current
+										// limits (which may have changed since); an older cached
+										// response has none, which reads as null.
+										{...storedTimingPill({
+											tableTopicsSpeakerId: segment.tableTopicsSpeakerId,
+											windowMinSeconds: stored.windowMinSeconds ?? null,
+											windowMaxSeconds: stored.windowMaxSeconds ?? null,
+											markGreen: null,
+											markRed: null,
+											elapsedSeconds: stored.elapsedSeconds,
+										})}
+									/>
 								</p>
 							) : null}
 						</li>

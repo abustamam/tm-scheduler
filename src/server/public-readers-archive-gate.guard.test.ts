@@ -424,6 +424,10 @@ const REVIEWED_UNGATED: Record<string, string> = {
 	// returned, and there is nothing for an archive to take down.
 	submitAccessRequest:
 		"not club-scoped; an access request precedes any club (#866)",
+	// The sign-in email request (#1861). Not club-scoped: it reads and writes no
+	// club row, and archiving a club must not stop a member from signing in.
+	requestSignIn:
+		"not club-scoped; sign-in reads and writes no club row, and archiving a club must not stop a member signing in (#1861)",
 	// Gated, but through a different helper than a WIRINGS row can express.
 	getClubLogoMeta: "gated inside loadClubLogoMeta via isReadableClub (#495)",
 	// Each of these resolves the meeting's club and then runs requireUser +

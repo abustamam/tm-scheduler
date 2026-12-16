@@ -26,7 +26,7 @@ import {
  *
  * The value is validated RAW, untrimmed: `?d=%2057%20` or a whitespace-only
  * entry is invalid, shows the error, and mints no link. The copy toasts render
- * in `MarketingShell`'s `<Toaster />`; this component mounts none of its own.
+ * in the root route's one Toaster (#1779); this component mounts none of its own.
  */
 export function DistrictShare({ d }: { d?: string }) {
 	const [value, setValue] = useState(d ?? "");

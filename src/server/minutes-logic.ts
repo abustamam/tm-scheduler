@@ -185,6 +185,9 @@ export interface MinutesTimingRow {
 	isGuest: boolean;
 	elapsedSeconds: number;
 	markGreen: number | null;
+	/** OPTIONAL: a snapshot from before #1771 has none; absent reads as null
+	 *  (the pill then says "No window set"). Null on a Table Topics row. */
+	markYellow?: number | null;
 	markRed: number | null;
 }
 
@@ -715,6 +718,7 @@ export async function loadMinutes(meetingId: string): Promise<MinutesData> {
 			slotId: meetingTimings.slotId,
 			elapsedSeconds: meetingTimings.elapsedSeconds,
 			markGreen: meetingTimings.markGreen,
+			markYellow: meetingTimings.markYellow,
 			markRed: meetingTimings.markRed,
 			roleName: roleDefinitions.name,
 			assigneeName: sql<
@@ -771,6 +775,7 @@ export async function loadMinutes(meetingId: string): Promise<MinutesData> {
 			isGuest: r.guestId != null,
 			elapsedSeconds: r.elapsedSeconds,
 			markGreen: r.markGreen,
+			markYellow: r.markYellow,
 			markRed: r.markRed,
 		})),
 		...ttTimingRows.map((r) => ({
@@ -785,6 +790,7 @@ export async function loadMinutes(meetingId: string): Promise<MinutesData> {
 			elapsedSeconds: r.elapsedSeconds,
 			// A speaker's verdict reads the WINDOW, never marks.
 			markGreen: null,
+			markYellow: null,
 			markRed: null,
 		})),
 	];

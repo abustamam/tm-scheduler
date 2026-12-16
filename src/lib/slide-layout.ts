@@ -12,12 +12,52 @@ export type LineRole = "head" | "name" | "strong" | "muted" | "spacer";
 /** One rendered line. `text` is absent for `spacer`. */
 export type Line = { role: LineRole; text?: string };
 
+/** The three timing marks of a timed beat, and where its line sits. */
+export type SignalMarks = {
+	green: string;
+	yellow: string;
+	red: string;
+	/** The index in the bullets' `items` the signals line is drawn before. */
+	before: number;
+};
+
+/** One row of a bullets body, in the order it is drawn. */
+export type BulletRow =
+	| { kind: "text"; text: string }
+	| { kind: "signals"; marks: SignalMarks };
+
+/**
+ * The bullets a renderer draws: `items`, with the signals line spliced in at
+ * its place. Both the HTML deck and the PPTX read this one list, so they
+ * cannot disagree on how many bullets a slide has, and the signals line counts
+ * as exactly one — as the string it replaced did.
+ */
+export function bulletRows(body: {
+	items: string[];
+	signals: SignalMarks | null;
+}): BulletRow[] {
+	const rows: BulletRow[] = body.items.map((text) => ({ kind: "text", text }));
+	if (body.signals) {
+		const at = Math.min(Math.max(body.signals.before, 0), rows.length);
+		rows.splice(at, 0, { kind: "signals", marks: body.signals });
+	}
+	return rows;
+}
+
 /** What a slide body says, before the (V) key is decided. */
 type BodyCore =
 	| { form: "centered"; lines: Line[] }
 	| {
 			form: "bullets";
 			items: string[];
+			/** The timed beat's green / yellow / red marks (#1772), drawn as ONE
+			 *  extra bullet with a coloured dot before each mark instead of the
+			 *  grey `Signals: …` string it used to be. `before` is the index in
+			 *  `items` the line sits in front of, so it keeps the place the string
+			 *  had (ahead of `Qualifies:` and the Word of the Day, which the note
+			 *  below reads as belonging to). `null` on every untimed beat and on
+			 *  every other bullets producer. */
+			signals: SignalMarks | null;
 			link: string | null;
 			/** A muted line under the bullets, for context rather than instruction —
 			 *  the Word of the Day's definition on the Table Topics slide (#355).
@@ -418,6 +458,7 @@ export function slideLayout(
 			return page(slide.label, {
 				form: "bullets",
 				items,
+				signals: null,
 				link: slide.link,
 				note: null,
 				detail: [],
@@ -452,6 +493,7 @@ export function slideLayout(
 			return page("Table Topics", {
 				form: "bullets",
 				items,
+				signals: null,
 				link: null,
 				// Muted, not a fourth bullet: the definition is context for working
 				// the word in, not another instruction to the Table Topics Master.
@@ -585,10 +627,16 @@ export function slideLayout(
 				.split("\n")
 				.map((line) => line.trim())
 				.filter(Boolean);
+			let signals: SignalMarks | null = null;
 			if (slide.timing) {
-				items.push(
-					`Signals: ${slide.timing.green} green · ${slide.timing.yellow} yellow · ${slide.timing.red} red`,
-				);
+				// Not a string item: the renderers draw it with a coloured dot before
+				// each mark (#1772). It still sits where the string did.
+				signals = {
+					green: slide.timing.green,
+					yellow: slide.timing.yellow,
+					red: slide.timing.red,
+					before: items.length,
+				};
 				// The ±30s grace window (#357). Spelled out on the wall because in a
 				// contest it is the disqualification rule, and the one number the
 				// Chief Judge and the room must not learn differently.
@@ -598,11 +646,15 @@ export function slideLayout(
 				// would say nothing about how long it runs.
 				items.push(`Time: ${slide.minutes} min`);
 			}
+			// Last, as on the standard Table Topics slide (#355), so the definition
+			// below it reads as belonging to it.
+			if (slide.word) items.push(`Word of the Day: “${slide.word}”`);
 			return page(slide.label, {
 				form: "bullets",
 				items,
+				signals,
 				link: null,
-				note: null,
+				note: slide.word ? slide.definition : null,
 				// The Table Topics notes (#880) on the governed segment of a materialised
 				// meeting — the same `detail` the standard slide carries them in.
 				detail: slide.notes,

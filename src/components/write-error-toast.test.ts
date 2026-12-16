@@ -1,5 +1,5 @@
 /**
- * `showWriteError`'s three branches (#761).
+ * `showWriteError`'s four branches (#761, #1869).
  *
  * Runs in the default `node` environment with `window` stubbed, not jsdom:
  * the module touches exactly `window.location.pathname`, `.search` and
@@ -106,5 +106,38 @@ describe("showWriteError", () => {
 		});
 		action?.onClick();
 		expect(assign).toHaveBeenCalledWith("/signin?redirect=%2Fofficers");
+	});
+
+	it.each([
+		["Chrome", "Failed to fetch"],
+		["Safari", "Load failed"],
+		["Firefox", "NetworkError when attempting to fetch resource."],
+	])("shows the fallback for a %s network failure (#1869)", (_b, msg) => {
+		showWriteError(new TypeError(msg), "Couldn't save that answer.");
+		expect(toastError).toHaveBeenCalledTimes(1);
+		expect(toastError.mock.calls[0]?.[0]).toBe("Couldn't save that answer.");
+	});
+
+	it("still shows a server message while the device is offline", () => {
+		vi.stubGlobal("navigator", { onLine: false });
+		showWriteError(new Error("This meeting is locked."), "Couldn't save.");
+		expect(toastError.mock.calls[0]?.[0]).toBe("This meeting is locked.");
+	});
+
+	it("shows the fallback for a failed fetch while offline", () => {
+		vi.stubGlobal("navigator", { onLine: false });
+		showWriteError(new TypeError("Failed to fetch"), "Couldn't save.");
+		expect(toastError.mock.calls[0]?.[0]).toBe("Couldn't save.");
+	});
+
+	it("keeps the sign-in refusal's action even when offline", () => {
+		vi.stubGlobal("navigator", { onLine: false });
+		showWriteError(new Error(SIGN_IN_REQUIRED_MESSAGE), "Couldn't save.");
+		expect(lastOptions().action?.label).toBe("Sign in");
+	});
+
+	it("leaves a TypeError that is not a fetch failure alone", () => {
+		showWriteError(new TypeError("x is undefined"), "Couldn't save.");
+		expect(toastError.mock.calls[0]?.[0]).toBe("x is undefined");
 	});
 });

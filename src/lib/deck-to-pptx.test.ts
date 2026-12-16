@@ -1,19 +1,24 @@
 import PptxGenJS from "pptxgenjs";
 import { describe, expect, it } from "vitest";
+import { withBeatIds } from "../test/template-beat-ids";
 import { VISITING_TOASTMASTER_LEGEND } from "./agenda";
-import type { AgendaSlot } from "./agenda-runsheet";
+import { materialiseRunOfShow } from "./agenda-materialise";
+import { type AgendaSlot, resolveAgendaRows } from "./agenda-runsheet";
 import {
 	buildSlideDeck,
 	type ClubForDeck,
 	type MeetingForDeck,
 	type Slide,
 } from "./agenda-slides";
+import { buildTemplateSlideDeck } from "./agenda-template-slides";
 import { TOASTMASTERS_DISCLAIMER } from "./brand";
 import { type ClubLogoAsset, deckToPptx, pptxFileName } from "./deck-to-pptx";
 import {
 	SPLASH_LOGO_HEIGHT_PCT,
 	SPLASH_LOGO_MAX_WIDTH_PCT,
+	slideLayout,
 } from "./slide-layout";
+import { TIMER_SIGNAL_HEX } from "./slide-palette";
 import {
 	inchesOfWidth,
 	SLIDE_BODY_BOTTOM_PCT,
@@ -637,6 +642,106 @@ describe("club logo on the bookend splashes (#496, #725)", () => {
 		const { x, w } = titleImage({ ...LOGO, width: 512, height: 512 });
 		// 13.33in slide width — equal margins either side.
 		expect(x + w / 2).toBeCloseTo(13.33 / 2, 5);
+	});
+
+	// protects=the templated deck's Table Topics slide exports the word line and
+	// definition to the .pptx (#1773);
+	// fails_when=the exporter or builder drops the word on the templated path;
+	// no_claim=layout/positioning; fixture is the real materialised run of show.
+	it("exports the Word of the Day onto a templated Table Topics slide (#1773)", () => {
+		const seeds = materialiseRunOfShow(false, null).map((s) => ({
+			...s,
+			awardCategory: null,
+		}));
+		const rows = resolveAgendaRows({
+			geIntroducesFunctionaries: false,
+			tableTopicsLimits: null,
+			template: {
+				beats: withBeatIds(seeds),
+				roles: [
+					...new Set(
+						seeds.map((s) => s.roleKey).filter((k): k is string => !!k),
+					),
+				].map((key) => ({ key, name: key, isSpeakerRole: key === "speaker" })),
+			},
+			slots: [],
+		});
+		const deck = buildTemplateSlideDeck({
+			meeting: {
+				...meeting,
+				wordOfTheDay: "Serendipity",
+				wodDefinition: "a happy accident",
+			},
+			club,
+			rows,
+		});
+		const idx = deck.findIndex((s) => s.kind === "templateBeat" && s.word);
+		expect(idx).toBeGreaterThan(-1);
+		const text = slideText(deckToPptx(PptxGenJS, deck), idx);
+		expect(text).toContain("Word of the Day: “Serendipity”");
+		expect(text).toContain("a happy accident");
+	});
+
+	// protects=a timed beat's signals line exports as three dot runs carrying the green / yellow / red token hex (no leading #), no `Signals:` text, and as many bullets as the HTML deck draws; a beat with no marks exports no dot;
+	// fails_when=a dot run loses its colour or takes another hex, the string comes back, the bullet count differs from `bulletRows`, or an untimed beat gets dots;
+	// no_claim=PowerPoint's own shrink-to-fit, and the HTML dots (meeting-present.test.tsx)
+	it("exports a timed beat's signals as three coloured dot runs (#1772)", () => {
+		const beat = (
+			timing: Extract<Slide, { kind: "templateBeat" }>["timing"],
+		): Slide => ({
+			kind: "templateBeat",
+			notes: [],
+			word: null,
+			definition: null,
+			label: "Prepared speech 1 · Ada Lovelace",
+			detail: "Judged.",
+			minutes: 7,
+			timing,
+		});
+		const runsOf = (slide: Slide) => {
+			// biome-ignore lint/suspicious/noExplicitAny: reads pptxgenjs internals in test
+			const objects = (deckToPptx(PptxGenJS, [slide]) as any).slides[0]
+				._slideObjects as any[];
+			return objects
+				.filter((o) => o._type === "text" && Array.isArray(o.text))
+				.flatMap((o) => o.text as { text: string; options: any }[]);
+		};
+		const timed = runsOf(
+			beat({
+				green: "5:00",
+				yellow: "6:00",
+				red: "7:00",
+				qualifies: "4:30–7:30",
+			}),
+		);
+		const dots = timed.filter((r) => r.text === "●");
+		expect(dots.map((d) => d.options.color)).toEqual([
+			TIMER_SIGNAL_HEX.green.slice(1),
+			TIMER_SIGNAL_HEX.yellow.slice(1),
+			TIMER_SIGNAL_HEX.red.slice(1),
+		]);
+		const text = timed.map((r) => r.text).join("");
+		expect(text).toContain("5:00 green");
+		expect(text).toContain("6:00 yellow");
+		expect(text).toContain("7:00 red");
+		expect(text).not.toContain("Signals:");
+		// Bullets: a paragraph that opens with a bullet marker. The signals line is
+		// one, so the count matches what the HTML deck draws.
+		const layout = slideLayout(
+			beat({
+				green: "5:00",
+				yellow: "6:00",
+				red: "7:00",
+				qualifies: "4:30–7:30",
+			}),
+			null,
+		);
+		if (layout.chrome !== "content" || layout.body.form !== "bullets")
+			throw new Error("expected bullets");
+		const htmlBullets = layout.body.items.length + 1;
+		expect(timed.filter((r) => r.options?.bullet).length).toBe(htmlBullets);
+		// No marks, no dots.
+		expect(runsOf(beat(null)).some((r) => r.text === "●")).toBe(false);
 	});
 
 	// AC5 on #725: a contest's round dividers are splashes too, and they keep

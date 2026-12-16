@@ -1,6 +1,7 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { BrandMark } from "#/components/brand-mark";
+import { SignInCodeField } from "#/components/sign-in-code-field";
 import { Button } from "#/components/ui/button";
 import {
 	Card,
@@ -11,10 +12,9 @@ import {
 } from "#/components/ui/card";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
-import { authClient } from "#/lib/auth-client";
 import { TOASTMASTERS_DISCLAIMER } from "#/lib/brand";
 import { magicLinkCallbackURL } from "#/lib/magic-link-callback";
-import { MAGIC_LINK_EXPIRY_SECONDS } from "#/lib/magic-link-email";
+import { SIGN_IN_EXPIRY_SECONDS } from "#/lib/magic-link-email";
 import {
 	isOAuthAuthorizeTarget,
 	isSignedOAuthQuery,
@@ -23,6 +23,7 @@ import {
 } from "#/lib/oauth-continuation";
 import { publicTitle } from "#/lib/page-title";
 import { safeRedirect } from "#/lib/write-proof";
+import { requestSignIn } from "#/server/sign-in-request";
 
 export const Route = createFileRoute("/signin")({
 	// Default post-sign-in landing is the Officer home (#202); it redirects
@@ -98,28 +99,38 @@ function SignIn() {
 		return () => clearInterval(t);
 	}, [retryIn > 0, attempt]);
 
-	// The one place the redirect and the OAuth continuation are computed; the
-	// form submit and the resend both go through it.
-	async function requestLink() {
-		// Where the magic link lands. For an OAuth prompt that is the authorize
-		// request replayed — so the flow resumes in whichever browser opens the
-		// link — and it goes through `safeRedirect` like any other target.
+	// Where signing in lands: the link's `callbackURL` and the code's
+	// destination are the same place. For an OAuth prompt that is the authorize
+	// request replayed — so the flow resumes in whichever browser finishes it —
+	// and it goes through `safeRedirect` like any other target. Read from the
+	// live URL, never from the router's search (see `validateSearch`).
+	function signInTarget(): string {
 		const continuation = oauthAuthorizeContinuation(window.location.search);
-		const redirect =
+		return (
 			search.redirect ??
-			(continuation ? safeRedirect(continuation) : safeRedirect(undefined));
+			(continuation ? safeRedirect(continuation) : safeRedirect(undefined))
+		);
+	}
+
+	// The one place the email is requested; the form submit and the resend both
+	// go through it.
+	async function requestLink() {
 		setRetryIn(RESEND_DELAY_SECONDS);
 		setAttempt((n) => n + 1);
 		// Escaped for Better Auth's double decode, or a signed OAuth query
 		// arrives with its `%2B`s turned into spaces (`#/lib/magic-link-callback`).
-		// The auth client reports HTTP errors as a value but lets a network
-		// failure throw; both become `{ message }` so a caller's cleanup runs.
+		// A refusal comes back as a value; a network failure throws. Both become
+		// `{ message }` so a caller's cleanup runs.
 		try {
-			const { error } = await authClient.signIn.magicLink({
-				email,
-				callbackURL: magicLinkCallbackURL(redirect),
+			const redirect = signInTarget();
+			const result = await requestSignIn({
+				data: {
+					email,
+					callbackURL: magicLinkCallbackURL(redirect),
+					surface: "signin",
+				},
 			});
-			return error;
+			return result.ok ? null : { message: result.message };
 		} catch {
 			return { message: GENERIC_ERROR };
 		}
@@ -174,7 +185,7 @@ function SignIn() {
 					<CardDescription>
 						{connecting
 							? "An app is asking to connect to your GavelUp account. Sign in first, and you'll be asked to approve it next."
-							: "Enter your email and we'll send you a magic link to sign in. No password needed."}
+							: "Enter your email and we'll send you a sign-in link and a 6-digit code. No password needed."}
 					</CardDescription>
 				</CardHeader>
 				<CardContent>
@@ -182,11 +193,11 @@ function SignIn() {
 						<div className="space-y-2 text-sm">
 							<p className="font-semibold">Check your email</p>
 							<p className="text-muted-foreground">
-								We sent a sign-in link to{" "}
+								We sent a sign-in code and link to{" "}
 								<span className="font-semibold text-foreground">{email}</span>.
 								{connecting
-									? " Open it and you'll be asked to approve the connection."
-									: " Open it on this device to finish signing in."}
+									? " Type the code here, or open the link, and you'll be asked to approve the connection."
+									: " Type the code here, or open the link to finish signing in."}
 							</p>
 							{connecting ? (
 								<p className="text-muted-foreground">
@@ -195,14 +206,15 @@ function SignIn() {
 								</p>
 							) : null}
 							<p className="text-muted-foreground">
-								The link works for {MAGIC_LINK_EXPIRY_SECONDS / 60} minutes. Not
-								there? Check your spam folder.
+								The code and link work for {SIGN_IN_EXPIRY_SECONDS / 60}{" "}
+								minutes. Not there? Check your spam folder.
 							</p>
 							{import.meta.env.DEV ? (
 								<p className="text-muted-foreground">
-									(Dev: the link is printed in the server console.)
+									(Dev: the code and link are printed in the server console.)
 								</p>
 							) : null}
+							<SignInCodeField email={email} target={signInTarget} />
 							{resendError ? (
 								<p className="text-sm text-destructive" role="alert">
 									{resendError}
@@ -260,7 +272,7 @@ function SignIn() {
 								className="w-full"
 								disabled={status === "sending"}
 							>
-								{status === "sending" ? "Sending…" : "Send magic link"}
+								{status === "sending" ? "Sending…" : "Send sign-in email"}
 							</Button>
 						</form>
 					)}

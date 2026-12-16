@@ -31,9 +31,8 @@ vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 const { applyConvertGuestToMember, applyUndoGuestConversion } = await import(
 	"#/server/guest-pipeline-logic"
 );
-const { claimSlotCore, reassignSlotCore, releaseSlotCore } = await import(
-	"#/server/slots-logic"
-);
+const { claimSlotCore, confirmSlotCore, reassignSlotCore, releaseSlotCore } =
+	await import("#/server/slots-logic");
 
 type Ctx = {
 	seed: SeededClub;
@@ -583,6 +582,152 @@ describe.skipIf(!hasTestDb)(
 			);
 
 			expect((await slotRow(c)).assignedMemberId).toBe(c.membershipId);
+		});
+	},
+);
+
+/** An officer confirms the recorded slot (logged as a `claim` with `confirmed: true`). */
+async function officerConfirms(c: Ctx) {
+	await confirmSlotCore({
+		slotId: c.seed.slotId,
+		sessionUserId: c.seed.adminUserId,
+		selfMemberId: null,
+	});
+	expect((await slotRow(c)).status).toBe("confirmed");
+}
+
+/** The member confirms their own role (also writes the member's `coming` RSVP). */
+async function memberConfirms(c: Ctx) {
+	await confirmSlotCore({
+		slotId: c.seed.slotId,
+		sessionUserId: null,
+		selfMemberId: c.membershipId,
+	});
+	expect((await slotRow(c)).status).toBe("confirmed");
+}
+
+describe.skipIf(!hasTestDb)(
+	"undo ignores a role confirmation after the convert (#1858)",
+	() => {
+		const cases = [
+			{ name: "a reused active member", existing: true, opts: {} },
+			{ name: "a created member", existing: false, opts: {} },
+			{
+				name: "a reactivated lapsed member",
+				existing: true,
+				opts: { status: "inactive" as const },
+			},
+		];
+		for (const k of cases) {
+			it(`returns the slot to the guest when an officer confirmed it: ${k.name}`, async () => {
+				// protects=a confirm-roles pass after convert does not read as the member making the slot their own
+				// fails_when=recordedSlotsChangedSince counts a claim row with confirmed: true
+				const c = await setup(k.existing, false, k.opts);
+				try {
+					await officerConfirms(c);
+
+					const res = await runUndo(c);
+
+					const slot = await slotRow(c);
+					expect(slot.assignedGuestId).toBe(c.guestId);
+					expect(slot.assignedMemberId).toBeNull();
+					expect(res.slotIds).toEqual([c.seed.slotId]);
+					expect(res.leftWithMember).toEqual([]);
+				} finally {
+					await teardown(c);
+				}
+			});
+		}
+
+		it("returns the slot to the guest when a reused member confirmed their own role", async () => {
+			// protects=who confirmed does not matter, as for the unlink
+			// fails_when=recordedSlotsChangedSince counts a claim row with confirmed: true
+			const c = await setup(true);
+			try {
+				await memberConfirms(c);
+
+				const res = await runUndo(c);
+
+				expect((await slotRow(c)).assignedGuestId).toBe(c.guestId);
+				expect(res.slotIds).toEqual([c.seed.slotId]);
+				expect(res.leftWithMember).toEqual([]);
+			} finally {
+				await teardown(c);
+			}
+		});
+
+		it("still refuses a created member who confirmed their own role: the RSVP it wrote would be destroyed", async () => {
+			// protects=the delete guard on the RSVP the self-confirm wrote stays
+			// fails_when=the undo deletes a membership that holds a plan row
+			const c = await setup(false);
+			try {
+				await memberConfirms(c);
+
+				await expect(runUndo(c)).rejects.toThrow(
+					UNDO_MEMBER_HAS_HISTORY_MESSAGE("RSVPs or outreach"),
+				);
+
+				expect((await slotRow(c)).assignedMemberId).toBe(c.membershipId);
+			} finally {
+				await teardown(c);
+			}
+		});
+
+		it("a claim row with no confirmed key still keeps the slot with the member", async () => {
+			// protects=the confirmation exclusion does not swallow a real claim (null or foreign detail)
+			// fails_when=a missing confirmed key is treated as a confirmation
+			for (const detail of [null, { memberId: "x" }]) {
+				const c = await setup(true);
+				try {
+					await testDb.insert(activityLog).values({
+						clubId: c.seed.clubId,
+						actorMemberId: c.seed.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: c.seed.slotId,
+						detail,
+						createdAt: new Date(Date.now() + 5000),
+					});
+
+					const res = await runUndo(c);
+
+					expect((await slotRow(c)).assignedMemberId).toBe(c.membershipId);
+					expect(res.slotIds).toEqual([]);
+					expect(res.leftWithMember?.map((s) => s.slotId)).toEqual([
+						c.seed.slotId,
+					]);
+				} finally {
+					await teardown(c);
+				}
+			}
+		});
+
+		it("a slot confirmed and then reassigned away and back stays with the member", async () => {
+			// protects=a confirmation does not mask a later holder change
+			// fails_when=the activity witness drops reassign rows
+			const c = await setup(true);
+			try {
+				await officerConfirms(c);
+				for (const memberId of [c.seed.memberId, c.membershipId]) {
+					await testDb.transaction((tx) =>
+						reassignSlotCore(tx, {
+							slotId: c.seed.slotId,
+							memberId,
+							actorMemberId: c.seed.adminMemberId,
+						}),
+					);
+				}
+
+				const res = await runUndo(c);
+
+				expect((await slotRow(c)).assignedMemberId).toBe(c.membershipId);
+				expect(res.slotIds).toEqual([]);
+				expect(res.leftWithMember?.map((s) => s.slotId)).toEqual([
+					c.seed.slotId,
+				]);
+			} finally {
+				await teardown(c);
+			}
 		});
 	},
 );

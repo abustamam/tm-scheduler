@@ -367,6 +367,12 @@ type SlideShape =
 			 *  A materialised standard meeting renders through this deck, so
 			 *  without it the notes vanish from the wall on the first agenda edit. */
 			notes: string[];
+			/** The Word of the Day (#355) on the same ONE governed Table Topics
+			 *  segment row as `notes` (`notesRow`, #880), `null` everywhere else and
+			 *  when the meeting has no word. */
+			word: string | null;
+			/** The word's definition (#355); only ever set when `word` is. */
+			definition: string | null;
 	  }
 	| {
 			/** "What's on tap for next meeting" (#932): the last content slide,

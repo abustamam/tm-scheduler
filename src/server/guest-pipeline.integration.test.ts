@@ -100,7 +100,9 @@ const { applyAssignGuestToSlot, listClubGuests } = await import(
 // The roster the season grid and every role picker read (`listMembers` serves
 // it verbatim). Imported here so #501's "the member is invisible" can be stated
 // in the READER's terms rather than as a column value.
-const { loadPublicClubRoster } = await import("#/server/members-logic");
+const { loadPublicClubRoster, applySetMemberStatus } = await import(
+	"#/server/members-logic"
+);
 const { loadNextMeetingSummary } = await import("#/server/meetings-logic");
 
 /**
@@ -4070,6 +4072,411 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 				expect(after?.guestId).toBeNull();
 			});
 
+			async function logSlotActivity(
+				slotId: string,
+				action: "claim" | "release" | "reassign",
+			) {
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action,
+					targetType: "slot",
+					targetId: slotId,
+					createdAt: new Date(Date.now() + 5000),
+				});
+			}
+
+			async function slotSpeech(id: string) {
+				const [row] = await testDb
+					.select({ speechId: roleSlots.speechId })
+					.from(roleSlots)
+					.where(eq(roleSlots.id, id));
+				return row?.speechId ?? null;
+			}
+
+			it("a slot carrying a speech the member made while linked stays with the member (#1850)", async () => {
+				// protects=an unlink never hands the guest a slot pointing at the
+				//   member's own speech
+				// fails_when=returnableSlotsWhere drops the speech witness
+				const { guestId, memberId, kept, changed } =
+					await linkedGuestWithTwoSlots();
+				const [memberPerson] = await testDb
+					.select({ personId: members.personId })
+					.from(members)
+					.where(eq(members.id, memberId));
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ personId: memberPerson!.personId, title: "Mine" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: sp!.id })
+					.where(eq(roleSlots.id, changed));
+
+				const pv = await previewUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+				});
+				expect(pv.ok).toBe(true);
+				if (!pv.ok) return;
+				expect(pv.slotsReturned.map((x) => x.slotId)).toEqual([kept]);
+				expect(pv.slotsLeftAlone.map((x) => x.slotId)).toEqual([changed]);
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([kept]);
+				expect(await slotHolders(changed)).toEqual({
+					memberId,
+					guestId: null,
+				});
+				expect(await slotSpeech(changed)).toBe(sp!.id);
+				const [after] = await testDb
+					.select({ personId: speeches.personId, guestId: speeches.guestId })
+					.from(speeches)
+					.where(eq(speeches.id, sp!.id));
+				expect(after).toEqual({
+					personId: memberPerson!.personId,
+					guestId: null,
+				});
+			});
+
+			it("a slot whose speech the link moved from the guest returns with it", async () => {
+				// protects=the speech witness spares only speeches the link did not move
+				// fails_when=the witness treats any speech on the slot as the member's
+				const guestId = await seedGuest(seed.clubId, "Speech Guest");
+				const memberId = await memberRow("Speech Guest");
+				const slot = await seedGuestRoleSlot(
+					seed.meetingId,
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const [sp] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Theirs" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: sp!.id })
+					.where(eq(roleSlots.id, slot));
+				await applyLinkGuestToMember({
+					clubId: seed.clubId,
+					guestId,
+					memberId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([slot]);
+				expect(await slotHolders(slot)).toEqual({ memberId: null, guestId });
+				expect(await slotSpeech(slot)).toBe(sp!.id);
+				const [after] = await testDb
+					.select({ guestId: speeches.guestId, personId: speeches.personId })
+					.from(speeches)
+					.where(eq(speeches.id, sp!.id));
+				expect(after).toEqual({ guestId, personId: null });
+			});
+
+			it("with a recorded guest speech too, the member's own speech still keeps its slot (#1850)", async () => {
+				// protects=the speech witness holds when the link record lists speeches
+				// fails_when=the nonempty-record branch lets any speech return
+				const guestId = await seedGuest(seed.clubId, "Two Speech Guest");
+				const memberId = await memberRow("Two Speech Guest");
+				const theirs = await seedGuestRoleSlot(
+					seed.meetingId,
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const own = await seedGuestRoleSlot(
+					await seedPastMeeting(seed.clubId),
+					seed.roleDefinitionId,
+					guestId,
+				);
+				const [gsp] = await testDb
+					.insert(speeches)
+					.values({ guestId, title: "Theirs" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: gsp!.id })
+					.where(eq(roleSlots.id, theirs));
+				await applyLinkGuestToMember({
+					clubId: seed.clubId,
+					guestId,
+					memberId,
+					actorMemberId: seed.adminMemberId,
+				});
+				const [mp] = await testDb
+					.select({ personId: members.personId })
+					.from(members)
+					.where(eq(members.id, memberId));
+				const [msp] = await testDb
+					.insert(speeches)
+					.values({ personId: mp!.personId, title: "Mine" })
+					.returning({ id: speeches.id });
+				await testDb
+					.update(roleSlots)
+					.set({ speechId: msp!.id })
+					.where(eq(roleSlots.id, own));
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([theirs]);
+				expect(await slotHolders(own)).toEqual({ memberId, guestId: null });
+				expect(await slotHolders(theirs)).toEqual({
+					memberId: null,
+					guestId,
+				});
+			});
+
+			for (const action of ["release", "reassign", "claim"] as const) {
+				it(`a slot with a ${action} logged after the link stays with the member (#1850)`, async () => {
+					// protects=a slot the member released and re-claimed, or an admin
+					//   reassigned away and back, is the member's own
+					// fails_when=returnableSlotsWhere drops the activity witness
+					const { guestId, memberId, kept, changed } =
+						await linkedGuestWithTwoSlots();
+					await logSlotActivity(changed, action);
+
+					const pv = await previewUnlinkGuestFromMember({
+						clubId: seed.clubId,
+						guestId,
+					});
+					expect(pv.ok).toBe(true);
+					if (!pv.ok) return;
+					expect(pv.slotsReturned.map((x) => x.slotId)).toEqual([kept]);
+					expect(pv.slotsLeftAlone.map((x) => x.slotId)).toEqual([changed]);
+
+					const res = await applyUnlinkGuestFromMember({
+						clubId: seed.clubId,
+						guestId,
+						actorMemberId: seed.adminMemberId,
+					});
+					expect(res.slotIds).toEqual([kept]);
+					expect(await slotHolders(changed)).toEqual({
+						memberId,
+						guestId: null,
+					});
+					expect(await slotHolders(kept)).toEqual({ memberId: null, guestId });
+				});
+			}
+
+			it("an activity row on a slot BEFORE the link, or on another slot, does not keep a slot", async () => {
+				// protects=the activity witness is per slot and after the link only
+				// fails_when=the witness drops its createdAt bound, so a claim logged before the link keeps the slot
+				// no_claim=the slot-id restriction (the predicate already limits itself to the recorded ids)
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				const [other] = await testDb
+					.insert(activityLog)
+					.values({
+						clubId: seed.clubId,
+						actorMemberId: seed.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: randomUUID(),
+						createdAt: new Date(Date.now() + 5000),
+					})
+					.returning({ id: activityLog.id });
+				expect(other?.id).toBeTruthy();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "claim",
+					targetType: "slot",
+					targetId: changed,
+					createdAt: new Date(Date.now() - 3_600_000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
+			it("a claim on the same slot id logged in ANOTHER club does not keep the slot (#1850)", async () => {
+				// protects=the activity witness is scoped to the unlinking club
+				// fails_when=the witness drops its clubId predicate
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				const other = await seedClub();
+				try {
+					await testDb.insert(activityLog).values({
+						clubId: other.clubId,
+						actorMemberId: other.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: changed,
+						createdAt: new Date(Date.now() + 5000),
+					});
+
+					const res = await applyUnlinkGuestFromMember({
+						clubId: seed.clubId,
+						guestId,
+						actorMemberId: seed.adminMemberId,
+					});
+					expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+				} finally {
+					await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+				}
+			});
+
+			it("a role confirmation (a claim with confirmed: true) does not keep the slot (#1850)", async () => {
+				// protects=a routine confirm-roles after the link does not read as the member making the slot their own
+				// fails_when=slotsTouchedSince drops its confirmed exclusion
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "claim",
+					targetType: "slot",
+					targetId: changed,
+					detail: { confirmed: true, grantedVia: "officer", proof: "session" },
+					createdAt: new Date(Date.now() + 5000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
+			it("a claim whose detail has no confirmed key still keeps the slot (#1850)", async () => {
+				// protects=the confirmation exclusion does not swallow real claims (null or foreign detail)
+				// fails_when=the exclusion treats a missing confirmed key as a confirmation
+				const { guestId, memberId, kept, changed } =
+					await linkedGuestWithTwoSlots();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "claim",
+					targetType: "slot",
+					targetId: changed,
+					detail: { memberId },
+					createdAt: new Date(Date.now() + 5000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.slotIds).toEqual([kept]);
+			});
+
+			it("an activity row that is not a claim, release or reassign does not keep the slot (#1850)", async () => {
+				// protects=only a holder-changing action witnesses a slot as the member's own
+				// fails_when=the witness drops its action filter
+				const { guestId, kept, changed } = await linkedGuestWithTwoSlots();
+				await testDb.insert(activityLog).values({
+					clubId: seed.clubId,
+					actorMemberId: seed.adminMemberId,
+					action: "meeting_edit",
+					targetType: "slot",
+					targetId: changed,
+					createdAt: new Date(Date.now() + 5000),
+				});
+
+				const res = await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect([...res.slotIds].sort()).toEqual([kept, changed].sort());
+			});
+
+			it("an open cover request on a witnessed slot the member kept stays open (#1850)", async () => {
+				// protects=a cover request is closed only on a slot the unlink handed back,
+				//   not on one the activity witness kept with the member
+				// fails_when=the cover-request close runs over the witnessed slots too
+				const { guestId, past, changed } = await linkedGuestWithTwoSlots();
+				await logSlotActivity(changed, "claim");
+				await testDb.insert(slotCoverRequests).values({
+					clubId: seed.clubId,
+					meetingId: past,
+					slotId: changed,
+					releasedByMemberId: seed.adminMemberId,
+					kind: "dropped",
+					priorStatus: "claimed",
+				});
+
+				await applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+
+				const [req] = await testDb
+					.select({
+						coveredGuestId: slotCoverRequests.coveredGuestId,
+						coveredAt: slotCoverRequests.coveredAt,
+					})
+					.from(slotCoverRequests)
+					.where(eq(slotCoverRequests.slotId, changed));
+				expect(req?.coveredGuestId).toBeNull();
+				expect(req?.coveredAt).toBeNull();
+			});
+
+			it("waits for a slot write in flight, then sees its activity row (the recorded slots are locked, #1850)", async () => {
+				// Mirrors the #1754 undo's lock test (guest-undo-reclaimed-slot).
+				// protects=a claim that commits while the unlink runs is seen by it
+				// fails_when=the apply stops locking the recorded slots before the activity read
+				const { guestId, memberId, kept, changed } =
+					await linkedGuestWithTwoSlots();
+				let wrote: () => void = () => {};
+				const written = new Promise<void>((r) => {
+					wrote = r;
+				});
+				let commit: () => void = () => {};
+				const gate = new Promise<void>((r) => {
+					commit = r;
+				});
+				// A slot writer: the row lock and the activity row, uncommitted until the gate.
+				const writer = testDb.transaction(async (tx) => {
+					await tx
+						.update(roleSlots)
+						.set({ claimedAt: new Date() })
+						.where(eq(roleSlots.id, changed));
+					await tx.insert(activityLog).values({
+						clubId: seed.clubId,
+						actorMemberId: seed.adminMemberId,
+						action: "claim",
+						targetType: "slot",
+						targetId: changed,
+						createdAt: new Date(Date.now() + 5000),
+					});
+					wrote();
+					await gate;
+				});
+				await written;
+				const unlink = applyUnlinkGuestFromMember({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				await new Promise((r) => setTimeout(r, 400));
+				commit();
+				await writer;
+				const res = await unlink;
+
+				expect(res.slotIds).toEqual([kept]);
+				expect(await slotHolders(changed)).toEqual({
+					memberId,
+					guestId: null,
+				});
+			});
+
 			it("a slot emptied since the link stays open", async () => {
 				// protects=an unlink does not fill a slot the club emptied on purpose
 				// fails_when=the unlink's restore stops requiring the linked membership
@@ -4768,6 +5175,78 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 					actorMemberId: seed.adminMemberId,
 				});
 				expect(await flagFor(guestId)).toBe(false);
+			});
+
+			it("carries whether an admin changed the created membership since (#1736), the undo's own test", async () => {
+				const { guestId, membershipId } = await converted("Flag Edited");
+				const edited = async () =>
+					(await loadGuestPipeline(seed.clubId)).find((r) => r.id === guestId)
+						?.conversionEditedSince;
+				expect(await edited()).toBe(false);
+				await applySetMemberStatus({
+					clubId: seed.clubId,
+					memberId: membershipId,
+					status: "inactive",
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(await edited()).toBe(true);
+				// What the board says the undo will do is what it does.
+				const res = await applyUndoGuestConversion({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.membershipDeleted).toBe(false);
+			});
+
+			it("reads each conversion's own date: an edit between two conversions is after the first and before the second (#1736)", async () => {
+				// Both memberships get ONE edit at T0+1h. Guest A was converted at T0
+				// (the edit is after it: edited), guest B at T0+2h (the edit is before
+				// it: not edited). Swapping the two `since` dates, or ignoring them,
+				// flips an answer. Dates are set explicitly, not by wall clock.
+				const t0 = new Date("2026-03-01T10:00:00Z");
+				const at = (hours: number) =>
+					new Date(t0.getTime() + hours * 3_600_000);
+				const a = await converted("Since A");
+				const b = await converted("Since B");
+				for (const [c, hours] of [
+					[a, 0],
+					[b, 2],
+				] as const) {
+					await testDb
+						.update(activityLog)
+						.set({ createdAt: at(hours) })
+						.where(
+							and(
+								eq(activityLog.clubId, seed.clubId),
+								eq(activityLog.action, "member_add"),
+								sql`${activityLog.detail}->>'fromGuestId' = ${c.guestId}`,
+							),
+						);
+					await applySetMemberStatus({
+						clubId: seed.clubId,
+						memberId: c.membershipId,
+						status: "inactive",
+						actorMemberId: seed.adminMemberId,
+					});
+					await testDb
+						.update(activityLog)
+						.set({ createdAt: at(1) })
+						.where(
+							and(
+								eq(activityLog.clubId, seed.clubId),
+								eq(activityLog.targetId, c.membershipId),
+								sql`${activityLog.detail}->'after'->>'status' is not null`,
+							),
+						);
+				}
+				const rows = await loadGuestPipeline(seed.clubId);
+				expect(
+					rows.find((r) => r.id === a.guestId)?.conversionEditedSince,
+				).toBe(true);
+				expect(
+					rows.find((r) => r.id === b.guestId)?.conversionEditedSince,
+				).toBe(false);
 			});
 
 			it("is false for a conversion with no replayable record", async () => {

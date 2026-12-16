@@ -645,6 +645,101 @@ describe("Table Topics notes on a materialised meeting's deck (#880)", () => {
 	});
 });
 
+// #1773: the Word of the Day on the templated deck's Table Topics slide, riding
+// where the notes ride (`notesRow`).
+describe("Word of the Day on a materialised meeting's Table Topics slide (#1773)", () => {
+	function beatsFor(over: Partial<MeetingForDeck>) {
+		const seeds = materialiseRunOfShow(false, null).map((s) => ({
+			...s,
+			awardCategory: null,
+		}));
+		const rows = resolveAgendaRows({
+			geIntroducesFunctionaries: false,
+			tableTopicsLimits: null,
+			template: {
+				beats: withBeatIds(seeds),
+				roles: [
+					...new Set(
+						seeds.map((s) => s.roleKey).filter((k): k is string => !!k),
+					),
+				].map(
+					(key): TemplateRoleRow => ({
+						key,
+						name: key,
+						isSpeakerRole: key === "speaker",
+					}),
+				),
+			},
+			slots: [],
+		});
+		const beats = buildTemplateSlideDeck({
+			meeting: { ...meeting, ...over },
+			club,
+			rows,
+		}).filter(
+			(s): s is Extract<Slide, { kind: "templateBeat" }> =>
+				s.kind === "templateBeat",
+		);
+		const segmentIdx = rows
+			.filter((r) => !r.section)
+			.findIndex((r) => r.clubGoverned === true);
+		return { beats, segmentIdx };
+	}
+	const withWord = (beats: Extract<Slide, { kind: "templateBeat" }>[]) =>
+		beats.flatMap((b, i) => (b.word !== null ? [i] : []));
+
+	// protects=the word and definition show on the Table Topics segment beat and
+	// on no other beat (incl. the vote-less hand-off beat of the same role);
+	// fails_when=the word is set on every beat, or on the hand-off beat;
+	// no_claim=an officer dragging rows (the notes tests above pin `notesRow`'s
+	// selection); the fixture is the real materialised run of show, unmarked.
+	it("sets word and definition on the notesRow beat only", () => {
+		const { beats, segmentIdx } = beatsFor({
+			wordOfTheDay: "Serendipity",
+			wodDefinition: "a happy accident",
+		});
+		expect(segmentIdx).toBeGreaterThan(-1);
+		expect(withWord(beats)).toEqual([segmentIdx]);
+		expect(beats[segmentIdx]?.word).toBe("Serendipity");
+		expect(beats[segmentIdx]?.definition).toBe("a happy accident");
+		for (const [i, b] of beats.entries())
+			if (i !== segmentIdx) expect(b.definition).toBeNull();
+	});
+
+	// protects=a whitespace-only word is no word, and its definition is dropped;
+	// fails_when=the raw untrimmed field is used as the gate;
+	// no_claim=none beyond protects.
+	it("treats a whitespace word as none, and trims a real one", () => {
+		const blank = beatsFor({
+			wordOfTheDay: "   ",
+			wodDefinition: "orphan definition",
+		}).beats;
+		expect(withWord(blank)).toEqual([]);
+		for (const b of blank) expect(b.definition).toBeNull();
+		for (const wodDefinition of ["  ", "", null]) {
+			const padded = beatsFor({
+				wordOfTheDay: "  Serendipity ",
+				wodDefinition,
+			});
+			expect(padded.beats[padded.segmentIdx]?.word).toBe("Serendipity");
+			expect(padded.beats[padded.segmentIdx]?.definition).toBeNull();
+		}
+	});
+
+	// protects=a template with no Table Topics row (the contest) projects no word
+	// on any beat; the standalone wordOfDay slide is the Grammarian's, separate;
+	// fails_when=the word lands on some other beat when there is no notesRow;
+	// no_claim=none beyond protects.
+	it("gives no beat a word when the template has no Table Topics row", () => {
+		const beats = deckFor([contestant(0, "Ada")], {
+			wordOfTheDay: "Serendipity",
+		}).filter((s) => s.kind === "templateBeat");
+		expect(beats.length).toBeGreaterThan(0);
+		for (const b of beats)
+			if (b.kind === "templateBeat") expect(b.word).toBeNull();
+	});
+});
+
 describe("What's on tap for next meeting on the templated deck (#932)", () => {
 	const NEXT = {
 		scheduledAt: new Date("2026-09-24T01:00:00Z"),

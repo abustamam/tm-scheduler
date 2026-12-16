@@ -401,7 +401,9 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("guest-pipeline", "unlinkGuestFromMember", "admin", {
 		tool: "unlink_guest",
 	}),
-	row("guest-pipeline", "undoGuestConversion", "admin", { gap: true }),
+	row("guest-pipeline", "undoGuestConversion", "admin", {
+		tool: "undo_guest_conversion",
+	}),
 	row("guest-pipeline", "addGuestToClub", "admin", { gap: true }),
 	row("guest-pipeline", "separateGuest", "admin", { gap: true }),
 	row("guest-pipeline", "linkGuestAcrossClubs", "admin", { gap: true }),
@@ -572,6 +574,13 @@ export const PARITY_ROWS: ParityRow[] = [
 	row("members", "bulkImportMembers", "admin", { tool: "add_members" }),
 	row("account-invite", "inviteMember", "admin", { gap: true }),
 	row("account-invite", "inviteAllMembers", "admin", { gap: true }),
+	row("sign-in-request", "requestSignIn", "public", {
+		notOnConnector: {
+			category: "sign-in flow",
+			reason:
+				"sign-in is a browser flow, and a connector caller is already authenticated",
+		},
+	}),
 	row("account-invite", "finishAccountClaim", "self", {
 		notOnConnector: {
 			category: "sign-in flow",

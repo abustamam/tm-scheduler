@@ -172,6 +172,18 @@ async function advance(ms: number) {
 	});
 }
 
+/** The just-saved receipt line (#1771: the time and its coloured pill are
+ *  separate elements inside one paragraph, so match the paragraph's text). */
+const queryReceipt = (re: RegExp) =>
+	screen.queryByText(
+		(_, el) => el?.tagName === "P" && re.test(el.textContent ?? ""),
+	);
+const receipt = (re: RegExp) => {
+	const el = queryReceipt(re);
+	if (!el) throw new Error(`No receipt matching ${re}`);
+	return el;
+};
+
 beforeEach(() => {
 	vi.mocked(recordTiming).mockReset();
 	vi.mocked(recordTiming).mockResolvedValue(saved());
@@ -673,7 +685,52 @@ describe("recording on stop (#730)", () => {
 		await tap(screen.getByRole("button", { name: "Stop" }));
 		await act(async () => {});
 		// 8:20 against a 4:30–7:30 window, and the clock said 6:11.
-		expect(screen.getByText("Recorded 8:20 · Over time")).toBeTruthy();
+		expect(receipt(/^Recorded 8:20.*Over time/)).toBeTruthy();
+	});
+
+	// protects=the just-saved receipt renders the pill for the row the SERVER returned (330 s on 5/6/7 is green and Qualified); fails_when=the receipt is plain text, or is coloured from the render's marks instead of the stored row; no_claim=the verdict rule (timing-verdict tests)
+	it("renders the receipt as a coloured pill from the stored row", async () => {
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 330 }));
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		const pill = receipt(/^Recorded 5:30/).querySelector("[data-timing-pill]");
+		expect(pill?.className).toContain("bg-timer-green");
+		expect(pill?.textContent).toContain("Qualified");
+	});
+
+	// protects=a speech-type time inside the grace (red to red+0:30) saved through the Recorded line shows the red pill, and the line is not text-success; fails_when=the line is coloured success, or the pill takes another card's colour; no_claim=the verdict rule or the thresholds (timing-band tests)
+	it("shows a time within the grace as a red pill, never text-success", async () => {
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 435 }));
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		const line = receipt(/^Recorded 7:15/);
+		expect(line.querySelector("[data-timing-pill]")?.className).toContain(
+			"bg-timer-red",
+		);
+		expect(line.className).not.toContain("text-success");
+		expect(line.querySelector(".text-success")).toBeNull();
+	});
+
+	// protects=a time past the grace saved through the Recorded line shows the over pill and no text-success; fails_when=the line is coloured success, or over reads as red; no_claim=the verdict rule or the thresholds (timing-band tests)
+	it("shows a time past the grace as an over pill, never text-success", async () => {
+		vi.mocked(recordTiming).mockResolvedValue(saved({ elapsedSeconds: 500 }));
+		await mount([row()], LIMITS, { slots: [slot()], recording: RECORDING });
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(371_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		const line = receipt(/^Recorded 8:20/);
+		expect(line.querySelector("[data-timing-pill]")?.className).toContain(
+			"bg-timer-over",
+		);
+		expect(line.className).not.toContain("text-success");
+		expect(line.querySelector(".text-success")).toBeNull();
 	});
 
 	it("records the STOP's reading, not a later render's", async () => {
@@ -811,10 +868,10 @@ describe("recording on stop (#730)", () => {
 		await advance(371_000);
 		await tap(screen.getByRole("button", { name: "Stop" }));
 		await act(async () => {});
-		expect(screen.getByText(/^Recorded /)).toBeTruthy();
+		expect(receipt(/^Recorded /)).toBeTruthy();
 		await tap(screen.getByRole("button", { name: "Reset" }));
 		await act(async () => {});
-		expect(screen.queryByText(/^Recorded /)).toBeNull();
+		expect(queryReceipt(/^Recorded /)).toBeNull();
 		expect(screen.getByText("0:00")).toBeTruthy();
 	});
 });
@@ -852,7 +909,7 @@ describe("Enter time (#1694)", () => {
 				actorMemberId: "member-1",
 			},
 		});
-		expect(screen.getByText(/^Recorded 5:30/)).toBeTruthy();
+		expect(receipt(/^Recorded 5:30/)).toBeTruthy();
 		expect(screen.queryByRole("textbox", { name: /Time/ })).toBeNull();
 		expect(screen.getByText("0:00")).toBeTruthy();
 	});
@@ -873,7 +930,7 @@ describe("Enter time (#1694)", () => {
 				data: expect.objectContaining({ elapsedSeconds: 330 }),
 			}),
 		);
-		expect(screen.getByText(/^Recorded 5:30/)).toBeTruthy();
+		expect(receipt(/^Recorded 5:30/)).toBeTruthy();
 		// The reset bites here: the stopped clock read 6:11 before the save.
 		expect(screen.queryByText("6:11")).toBeNull();
 		expect(screen.getByText("0:00")).toBeTruthy();
@@ -886,7 +943,7 @@ describe("Enter time (#1694)", () => {
 		await advance(371_000);
 		await tap(screen.getByRole("button", { name: "Stop" }));
 		await act(async () => {});
-		expect(screen.getByText(/^Recorded 6:11/)).toBeTruthy();
+		expect(receipt(/^Recorded 6:11/)).toBeTruthy();
 		let reject: (e: Error) => void = () => {};
 		vi.mocked(recordTiming).mockImplementation(
 			() =>
@@ -906,7 +963,7 @@ describe("Enter time (#1694)", () => {
 			reject(new Error(OVERWRITE));
 		});
 		expect(screen.getByText(OVERWRITE)).toBeTruthy();
-		expect(screen.getByText(/^Recorded 6:11/)).toBeTruthy();
+		expect(receipt(/^Recorded 6:11/)).toBeTruthy();
 		expect(screen.queryByText("Saving…")).toBeNull();
 	});
 
@@ -1021,7 +1078,7 @@ describe("Enter time (#1694)", () => {
 			(screen.getByRole("button", { name: "Save" }) as HTMLButtonElement)
 				.disabled,
 		).toBe(false);
-		expect(screen.queryByText(/^Recorded /)).toBeNull();
+		expect(queryReceipt(/^Recorded /)).toBeNull();
 	});
 });
 
@@ -1117,7 +1174,50 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 			},
 		});
 		// The receipt judges by the stored WINDOW: 151s on 1:00-2:00 is over (2:30 is the last qualifying second).
-		expect(within(panel).getByText(/Over time/)).toBeTruthy();
+		const pill = receipt(/^Recorded 2:31/).querySelector("[data-timing-pill]");
+		expect(pill?.className).toContain("bg-timer-over");
+		expect(pill?.textContent).toContain("Over time");
+	});
+
+	// protects=the Timer's "Already recorded" line is coloured from the window STORED on the row (1:00-2:00: 2:15 is red and Qualified), not the club's current limits (1:00-2:30, where 2:15 would be yellow); fails_when=the line reads the club's limits, drops the window, or renders no pill; no_claim=the server read (timings.integration.test.ts)
+	it("colours Already recorded from the stored window, not the club's limits", async () => {
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+			speakers: [
+				{
+					...ANN,
+					timing: {
+						elapsedSeconds: 135,
+						windowMinSeconds: 60,
+						windowMaxSeconds: 120,
+					},
+				},
+			],
+			candidates: { members: [], guests: [] },
+		});
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		const panel = screen.getByLabelText("Table Topics speakers");
+		const line = within(panel).getByText(/Already recorded/);
+		const pill = line.querySelector("[data-timing-pill]");
+		expect(pill?.className).toContain("bg-timer-red");
+		expect(pill?.textContent).toContain("Qualified");
+		expect(line.textContent).toContain("2:15");
+	});
+
+	// protects=an older cached speakers response with no window renders the outline "No window set" pill; fails_when=undefined windows throw or get coloured from the club's limits; no_claim=the server read
+	it("reads an Already recorded row with no stored window as No window set", async () => {
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+			speakers: [{ ...ANN, timing: { elapsedSeconds: 135 } }],
+			candidates: { members: [], guests: [] },
+		});
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		const panel = screen.getByLabelText("Table Topics speakers");
+		const pill = within(panel)
+			.getByText(/Already recorded/)
+			.querySelector("[data-timing-pill]");
+		expect(pill?.getAttribute("data-timing-pill")).toBe("none");
+		expect(pill?.textContent).toContain("No window set");
 	});
 
 	it("adds a club member from the picker, with a client id, then shows them", async () => {
@@ -1331,7 +1431,7 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 		await act(async () => {
 			retry.resolve(saved({ elapsedSeconds: 61 }));
 		});
-		expect(screen.getByText(/^Recorded 1:01/)).toBeTruthy();
+		expect(receipt(/^Recorded 1:01/)).toBeTruthy();
 		expect(screen.queryByText(REFUSED)).toBeNull();
 		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 	});
@@ -1415,7 +1515,7 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 		await act(async () => {
 			pending.resolve(saved({ elapsedSeconds: 61 }));
 		});
-		expect(screen.queryByText(/^Recorded /)).toBeNull();
+		expect(queryReceipt(/^Recorded /)).toBeNull();
 		expect(screen.queryByText("Saving…")).toBeNull();
 	});
 
@@ -1449,7 +1549,7 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 			pending.resolve(saved({ elapsedSeconds: 330 }));
 		});
 		expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-		expect(screen.queryByText(/^Recorded /)).toBeNull();
+		expect(queryReceipt(/^Recorded /)).toBeNull();
 	});
 
 	it("lets a Stop's save land after a typed time was refused", async () => {
@@ -1465,7 +1565,7 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 		await act(async () => {
 			stop.resolve(saved({ elapsedSeconds: 61 }));
 		});
-		expect(screen.getByText(/^Recorded 1:01/)).toBeTruthy();
+		expect(receipt(/^Recorded 1:01/)).toBeTruthy();
 		expect(screen.queryByText("Saving…")).toBeNull();
 	});
 });

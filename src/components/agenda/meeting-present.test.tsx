@@ -767,6 +767,8 @@ describe("a templated meeting's deck (#agenda-templates)", () => {
 		{
 			kind: "templateBeat",
 			notes: [],
+			word: null,
+			definition: null,
 			label: "Prepared speech 1 · Ada Lovelace",
 			detail: "Judged. Chair calls the contestant.",
 			minutes: 7,
@@ -799,11 +801,53 @@ describe("a templated meeting's deck (#agenda-templates)", () => {
 		expect(
 			screen.getByText("Judged. Chair calls the contestant."),
 		).toBeTruthy();
-		expect(
-			screen.getByText("Signals: 5:00 green · 6:00 yellow · 7:00 red"),
-		).toBeTruthy();
+		// #1772: the grey `Signals: …` string is now a coloured line, asserted
+		// in full by the test below.
+		expect(screen.queryByText(/^Signals:/)).toBeNull();
+		expect(screen.getByTestId("signals-line").textContent).toContain(
+			"5:00 green",
+		);
 		// The disqualification window (#357) reaches the wall, not just the paper.
 		expect(screen.getByText("Qualifies: 4:30–7:30")).toBeTruthy();
+	});
+
+	// protects=a timed beat's slide draws ONE signals line with exactly three aria-hidden dots in text-timer-green / -yellow / -red, the words in the slide's own ink, and a beat with no marks draws none;
+	// fails_when=a dot loses its colour class or its aria-hidden, the line has other than three dots, the words are coloured instead of the dots, or an untimed beat shows a line;
+	// no_claim=that the compiled stylesheet maps text-timer-* to the token hex (slide-palette.test.ts), or how the line wraps (template-beat-signals-fit-geometry.test.tsx)
+	it("projects a timed beat's signals as three coloured dots (#1772)", () => {
+		renderPresent({ deck: contestDeck });
+		clickNext();
+		clickNext();
+		const line = screen.getByTestId("signals-line");
+		const dots = within(line).getAllByTestId("signal-dot");
+		expect(dots.map((d) => d.className)).toEqual([
+			"text-timer-green",
+			"text-timer-yellow",
+			"text-timer-red",
+		]);
+		expect(dots.every((d) => d.getAttribute("aria-hidden") === "true")).toBe(
+			true,
+		);
+		expect(line.textContent?.replace(/\s+/g, " ").trim()).toBe(
+			"● 5:00 green ● 6:00 yellow ● 7:00 red",
+		);
+		// The words are not the coloured part.
+		expect(line.className).not.toMatch(/text-timer/);
+	});
+
+	// protects=a template beat with no timing projects no signals line and no dot anywhere on its slide;
+	// fails_when=an untimed beat grows a signals line or a stray dot, or the line is drawn from empty marks;
+	// no_claim=what a timed beat's line looks like (the test above), or the slide's other bullets
+	it("projects an untimed beat with no signals line (#1772)", () => {
+		renderPresent({
+			deck: contestDeck.map((s) =>
+				s.kind === "templateBeat" ? { ...s, timing: null } : s,
+			),
+		});
+		clickNext();
+		clickNext();
+		expect(screen.queryByTestId("signals-line")).toBeNull();
+		expect(screen.queryAllByTestId("signal-dot")).toHaveLength(0);
 	});
 
 	// AC5 on #725. A round divider is a splash too, and on a deck whose bookends
@@ -1768,5 +1812,123 @@ describe("the awards slide's drum-roll reveal (#1654)", () => {
 		view.rebuild(awardsDeck(), "other-meeting");
 		await settle();
 		expect(text()).toContain("And the winners are");
+	});
+});
+
+describe("the slideshow keeps the screen awake (#1877)", () => {
+	function stubWakeLock(requestImpl?: () => Promise<unknown>) {
+		const release = vi.fn(async () => {});
+		const request = vi.fn(requestImpl ?? (async () => ({ release })));
+		vi.stubGlobal("navigator", { ...navigator, wakeLock: { request } });
+		return { request, release };
+	}
+
+	function setVisibility(state: "visible" | "hidden") {
+		Object.defineProperty(document, "visibilityState", {
+			configurable: true,
+			get: () => state,
+		});
+		document.dispatchEvent(new Event("visibilitychange"));
+	}
+
+	/** One QueryClient across rerenders, so a deck swap is a rerender and not a remount. */
+	function mount() {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const tree = (d: Slide[]) => (
+			<QueryClientProvider client={qc}>
+				<MeetingPresent deck={d} clubName={CLUB_NAME} meetingId={MEETING_ID} />
+			</QueryClientProvider>
+		);
+		const view = render(tree(deck));
+		return { ...view, rebuild: (d: Slide[]) => view.rerender(tree(d)) };
+	}
+
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+		Reflect.deleteProperty(document, "visibilityState");
+	});
+
+	// protects=opening the slideshow takes one screen lock with no input; fails_when=MeetingPresent stops calling useWakeLock(true); no_claim=a real screen stays on (jsdom has no wake lock)
+	it("requests one screen lock on open, with no key press or click", async () => {
+		const { request } = stubWakeLock();
+		mount();
+		await act(async () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(request).toHaveBeenCalledWith("screen");
+	});
+
+	// protects=slide changes, the overview and a live deck rebuild never re-take or drop the lock; fails_when=the hook's argument depends on the slide or the overview; no_claim=visibility returns (next test)
+	it("makes no further request or release on navigation, overview or deck rebuild", async () => {
+		const { request, release } = stubWakeLock();
+		const view = mount();
+		await act(async () => {});
+		expect(screen.getByText("1 / 4")).toBeTruthy();
+		clickNext();
+		press("ArrowRight");
+		expect(screen.getByText("3 / 4")).toBeTruthy();
+		press("o");
+		await act(async () => {});
+		expect(overview()).not.toBeNull();
+		press("Escape");
+		expect(overview()).toBeNull();
+		view.rebuild(longDeck);
+		await act(async () => {});
+		expect(screen.getByText("3 / 10")).toBeTruthy();
+		clickNext();
+		await act(async () => {});
+		expect(screen.getByText("4 / 10")).toBeTruthy();
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(release).not.toHaveBeenCalled();
+	});
+
+	// protects=the lock is taken again on return to a visible page; fails_when=the visibilitychange listener is dropped; no_claim=the browser actually dropped the lock while hidden
+	it("requests again when the page becomes visible after being hidden", async () => {
+		const { request } = stubWakeLock();
+		mount();
+		await act(async () => {});
+		await act(async () => setVisibility("hidden"));
+		expect(request).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("visible"));
+		expect(request).toHaveBeenCalledTimes(2);
+	});
+
+	// protects=closing the slideshow releases the lock and stops listening; fails_when=cleanup skips release or leaves the listener; no_claim=release timing in a real browser
+	it("releases on unmount and requests nothing on a later visible event", async () => {
+		const { request, release } = stubWakeLock();
+		const view = mount();
+		await act(async () => {});
+		expect(release).not.toHaveBeenCalled();
+		view.unmount();
+		await act(async () => {});
+		expect(release).toHaveBeenCalledTimes(1);
+		await act(async () => setVisibility("visible"));
+		expect(request).toHaveBeenCalledTimes(1);
+	});
+
+	// protects=no wakeLock API, or a refused request, leaves the slideshow working and silent; fails_when=the missing API or a rejection throws or logs an error; no_claim=which browsers support the API
+	it("still renders and navigates with no API or a rejecting request", async () => {
+		const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.stubGlobal("navigator", { ...navigator, wakeLock: undefined });
+		const none = mount();
+		await act(async () => {});
+		expect(screen.getByText("1 / 4")).toBeTruthy();
+		clickNext();
+		expect(screen.getByText("2 / 4")).toBeTruthy();
+		none.unmount();
+		const { request } = stubWakeLock(async () => {
+			throw new Error("NotAllowedError");
+		});
+		mount();
+		await act(async () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("1 / 4")).toBeTruthy();
+		clickNext();
+		await act(async () => {});
+		expect(screen.getByText("2 / 4")).toBeTruthy();
+		expect(errors).not.toHaveBeenCalled();
+		errors.mockRestore();
 	});
 });

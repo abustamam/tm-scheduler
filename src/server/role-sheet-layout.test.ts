@@ -7,6 +7,7 @@
  */
 import { renderToBuffer } from "@react-pdf/renderer";
 import { describe, expect, it } from "vitest";
+import { GREEN, RED, YELLOW } from "#/components/agenda/print-theme";
 import { ROLE_SHEETS } from "#/data/role-sheets";
 import type { AgendaSlot } from "#/lib/agenda-runsheet";
 import {
@@ -1400,5 +1401,74 @@ describe("sheet scripts adopt the club's role names (#520)", () => {
 			roleNames: { ...CANONICAL_SHEET_ROLE_NAMES, timer: "T".repeat(5_000) },
 		});
 		expect(capped.roleNames?.timer.length).toBe(RENDER_CAPS.roleName);
+	});
+});
+
+// #1772 — the Timer's log draws the Green / Yellow / Red VALUES like the printed
+// agenda's `TimingTrio`: bold, in print-theme's GREEN / YELLOW / RED.
+describe("Timer sheet timing cells are coloured like the printed agenda (#1772)", () => {
+	type El = { type?: unknown; props?: Record<string, unknown> };
+	/** Every Text element in a react-pdf tree whose only child is a string. */
+	function textNodes(node: unknown): { text: string; style: unknown[] }[] {
+		if (node == null || typeof node === "string") return [];
+		if (Array.isArray(node)) return node.flatMap(textNodes);
+		const el = node as El;
+		const children = el.props?.children;
+		const own =
+			typeof children === "string" && el.props?.style !== undefined
+				? [{ text: children, style: [el.props.style].flat(Infinity) }]
+				: [];
+		return [...own, ...textNodes(children)];
+	}
+	const nodes = textNodes(buildRoleSheetDoc("timer"));
+	/** The sheet's body ink (`C.ink`), which a cell that is not a timing value keeps. */
+	const INK = "#1f2933";
+	const BOLD = "Helvetica-Bold";
+	/** The five cells of the row whose Assignment reads `assignment`, in column
+	 *  order. Selected by ROW, not by text: a mark like "1:00" can repeat across
+	 *  rows, but an Assignment names one row. Throws unless it names exactly one
+	 *  and the next four nodes are the row's other cells. */
+	function rowCells(assignment: string, expected: string[]) {
+		const at = nodes.flatMap((n, i) => (n.text === assignment ? [i] : []));
+		if (at.length !== 1)
+			throw new Error(`"${assignment}" is not one row (${at.length} cells)`);
+		const cells = nodes.slice(at[0], at[0] + expected.length);
+		expect(cells.map((c) => c.text)).toEqual(expected);
+		return cells.map(
+			(c) =>
+				Object.assign({}, ...c.style) as {
+					color?: string;
+					fontFamily?: string;
+				},
+		);
+	}
+
+	// protects=on the Timer's sheet the Green, Yellow and Red cell VALUES of a standard-window row are bold and drawn in print-theme's GREEN / YELLOW / RED, and that row's Assignment and Qualifies cells are in the sheet's ink and not bold;
+	// fails_when=a value cell falls back to the header's colour or ink, loses bold, or colour or bold moves onto the Assignment or Qualifies cell;
+	// no_claim=the cell TEXT of the other rows, page fit (the one-page suite), or the committed PDF (role-sheet-artifacts.test.ts)
+	it("draws Green, Yellow and Red values bold in GREEN / YELLOW / RED", () => {
+		const row = standardTimingRows()[0];
+		const [assignment, green, yellow, red, qualifies] = rowCells(row[0], row);
+		for (const [cell, hex] of [
+			[green, GREEN],
+			[yellow, YELLOW],
+			[red, RED],
+		] as const) {
+			expect(cell.color).toBe(hex);
+			expect(cell.fontFamily).toBe(BOLD);
+		}
+		for (const cell of [assignment, qualifies]) {
+			expect(cell.color).toBe(INK);
+			expect(cell.fontFamily).not.toBe(BOLD);
+		}
+	});
+
+	// protects=every cell of every standardTimingRows row still appears as its own Text in the Timer sheet, so colouring did not reword, drop or merge a cell;
+	// fails_when=a cell's text changes, is dropped, or is merged into a neighbour's;
+	// no_claim=the cells' order or style (the test above), or that a word appears in the right row (a repeated word would satisfy it elsewhere)
+	it("leaves the cell text exactly as standardTimingRows gives it", () => {
+		const words = new Set(nodes.map((n) => n.text));
+		for (const row of standardTimingRows())
+			for (const cell of row) expect(words.has(cell), cell).toBe(true);
 	});
 });
