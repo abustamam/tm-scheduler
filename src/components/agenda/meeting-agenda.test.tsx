@@ -1624,6 +1624,94 @@ describe("MeetingAgenda action rows below sm (#1843)", () => {
 		expect(classes(screen.getByRole("button", { name: "Release" }))).toContain(
 			"w-full",
 		);
+		// The same row on both sides: the `sm:` resets put them back at `sm`+.
+		for (const name of ["Release", "Edit speech"]) {
+			const c = classes(screen.getByRole("button", { name }));
+			expect(c).toContain("sm:w-auto");
+		}
+		expect(
+			classes(screen.getByRole("button", { name: "Edit speech" })),
+		).toContain("w-full");
+	});
+
+	const heldByOther = slot({
+		id: "h1",
+		status: "claimed",
+		assigneeId: "other",
+		assigneeName: "Omar Other",
+	});
+
+	// protects: a signed-in member's "take over" link is a full-width 44px row and the Filled badge sits left; fails_when: memberLinkClass or the badge's self-start is dropped
+	it("gives a member's take-over link the phone row and the Filled badge self-start", () => {
+		renderAgenda(viewerOf({ currentMemberId: "me", isSignedIn: true }), [
+			heldByOther,
+		]);
+		const link = classes(screen.getByRole("button", { name: /^Take over / }));
+		for (const k of [
+			"flex",
+			"min-h-11",
+			"w-full",
+			"items-center",
+			"justify-center",
+			"sm:inline",
+			"sm:min-h-0",
+			"sm:w-auto",
+		]) {
+			expect(link).toContain(k);
+		}
+		const badge = classes(screen.getByText("Filled"));
+		expect(badge).toContain("self-start");
+		expect(badge).toContain("sm:self-auto");
+	});
+
+	// protects: the TMOD (canAssign without canManage) keeps today's column; fails_when: the `|| viewer.canAssign` half of officerView is dropped
+	it("treats a Toastmaster (canAssign, not canManage) as an officer view", () => {
+		renderAgenda(
+			viewerOf({ currentMemberId: "tm", isTmod: true, isSignedIn: true }),
+			[heldByOther, { ...open, id: "o2" } as AgendaSlot],
+			undefined,
+			async () => null,
+		);
+		const link = classes(screen.getByRole("button", { name: /^Take over / }));
+		const badge = classes(screen.getByText("Filled"));
+		const claim = classes(screen.getByRole("button", { name: /^Claim / }));
+		for (const c of [link, badge, claim]) {
+			expect(c).not.toContain("w-full");
+			expect(c).not.toContain("min-h-11");
+			expect(c).not.toContain("self-start");
+			expect(c).not.toContain("sm:inline");
+		}
+		const column = screen.getByRole("button", { name: /^Take over / })
+			.parentElement as HTMLElement;
+		expect(classes(column)).toContain("items-end");
+		expect(classes(column)).not.toContain("items-stretch");
+	});
+
+	it("leaves an officer's Edit speech link without the phone row classes", () => {
+		const speech = {
+			...mine,
+			roleName: "Speaker",
+			category: "speaker",
+			isSpeakerRole: true,
+		} as AgendaSlot;
+		renderAgenda(viewerOf({ currentMemberId: "adm", canManage: true }), [
+			speech,
+		]);
+		const c = classes(screen.getByRole("button", { name: "Edit speech" }));
+		for (const k of ["w-full", "min-h-11", "sm:inline", "items-center"]) {
+			expect(c).not.toContain(k);
+		}
+	});
+
+	// protects: a locked meeting's officer is read-only (lockedViewer clears canManage and canAssign), so it gets the member layout; fails_when: that is silently changed
+	it("gives a locked meeting's officer the member layout (lockedViewer clears both capabilities)", () => {
+		renderAgenda(
+			lockedViewer(viewerOf({ currentMemberId: "adm", canManage: true })),
+			[heldByOther],
+		);
+		const badge = classes(screen.getByText("Filled"));
+		expect(badge).toContain("self-start");
+		expect(badge).toContain("sm:self-auto");
 	});
 
 	// protects: an officer's column is untouched; fails_when: officerView stops gating the classes

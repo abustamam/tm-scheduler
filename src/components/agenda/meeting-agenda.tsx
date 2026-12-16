@@ -655,7 +655,9 @@ export function MeetingAgenda({
 									!slot.assigneeIsGuest &&
 									unavailableSet.has(holderMemberId);
 								// An officer's column is #1797's; everyone else gets full-width 44px
-								// rows below `sm` (#1843).
+								// rows below `sm` (#1843). `canAssign` is deliberately in: it keeps the
+								// meeting's Toastmaster on the officer column too; #1797's open
+								// question 4 owns what the Toastmaster sees on this card.
 								const officerView = viewer.canManage || viewer.canAssign;
 								const memberRowClass = officerView
 									? undefined
