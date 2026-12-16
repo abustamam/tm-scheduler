@@ -7,10 +7,10 @@ import {
 	newestFirst,
 	type TimerResult,
 } from "#/components/timer/timer-presets";
+import { TimingResult } from "#/components/timer/timing-result";
 import type { ResultsStatus } from "#/components/timer/use-timer-results";
 import { Button } from "#/components/ui/button";
-import { formatElapsedSeconds } from "#/lib/timer-state";
-import { TIMING_VERDICT_LABEL, timingVerdict } from "#/lib/timing-verdict";
+import { storedTimingPill } from "#/lib/timing-band";
 
 export function ResultsList({
 	results,
@@ -91,23 +91,23 @@ export function ResultsList({
 						>
 							<div className="min-w-0">
 								<p className="truncate font-semibold">{r.name}</p>
-								<p className="text-muted-foreground text-sm">
-									<span className="tabular-nums">
-										{formatElapsedSeconds(r.elapsedSeconds)}
-									</span>{" "}
-									·{" "}
-									{
-										TIMING_VERDICT_LABEL[
-											timingVerdict(
-												r.elapsedSeconds,
-												{ markGreen: r.marks.green, markRed: r.marks.red },
-												"speech",
-											)
-										]
-									}{" "}
-									· {r.presetLabel}
-									{r.entered ? " · typed" : ""}
-								</p>
+								<div className="space-y-0.5 text-muted-foreground text-sm">
+									<p>
+										<TimingResult
+											elapsedSeconds={r.elapsedSeconds}
+											{...storedTimingPill({
+												markGreen: r.marks.green,
+												markYellow: r.marks.yellow,
+												markRed: r.marks.red,
+												elapsedSeconds: r.elapsedSeconds,
+											})}
+										/>
+									</p>
+									<p>
+										{r.presetLabel}
+										{r.entered ? " · typed" : ""}
+									</p>
+								</div>
 							</div>
 							<Button
 								variant="ghost"

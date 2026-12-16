@@ -13,6 +13,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { inputClass } from "#/components/timer/enter-time-form";
 import { parseMark } from "#/components/timer/timer-presets";
+import { TimingResult } from "#/components/timer/timing-result";
 import { Button } from "#/components/ui/button";
 import type { TimingMarks } from "#/lib/agenda-runsheet";
 import type { TableTopicsLimits } from "#/lib/table-topics-limits";
@@ -25,11 +26,11 @@ import {
 } from "#/lib/timer-signal";
 import {
 	elapsedMs,
-	formatElapsedSeconds,
 	formatStopwatch,
 	type TimerAction,
 	type TimerState,
 } from "#/lib/timer-state";
+import type { TimingVerdict } from "#/lib/timing-verdict";
 import {
 	formatTimingClock,
 	qualifyingWindowForMarks,
@@ -247,7 +248,14 @@ export function MarkDot({
  *  single banner would say nothing about WHICH one failed. */
 export type RecordOutcome =
 	| { status: "saving" }
-	| { status: "saved"; elapsedSeconds: number; verdict: string }
+	| {
+			status: "saved";
+			elapsedSeconds: number;
+			/** The card showing when the clock stopped; null when the stored row
+			 *  has no complete window to colour it against (#1771). */
+			band: TimerBand | null;
+			verdict: TimingVerdict;
+	  }
 	| {
 			status: "error";
 			message: string;
@@ -614,9 +622,13 @@ export function SegmentClock({
 				<p className="text-muted-foreground text-xs">Saving…</p>
 			) : null}
 			{outcome?.status === "saved" ? (
-				<p className="text-xs text-success">
-					Recorded {formatElapsedSeconds(outcome.elapsedSeconds)} ·{" "}
-					{outcome.verdict}
+				<p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
+					Recorded{" "}
+					<TimingResult
+						elapsedSeconds={outcome.elapsedSeconds}
+						band={outcome.band}
+						verdict={outcome.verdict}
+					/>
 				</p>
 			) : null}
 			{outcome?.status === "error" ? (

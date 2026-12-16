@@ -50,6 +50,7 @@ function timing(over: Partial<MinutesTiming> = {}): MinutesTiming {
 		isGuest: false,
 		elapsedSeconds: 371,
 		markGreen: 5,
+		markYellow: 6,
 		markRed: 7,
 		...over,
 	};
@@ -126,6 +127,25 @@ describe("the section's presence", () => {
 		expect(screen.getByText("Rehanna Khan")).toBeTruthy();
 		expect(screen.getByText("6:11")).toBeTruthy();
 		expect(screen.getByText("Qualified")).toBeTruthy();
+	});
+
+	// protects=the minutes page draws a recorded 5:30 on 5/6/7 marks as a pill with bg-timer-green and "Qualified", and a row with a null yellow as the outline "No window set" pill; fails_when=the row is plain text, the band is wrong, or a partial-null row is coloured; no_claim=the PDF pill (minutes-pdf-logic.test.ts)
+	it("renders the pill coloured by the stored marks", () => {
+		renderCard([
+			timing({ slotId: "a", elapsedSeconds: 330 }),
+			timing({ slotId: "b", elapsedSeconds: 330, markYellow: null }),
+			timing({ slotId: "c", elapsedSeconds: 330, markYellow: undefined }),
+		]);
+		const pills = [...document.querySelectorAll("[data-timing-pill]")];
+		expect(pills.map((p) => p.getAttribute("data-timing-pill"))).toEqual([
+			"green",
+			"none",
+			"none",
+		]);
+		expect(pills[0].className).toContain("bg-timer-green");
+		expect(pills[0].textContent).toContain("Qualified");
+		expect(pills[1].className).not.toContain("bg-timer");
+		expect(pills[1].textContent).toContain("No window set");
 	});
 
 	it("is ABSENT, not empty, when nothing was timed", () => {

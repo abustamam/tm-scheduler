@@ -5,6 +5,7 @@ import { AwardsSection } from "#/components/club/awards-section";
 import { SyncStatus } from "#/components/club/sync-status";
 import { TableTopicsCapture } from "#/components/club/table-topics-capture";
 import { SendMinutesDialog } from "#/components/minutes/send-minutes-dialog";
+import { TimingResult } from "#/components/timer/timing-result";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import {
@@ -27,10 +28,7 @@ import { formatCalendarDay } from "#/lib/format";
 import { plural } from "#/lib/plural";
 import { projectMinutes } from "#/lib/project-minutes";
 import { formatElapsedSeconds, parseStopwatch } from "#/lib/timer-state";
-import {
-	TIMING_VERDICT_LABEL,
-	timingVerdictForRow,
-} from "#/lib/timing-verdict";
+import { storedTimingPill } from "#/lib/timing-band";
 import type { MinutesActionItems } from "#/server/action-items-logic";
 import {
 	addTableTopics,
@@ -580,8 +578,7 @@ function TimingRow({
 	const [text, setText] = useState("");
 	const [busy, setBusy] = useState(false);
 	const clock = formatElapsedSeconds(timing.elapsedSeconds);
-	const verdict =
-		TIMING_VERDICT_LABEL[timingVerdictForRow(timing.elapsedSeconds, timing)];
+	const pill = storedTimingPill(timing);
 
 	const save = useCallback(async () => {
 		const seconds = parseStopwatch(text);
@@ -659,8 +656,7 @@ function TimingRow({
 				</>
 			) : (
 				<>
-					<span className="tabular-nums">{clock}</span>
-					<span className="text-xs text-muted-foreground">{verdict}</span>
+					<TimingResult elapsedSeconds={timing.elapsedSeconds} {...pill} />
 					{canEdit ? (
 						<Button
 							size="xs"

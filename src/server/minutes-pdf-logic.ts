@@ -43,11 +43,10 @@ import { cap } from "#/lib/cap";
 import { formatMeetingDate } from "#/lib/format";
 import { MINUTES_RENDER_CAPS } from "#/lib/minutes-render-caps";
 import { SPEAKER_LIMITS } from "#/lib/speaker-limits";
+import type { TimerBand } from "#/lib/timer-signal";
 import { formatElapsedSeconds } from "#/lib/timer-state";
-import {
-	TIMING_VERDICT_LABEL,
-	timingVerdictForRow,
-} from "#/lib/timing-verdict";
+import { storedTimingPill, TIMER_BAND_HEX } from "#/lib/timing-band";
+import { TIMING_VERDICT_LABEL } from "#/lib/timing-verdict";
 import {
 	type AttendanceStatus,
 	type AwardCategory,
@@ -91,6 +90,18 @@ const styles = StyleSheet.create({
 	rowValue: { flex: 1 },
 	listItem: { marginBottom: 2 },
 	muted: { color: "#7b8794", fontStyle: "italic" },
+	timingRow: {
+		flexDirection: "row",
+		alignItems: "center",
+		marginBottom: 2,
+	},
+	timingPill: {
+		marginLeft: 6,
+		paddingVertical: 1,
+		paddingHorizontal: 6,
+		borderRadius: 8,
+	},
+	timingPillText: { fontSize: 9 },
 });
 
 /**
@@ -278,7 +289,7 @@ export function buildAttendanceSection(minutes: {
  */
 export function buildTimingSection(minutes: {
 	timings?: MinutesTimingRow[];
-}): { rows: string[]; tail: string | null } | null {
+}): { rows: TimingPdfRow[]; tail: string | null } | null {
 	// `?? []` and not a non-null assertion: an offline snapshot written by a
 	// previous deploy has no `timings` key at all. See `MinutesData.timings`.
 	const timings = minutes.timings ?? [];
@@ -289,20 +300,66 @@ export function buildTimingSection(minutes: {
 					t.isGuest ? " (Guest)" : ""
 				}`
 			: "—";
-		const verdict =
-			TIMING_VERDICT_LABEL[timingVerdictForRow(t.elapsedSeconds, t)];
+		// The card the clock showed when it stopped, and the words (#1771). A row
+		// with no complete window has no band and says "No window set": a pill
+		// never claims a verdict it cannot colour.
+		const pill = storedTimingPill(t);
+		const verdict = TIMING_VERDICT_LABEL[pill.verdict];
 		// Through the one MEASUREMENT formatter, so this row, the Timer's own
 		// receipt and the minutes screen cannot render the same stored number
 		// three ways. Deliberately NOT `formatTimingClock`, which formats a MARK
 		// (float minutes, rounded, carrying at :60): see `formatElapsedSeconds`
 		// for why interchanging them is a silent divergence waiting to happen.
 		const clock = formatElapsedSeconds(t.elapsedSeconds);
-		return `${cap(t.roleName, MINUTES_RENDER_CAPS.roleName)}: ${who} — ${clock} · ${verdict}`;
+		return {
+			label: `${cap(t.roleName, MINUTES_RENDER_CAPS.roleName)}: ${who}`,
+			clock,
+			verdict,
+			band: pill.band,
+		};
 	});
 	return {
 		rows,
 		tail: elidedLine(timings.length, MINUTES_RENDER_CAPS.programRows),
 	};
+}
+
+/** One Timing line, before it is drawn. */
+export interface TimingPdfRow {
+	label: string;
+	clock: string;
+	verdict: string;
+	band: TimerBand | null;
+}
+
+/**
+ * Draw one Timing line (#1771): `label — clock` then, with a band, a filled
+ * rounded rect holding the verdict in the band's ink. With no band there is no
+ * pill, only plain text ending in the verdict-free "No window set".
+ */
+export function timingRowElement(row: TimingPdfRow, key: string) {
+	if (row.band === null) {
+		return h(
+			Text,
+			{ key, style: styles.listItem },
+			`${row.label} — ${row.clock} · ${row.verdict}`,
+		);
+	}
+	const hex = TIMER_BAND_HEX[row.band];
+	return h(
+		View,
+		{ key, style: styles.timingRow },
+		h(Text, null, `${row.label} — ${row.clock}`),
+		h(
+			View,
+			{ style: { ...styles.timingPill, backgroundColor: hex.fill } },
+			h(
+				Text,
+				{ style: { ...styles.timingPillText, color: hex.ink } },
+				row.verdict,
+			),
+		),
+	);
 }
 
 /**
@@ -479,8 +536,8 @@ export async function renderMinutesPdf(
 						View,
 						{ style: styles.section },
 						h(Text, { style: styles.sectionTitle }, "Timing"),
-						timingSection.rows.map((line, i) =>
-							h(Text, { key: `timing-${i}`, style: styles.listItem }, line),
+						timingSection.rows.map((row, i) =>
+							timingRowElement(row, `timing-${i}`),
 						),
 						timingSection.tail
 							? h(Text, { style: styles.muted }, timingSection.tail)

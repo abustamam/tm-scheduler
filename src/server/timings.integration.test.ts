@@ -199,6 +199,22 @@ describe.skipIf(!hasTestDb)("recording a measured time", () => {
 	// The write itself
 	// -----------------------------------------------------------------------
 
+	it("the minutes load carries the stored yellow mark on a slot row and null on none (#1771)", async () => {
+		// protects=loadMinutes selects markYellow for a slot row, so the minutes page and PDF can name the card; fails_when=the slot arm drops markYellow from its select; no_claim=the pill colours (timing-band.test.ts)
+		await recordMeetingTiming({
+			meetingId: club.meetingId,
+			slotId: speakerSlotId,
+			elapsedSeconds: 371,
+			marks: MARKS,
+			claimedActorMemberId: timerMemberId,
+		});
+		const minutes = await loadMinutes(club.meetingId);
+		const row = minutes.timings?.find((t) => t.slotId === speakerSlotId);
+		expect(row?.markGreen).toBe(5);
+		expect(row?.markYellow).toBe(6);
+		expect(row?.markRed).toBe(7);
+	});
+
 	it("records whole seconds and a COPY of the marks in force", async () => {
 		await recordMeetingTiming({
 			meetingId: club.meetingId,
@@ -1506,13 +1522,52 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 			claimedActorMemberId: timerMemberId,
 		});
 		expect(listed.speakers).toEqual([
-			{ id, name: "Member User", timing: { elapsedSeconds: 88 } },
+			{
+				id,
+				name: "Member User",
+				timing: {
+					elapsedSeconds: 88,
+					windowMinSeconds: 60,
+					windowMaxSeconds: 120,
+				},
+			},
 		]);
 		const everything = JSON.stringify(listed);
 		expect(everything).not.toMatch(/@|email|phone/i);
 		const candidates = listed.candidates.members.map((m) => m.name);
 		expect(candidates).toContain("Sam Somebody");
 		expect(candidates).not.toContain("Nora NotComing");
+	});
+
+	it("the Timer's speaker list carries the window STORED on the row, not the club's current limits (#1771)", async () => {
+		// protects=listTableTopicsSpeakersForTimer returns windowMin/MaxSeconds from the meeting_timings row, so a time measured on 1:00-2:00 is coloured by 1:00-2:00 after the club widens to 0:30-1:30; fails_when=the select drops the two columns or reads clubs.tableTopics*; no_claim=authorization or names-only (earlier tests)
+		const timed = await speakerRow(club.meetingId, club.memberId);
+		const untimed = await speakerRow(
+			club.meetingId,
+			await addMember(club.clubId, "Una Timed"),
+			1,
+		);
+		await recordMeetingTiming(
+			asTimer({
+				tableTopicsSpeakerId: timed,
+				elapsedSeconds: 135,
+				marks: { green: 1, yellow: 1.5, red: 2 },
+			}),
+		);
+		await testDb
+			.update(clubs)
+			.set({ tableTopicsMinSeconds: 30, tableTopicsMaxSeconds: 90 })
+			.where(eq(clubs.id, club.clubId));
+		const listed = await listTableTopicsSpeakersForTimer({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+		});
+		expect(listed.speakers.find((sp) => sp.id === timed)?.timing).toEqual({
+			elapsedSeconds: 135,
+			windowMinSeconds: 60,
+			windowMaxSeconds: 120,
+		});
+		expect(listed.speakers.find((sp) => sp.id === untimed)?.timing).toBeNull();
 	});
 
 	it("the minutes load returns the speaker's time with the name, and the cascade removes it", async () => {
