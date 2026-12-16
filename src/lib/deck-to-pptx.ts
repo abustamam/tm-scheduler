@@ -9,6 +9,8 @@ import { TOASTMASTERS_DISCLAIMER } from "./brand";
 import { qrRuns } from "./qr-runs";
 import {
 	type Body,
+	type BulletRow,
+	bulletRows,
 	footerDate,
 	type Line,
 	type RosterRow,
@@ -18,6 +20,42 @@ import {
 	SPLASH_RULE_WIDTH_PCT,
 	slideLayout,
 } from "./slide-layout";
+import { TIMER_SIGNAL_HEX } from "./slide-palette";
+
+/** pptxgenjs takes a colour without the leading `#`. */
+const pptxHex = (hex: string) => hex.replace(/^#/, "");
+
+/** The text runs of one bullet. A signals bullet is the bullet marker on its
+ *  first run, then `● 5:00 green  ● 6:00 yellow  ● 7:00 red`, each dot a run of
+ *  its own with the token colour. */
+function bulletRuns(row: BulletRow, breakLine: boolean): PptxGenJS.TextProps[] {
+	if (row.kind === "text") {
+		return [
+			{
+				text: row.text,
+				options: { breakLine, bullet: { characterCode: "2022" } },
+			},
+		];
+	}
+	const marks = [
+		{ hex: TIMER_SIGNAL_HEX.green, text: `${row.marks.green} green` },
+		{ hex: TIMER_SIGNAL_HEX.yellow, text: `${row.marks.yellow} yellow` },
+		{ hex: TIMER_SIGNAL_HEX.red, text: `${row.marks.red} red` },
+	];
+	return marks.flatMap((m, i) => [
+		{
+			text: "●",
+			options: {
+				color: pptxHex(m.hex),
+				...(i === 0 ? { bullet: { characterCode: "2022" } } : {}),
+			},
+		},
+		{
+			text: ` ${m.text}${i < marks.length - 1 ? "  " : ""}`,
+			options: i === marks.length - 1 ? { breakLine } : {},
+		},
+	]);
+}
 
 type PptxCtor = typeof PptxGenJS;
 type Presentation = InstanceType<PptxCtor>;
@@ -373,13 +411,13 @@ function renderBody(s: PptxSlide, body: Exclude<Body, { form: "roster" }>) {
 		return;
 	}
 	if (body.form === "bullets") {
-		const runs: PptxGenJS.TextProps[] = body.items.map((t, i) => ({
-			text: t,
-			options: {
-				breakLine: i < body.items.length - 1 || body.link != null,
-				bullet: { characterCode: "2022" },
-			},
-		}));
+		// The bullets as both decks count them (`bulletRows`): the signals line is
+		// ONE bullet, drawn as runs — a coloured dot before each mark, the words in
+		// the slide's ink (#1772).
+		const rows = bulletRows(body);
+		const runs: PptxGenJS.TextProps[] = rows.flatMap((row, i) =>
+			bulletRuns(row, i < rows.length - 1 || body.link != null),
+		);
 		if (body.link) {
 			// "Link: Presentation" — the word "Presentation" is a clickable hyperlink.
 			runs.push({

@@ -801,11 +801,53 @@ describe("a templated meeting's deck (#agenda-templates)", () => {
 		expect(
 			screen.getByText("Judged. Chair calls the contestant."),
 		).toBeTruthy();
-		expect(
-			screen.getByText("Signals: 5:00 green · 6:00 yellow · 7:00 red"),
-		).toBeTruthy();
+		// #1772: the grey `Signals: …` string is now a coloured line, asserted
+		// in full by the test below.
+		expect(screen.queryByText(/^Signals:/)).toBeNull();
+		expect(screen.getByTestId("signals-line").textContent).toContain(
+			"5:00 green",
+		);
 		// The disqualification window (#357) reaches the wall, not just the paper.
 		expect(screen.getByText("Qualifies: 4:30–7:30")).toBeTruthy();
+	});
+
+	// protects=a timed beat's slide draws ONE signals line with exactly three aria-hidden dots in text-timer-green / -yellow / -red, the words in the slide's own ink, and a beat with no marks draws none;
+	// fails_when=a dot loses its colour class or its aria-hidden, the line has other than three dots, the words are coloured instead of the dots, or an untimed beat shows a line;
+	// no_claim=that the compiled stylesheet maps text-timer-* to the token hex (slide-palette.test.ts), or how the line wraps (template-beat-signals-fit-geometry.test.tsx)
+	it("projects a timed beat's signals as three coloured dots (#1772)", () => {
+		renderPresent({ deck: contestDeck });
+		clickNext();
+		clickNext();
+		const line = screen.getByTestId("signals-line");
+		const dots = within(line).getAllByTestId("signal-dot");
+		expect(dots.map((d) => d.className)).toEqual([
+			"text-timer-green",
+			"text-timer-yellow",
+			"text-timer-red",
+		]);
+		expect(dots.every((d) => d.getAttribute("aria-hidden") === "true")).toBe(
+			true,
+		);
+		expect(line.textContent?.replace(/\s+/g, " ").trim()).toBe(
+			"● 5:00 green ● 6:00 yellow ● 7:00 red",
+		);
+		// The words are not the coloured part.
+		expect(line.className).not.toMatch(/text-timer/);
+	});
+
+	// protects=a template beat with no timing projects no signals line and no dot anywhere on its slide;
+	// fails_when=an untimed beat grows a signals line or a stray dot, or the line is drawn from empty marks;
+	// no_claim=what a timed beat's line looks like (the test above), or the slide's other bullets
+	it("projects an untimed beat with no signals line (#1772)", () => {
+		renderPresent({
+			deck: contestDeck.map((s) =>
+				s.kind === "templateBeat" ? { ...s, timing: null } : s,
+			),
+		});
+		clickNext();
+		clickNext();
+		expect(screen.queryByTestId("signals-line")).toBeNull();
+		expect(screen.queryAllByTestId("signal-dot")).toHaveLength(0);
 	});
 
 	// AC5 on #725. A round divider is a splash too, and on a deck whose bookends
