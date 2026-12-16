@@ -28,7 +28,7 @@ export function useWakeLock(active: boolean): void {
 			const held = sentinel.current;
 			sentinel.current = null;
 			// `.catch` and not `await`: a release that rejects (the lock was already
-			// dropped when the tab was hidden) is not an error the Timer can act on.
+			// dropped when the tab was hidden) is not an error any caller (the slideshow or the Timer) can act on.
 			held?.release().catch(() => {});
 		};
 		if (!active || !nav.wakeLock) {

@@ -1865,16 +1865,21 @@ describe("the slideshow keeps the screen awake (#1877)", () => {
 		const { request, release } = stubWakeLock();
 		const view = mount();
 		await act(async () => {});
+		expect(screen.getByText("1 / 4")).toBeTruthy();
 		clickNext();
 		press("ArrowRight");
+		expect(screen.getByText("3 / 4")).toBeTruthy();
 		press("o");
 		await act(async () => {});
 		expect(overview()).not.toBeNull();
 		press("Escape");
+		expect(overview()).toBeNull();
 		view.rebuild(longDeck);
 		await act(async () => {});
+		expect(screen.getByText("3 / 10")).toBeTruthy();
 		clickNext();
 		await act(async () => {});
+		expect(screen.getByText("4 / 10")).toBeTruthy();
 		expect(request).toHaveBeenCalledTimes(1);
 		expect(release).not.toHaveBeenCalled();
 	});
@@ -1909,8 +1914,9 @@ describe("the slideshow keeps the screen awake (#1877)", () => {
 		vi.stubGlobal("navigator", { ...navigator, wakeLock: undefined });
 		const none = mount();
 		await act(async () => {});
+		expect(screen.getByText("1 / 4")).toBeTruthy();
 		clickNext();
-		expect(screen.getByLabelText("Next slide")).toBeTruthy();
+		expect(screen.getByText("2 / 4")).toBeTruthy();
 		none.unmount();
 		const { request } = stubWakeLock(async () => {
 			throw new Error("NotAllowedError");
@@ -1918,9 +1924,10 @@ describe("the slideshow keeps the screen awake (#1877)", () => {
 		mount();
 		await act(async () => {});
 		expect(request).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("1 / 4")).toBeTruthy();
 		clickNext();
 		await act(async () => {});
-		expect(screen.getByLabelText("Next slide")).toBeTruthy();
+		expect(screen.getByText("2 / 4")).toBeTruthy();
 		expect(errors).not.toHaveBeenCalled();
 		errors.mockRestore();
 	});
