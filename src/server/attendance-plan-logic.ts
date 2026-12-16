@@ -676,8 +676,8 @@ export async function clearPlanStatus(
 export async function deletePlanRowsOfEndedMember(
 	database: DbOrTx,
 	memberId: string,
-): Promise<void> {
-	await database
+): Promise<number> {
+	const deleted = await database
 		.delete(meetingAttendancePlan)
 		.where(
 			and(
@@ -689,7 +689,9 @@ export async function deletePlanRowsOfEndedMember(
 					PLAN_ACCEPTING_CANCELLED,
 				),
 			),
-		);
+		)
+		.returning({ id: meetingAttendancePlan.memberId });
+	return deleted.length;
 }
 
 /**

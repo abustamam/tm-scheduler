@@ -64,6 +64,7 @@ import { setMemberStandingTool } from "./set-member-standing";
 import { setMyAttendanceTool } from "./set-my-attendance";
 import { setMyContactPreferenceTool } from "./set-my-contact-preference";
 import { setMySpeechDetailsTool } from "./set-my-speech-details";
+import { undoGuestConversionTool } from "./undo-guest-conversion";
 import { unlinkGuestTool } from "./unlink-guest";
 import { updateMeetingScheduleTool } from "./update-meeting-schedule";
 import { upsertAgendasTool } from "./upsert-agendas";
@@ -123,5 +124,6 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	mergeMembersTool,
 	convertGuestTool,
 	unlinkGuestTool,
+	undoGuestConversionTool,
 	setMySpeechDetailsTool,
 ];

@@ -100,7 +100,9 @@ const { applyAssignGuestToSlot, listClubGuests } = await import(
 // The roster the season grid and every role picker read (`listMembers` serves
 // it verbatim). Imported here so #501's "the member is invisible" can be stated
 // in the READER's terms rather than as a column value.
-const { loadPublicClubRoster } = await import("#/server/members-logic");
+const { loadPublicClubRoster, applySetMemberStatus } = await import(
+	"#/server/members-logic"
+);
 const { loadNextMeetingSummary } = await import("#/server/meetings-logic");
 
 /**
@@ -5173,6 +5175,78 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 					actorMemberId: seed.adminMemberId,
 				});
 				expect(await flagFor(guestId)).toBe(false);
+			});
+
+			it("carries whether an admin changed the created membership since (#1736), the undo's own test", async () => {
+				const { guestId, membershipId } = await converted("Flag Edited");
+				const edited = async () =>
+					(await loadGuestPipeline(seed.clubId)).find((r) => r.id === guestId)
+						?.conversionEditedSince;
+				expect(await edited()).toBe(false);
+				await applySetMemberStatus({
+					clubId: seed.clubId,
+					memberId: membershipId,
+					status: "inactive",
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(await edited()).toBe(true);
+				// What the board says the undo will do is what it does.
+				const res = await applyUndoGuestConversion({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.membershipDeleted).toBe(false);
+			});
+
+			it("reads each conversion's own date: an edit between two conversions is after the first and before the second (#1736)", async () => {
+				// Both memberships get ONE edit at T0+1h. Guest A was converted at T0
+				// (the edit is after it: edited), guest B at T0+2h (the edit is before
+				// it: not edited). Swapping the two `since` dates, or ignoring them,
+				// flips an answer. Dates are set explicitly, not by wall clock.
+				const t0 = new Date("2026-03-01T10:00:00Z");
+				const at = (hours: number) =>
+					new Date(t0.getTime() + hours * 3_600_000);
+				const a = await converted("Since A");
+				const b = await converted("Since B");
+				for (const [c, hours] of [
+					[a, 0],
+					[b, 2],
+				] as const) {
+					await testDb
+						.update(activityLog)
+						.set({ createdAt: at(hours) })
+						.where(
+							and(
+								eq(activityLog.clubId, seed.clubId),
+								eq(activityLog.action, "member_add"),
+								sql`${activityLog.detail}->>'fromGuestId' = ${c.guestId}`,
+							),
+						);
+					await applySetMemberStatus({
+						clubId: seed.clubId,
+						memberId: c.membershipId,
+						status: "inactive",
+						actorMemberId: seed.adminMemberId,
+					});
+					await testDb
+						.update(activityLog)
+						.set({ createdAt: at(1) })
+						.where(
+							and(
+								eq(activityLog.clubId, seed.clubId),
+								eq(activityLog.targetId, c.membershipId),
+								sql`${activityLog.detail}->'after'->>'status' is not null`,
+							),
+						);
+				}
+				const rows = await loadGuestPipeline(seed.clubId);
+				expect(
+					rows.find((r) => r.id === a.guestId)?.conversionEditedSince,
+				).toBe(true);
+				expect(
+					rows.find((r) => r.id === b.guestId)?.conversionEditedSince,
+				).toBe(false);
 			});
 
 			it("is false for a conversion with no replayable record", async () => {

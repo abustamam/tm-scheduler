@@ -5,12 +5,24 @@ import { formatMeetingDate } from "#/lib/format";
  * undo does depends on whether the conversion created the membership or reused
  * an existing member, so the dialog says which. `createdMembership` is
  * `undefined` for a row that does not carry it; that keeps the text that
- * covers both.
+ * covers both. `editedSince` is the undo's own "an admin changed the created
+ * membership" test (#1736): true selects the outcome where the undo only
+ * detaches the guest and the membership stays.
  */
 export function undoConversionConfirmText(
 	guestName: string,
 	createdMembership: boolean | undefined,
+	editedSince?: boolean,
 ): string {
+	if (createdMembership === true && editedSince === true) {
+		return (
+			`Undo ${guestName}'s conversion? An admin has changed the membership ` +
+			`the conversion created (its status, club role or end date), so it ` +
+			`is not removed: the membership stays as it is, with its roles, and ` +
+			`only the guest card returns to Following up. The undo is refused ` +
+			`if the membership has been merged with another record.`
+		);
+	}
 	if (createdMembership === true) {
 		return (
 			`Undo ${guestName}'s conversion? This returns them to Following up. ` +
@@ -27,7 +39,8 @@ export function undoConversionConfirmText(
 	if (createdMembership === false) {
 		return (
 			`Undo ${guestName}'s conversion? It used an existing member, so the ` +
-			`membership is not deleted; the guest card returns to Following up. ` +
+			`membership is not deleted: it stays, and the guest card returns to ` +
+			`Following up. ` +
 			`Which of the roles and speeches the conversion moved go back to the ` +
 			`guest, and whether a status or role it changed is put back, depends ` +
 			`on what has changed since. Where the conversion changed the ` +
