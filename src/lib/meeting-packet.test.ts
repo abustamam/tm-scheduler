@@ -161,16 +161,40 @@ describe("packetPageCount", () => {
 		});
 
 		it("counts blanks between poster copies too, and is off unless asked", () => {
-			// 3 posters + 6 sheets = 9 pages, 17 with blanks (the issue's AC5).
+			// 3 posters + 5 one-page sheets + the 2-page GE = 10 pages; 8 blanks
+			// (every odd group but the last, and the GE needs none): 18.
 			const six = ROLE_KEYS_SIX;
-			expect(packetPageCount(["word-poster", ...six], 3, true)).toBe(17);
-			expect(packetPageCount(["word-poster", ...six], 3)).toBe(9);
-			expect(packetPageCount(["word-poster", ...six], 3, false)).toBe(9);
+			expect(packetPageCount(["word-poster", ...six], 3, true)).toBe(18);
+			expect(packetPageCount(["word-poster", ...six], 3)).toBe(10);
+			expect(packetPageCount(["word-poster", ...six], 3, false)).toBe(10);
 		});
 
-		it("bounds the whole packet at 35 pages: 18 content pages, 2n - 1", () => {
+		it("bounds the whole packet at 36 pages: 19 content pages plus 17 blanks", () => {
 			const everything = PACKET_PIECES.map((p) => p.key);
-			expect(packetPageCount(everything, 99999, true)).toBe(35);
+			expect(packetPageCount(everything, 99999, true)).toBe(36);
+		});
+
+		// protects=packetPageCount agreeing with the layout for the four
+		// selections AC5 names; fails_when=it still counts the GE as one page or
+		// puts a blank after the two-page sheet; no_claim=the rendered /Count (the
+		// packet-pdf integration test compares the two).
+		it("counts the General Evaluator as two pages with no blank inside its leaf", () => {
+			const six = ROLE_KEYS_SIX;
+			// 5 one-page sheets + GE: 7 content, 5 blanks (all but GE, the last).
+			expect(packetPageCount([...six], 3, true)).toBe(12);
+			expect(packetPageCount([...six], 3)).toBe(7);
+			// GE alone: two pages, no blank.
+			expect(packetPageCount(["general-evaluator"], 3, true)).toBe(2);
+			expect(packetPageCount(["general-evaluator"], 3)).toBe(2);
+			// 2 posters, then GE: poster, blank, poster, blank, GE x2 = 6.
+			expect(
+				packetPageCount(["word-poster", "general-evaluator"], 2, true),
+			).toBe(6);
+			// GE in the middle: timer, blank, GE x2, grammarian = 5 (GE is even, so
+			// no blank after it).
+			expect(
+				packetPageCount(["timer", "general-evaluator", "grammarian"], 3, true),
+			).toBe(5);
 		});
 	});
 });

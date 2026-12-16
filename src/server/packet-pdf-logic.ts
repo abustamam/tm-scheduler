@@ -8,7 +8,7 @@
  * sitting down with no sheet.
  *
  * ASSEMBLED, NOT CONCATENATED. `@react-pdf/renderer` documents cannot nest, so
- * this builds ONE `Document` from pages: `buildRoleSheetPage` unwraps each
+ * this builds ONE `Document` from pages: `buildRoleSheetPages` unwraps each
  * sheet's page and `buildWordPosterPage` produces the poster's, rather than
  * rendering several PDFs and merging bytes (which would need a merge
  * dependency) or re-implementing every sheet's layout a second time (which is
@@ -28,7 +28,7 @@ import {
 } from "#/lib/meeting-packet";
 import { isReadableClubForMeeting } from "#/server/club-readable-logic";
 import {
-	buildRoleSheetPage,
+	buildRoleSheetPages,
 	cap,
 	RENDER_CAPS,
 } from "#/server/role-sheet-layout";
@@ -46,8 +46,10 @@ import {
  *
  * The bound is arithmetic, not a check: `clampPosterCopies` caps the poster at
  * `WORD_POSTER_COPIES.max` (12) and the pieces are a closed set of six sheets,
- * so a packet cannot exceed 18 content pages, or 35 with `duplex` (a blank after
- * every page but the last: 2 * 18 - 1), however hostile the query string. An
+ * so a packet cannot exceed 19 content pages (the General Evaluator's sheet is
+ * two), or 36 with `duplex` (a blank after every odd-length group but the last:
+ * 12 posters + 5 one-page sheets + the GE's 2 pages), however hostile the query
+ * string. An
  * explicit `MAX_PACKET_PAGES` guard was written here first and removed — it was
  * unreachable, which a test proved by failing to trip it, and an unreachable
  * guard is worse than none: it reads as the thing keeping the render bounded
@@ -67,19 +69,23 @@ export interface RenderedPacket {
 }
 
 /**
- * A blank page after every page except the last (#1166), for a packet printed
- * double-sided: without them the Timer's log lands on the back of the
- * Ah-Counter's sheet. Not after the last, which has no next sheet to separate.
+ * A blank page after every ODD-length sheet except the last (#1166, #1883), for
+ * a packet printed double-sided: without them the Timer's log lands on the back
+ * of the Ah-Counter's sheet. A two-page sheet (the General Evaluator's) already
+ * fills both sides of its leaf, so it gets none: its pages print front and back
+ * with nothing between. Not after the last group, which has no next sheet to
+ * separate. `groups` is one array per sheet; a poster copy is a one-page group.
  *
  * Each blank takes its size and orientation from the page BEFORE it, read off
  * that page's own props rather than assumed, so a blank back is never a
  * different shape from the sheet it backs.
  */
-export function withDuplexBlanks(pages: ReactNode[]): ReactNode[] {
+export function withDuplexBlanks(groups: ReactNode[][]): ReactNode[] {
 	const out: ReactNode[] = [];
-	pages.forEach((page, i) => {
-		out.push(page);
-		if (i === pages.length - 1) return;
+	groups.forEach((group, i) => {
+		out.push(...group);
+		if (i === groups.length - 1 || group.length % 2 === 0) return;
+		const page = group[group.length - 1];
 		const props = isValidElement<{
 			size?: "LETTER";
 			orientation?: "portrait" | "landscape";
@@ -140,7 +146,7 @@ export async function renderPacketPdf(
 
 	const fill = await loadRoleSheetFill(meetingId);
 
-	const children = [];
+	const children: ReactNode[][] = [];
 	if (wanted.has("word-poster") && copies > 0) {
 		const poster: WordPosterFill = {
 			word: fill.wod?.word ?? "",
@@ -153,7 +159,7 @@ export async function renderPacketPdf(
 		// Fitted once: every copy is the same page, so they share a scale.
 		const scale = await fitWordPosterScale(poster);
 		for (let i = 0; i < copies; i++) {
-			children.push(buildWordPosterPage(poster, `poster-${i}`, scale));
+			children.push([buildWordPosterPage(poster, `poster-${i}`, scale)]);
 		}
 	}
 	for (const key of sheetKeys) {
@@ -168,14 +174,14 @@ export async function renderPacketPdf(
 		// while something else does the work — the same trap as the page ceiling
 		// this file deliberately does not have.
 		if (key === "word-poster") continue;
-		children.push(buildRoleSheetPage(key, fill, `sheet-${key}`));
+		children.push(buildRoleSheetPages(key, fill, `sheet-${key}`));
 	}
 
 	const buf = await renderToBuffer(
 		h(
 			Document,
 			{},
-			...(duplex ? withDuplexBlanks(children) : children),
+			...(duplex ? withDuplexBlanks(children) : children.flat()),
 		) as Parameters<typeof renderToBuffer>[0],
 	);
 	return {

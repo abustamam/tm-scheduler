@@ -61,9 +61,9 @@ function mediaBoxes(bytes: Uint8Array): string[] {
 describe("duplex blanks copy the page before them (#1166)", () => {
 	it("a blank after a landscape page is landscape, after a portrait page portrait", async () => {
 		const pages = withDuplexBlanks([
-			h(Page, { key: "a", size: "LETTER", orientation: "landscape" }),
-			h(Page, { key: "b", size: "LETTER" }),
-			h(Page, { key: "c", size: "LETTER", orientation: "landscape" }),
+			[h(Page, { key: "a", size: "LETTER", orientation: "landscape" })],
+			[h(Page, { key: "b", size: "LETTER" })],
+			[h(Page, { key: "c", size: "LETTER", orientation: "landscape" })],
 		]);
 		expect(pages).toHaveLength(5);
 		const buf = await renderToBuffer(
@@ -76,6 +76,43 @@ describe("duplex blanks copy the page before them (#1166)", () => {
 			"0 0 612 792",
 			"0 0 792 612",
 		]);
+	});
+});
+
+// protects=no blank between a two-page sheet's pages and one after each
+// odd-length sheet but the last; fails_when=withDuplexBlanks pads per page again
+// or skips an odd group; no_claim=rendering (no PDF is built; blanks are told
+// from content by their key).
+describe("duplex blanks go after a sheet, not after a page (#1883)", () => {
+	const keysOf = (nodes: unknown[]) =>
+		nodes.map((n) => (n as { key: string }).key);
+	const page = (key: string) => h(Page, { key, size: "LETTER" });
+
+	it("keeps a two-page sheet's pages adjacent and pads only odd groups", () => {
+		const out = withDuplexBlanks([
+			[page("a")],
+			[page("ge-0"), page("ge-1")],
+			[page("b")],
+			[page("c")],
+		]);
+		expect(keysOf(out)).toEqual([
+			"a",
+			"blank-0",
+			"ge-0",
+			"ge-1",
+			"b",
+			"blank-2",
+			"c",
+		]);
+	});
+
+	it("adds no blank after a last two-page sheet or a last one-page sheet", () => {
+		expect(
+			keysOf(withDuplexBlanks([[page("a")], [page("g0"), page("g1")]])),
+		).toEqual(["a", "blank-0", "g0", "g1"]);
+		expect(
+			keysOf(withDuplexBlanks([[page("g0"), page("g1")], [page("a")]])),
+		).toEqual(["g0", "g1", "a"]);
 	});
 });
 
@@ -165,7 +202,8 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 	)("renders a page for a packet of nothing but %s", async (key) => {
 		const out = await renderPacketPdf(seed.meetingId, [key], 1);
 		expect(out).not.toBeNull();
-		expect(pageCount(out?.bytes as Uint8Array)).toBe(1);
+		const expected = ROLE_SHEETS.find((r) => r.key === key)?.pages ?? 1;
+		expect(pageCount(out?.bytes as Uint8Array)).toBe(expected);
 	});
 
 	it("does not print the same sheet twice when a piece is repeated", async () => {
@@ -216,22 +254,31 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 		// gate read green over a 404. A hand-written maximum can only ever be as
 		// complete as its author's memory of the registry.
 		const everything = PACKET_PIECES.map((p) => p.key);
-		const ceiling = ROLE_SHEETS.length + WORD_POSTER_COPIES.max;
+		// The GE's sheet is two pages (#1883), so the content ceiling is one more
+		// than the sheet count.
+		const ceiling =
+			ROLE_SHEETS.reduce((n, r) => n + r.pages, 0) + WORD_POSTER_COPIES.max;
 		// Stated twice on purpose. The derivation is what makes the assertion
 		// below unable to go blind; the literal is the number `packet-pdf-logic.ts`
 		// claims in prose, so a seventh sheet fails HERE and sends someone to that
 		// docblock rather than letting it quietly go stale.
-		expect(ceiling).toBe(18);
+		expect(ceiling).toBe(19);
 		const out = await renderPacketPdf(seed.meetingId, everything, 99999);
 		expect(pageCount(out?.bytes as Uint8Array)).toBe(ceiling);
-		// Double-sided adds a blank after every page but the last: 2n - 1.
+		// Double-sided adds a blank after every odd-length sheet but the last: the
+		// 12 posters and 5 one-page sheets get one each; the GE's two pages none.
 		const duplex = await renderPacketPdf(
 			seed.meetingId,
 			everything,
 			99999,
 			true,
 		);
-		expect(pageCount(duplex?.bytes as Uint8Array)).toBe(2 * ceiling - 1);
+		// One blank per poster copy and per one-page sheet; the GE is the only
+		// two-page sheet and the last group, so it gets none.
+		const blanks =
+			WORD_POSTER_COPIES.max + ROLE_SHEETS.filter((r) => r.pages === 1).length;
+		expect(blanks).toBe(17);
+		expect(pageCount(duplex?.bytes as Uint8Array)).toBe(ceiling + blanks);
 	});
 
 	// #1166. A blank after every page but the last, so a duplex printer does not
@@ -246,11 +293,11 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 			expect(duplex?.pages).toBe(3);
 		});
 
-		it("poster x3 plus six sheets is 17 pages: blanks between poster copies too", async () => {
+		it("poster x3 plus six sheets is 18 pages: blanks between poster copies too", async () => {
 			const everything = PACKET_PIECES.map((p) => p.key);
 			const out = await renderPacketPdf(seed.meetingId, everything, 3, true);
-			expect(pageCount(out?.bytes as Uint8Array)).toBe(17);
-			expect(out?.pages).toBe(17);
+			expect(pageCount(out?.bytes as Uint8Array)).toBe(18);
+			expect(out?.pages).toBe(18);
 		});
 
 		it("puts no blank after the last page, and none in a one-page packet", async () => {
@@ -271,14 +318,54 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 			const everything = PACKET_PIECES.map((p) => p.key);
 			const out = await renderPacketPdf(seed.meetingId, everything, 3, true);
 			const boxes = mediaBoxes(out?.bytes as Uint8Array);
-			expect(boxes).toHaveLength(17);
-			// Odd indexes are the blanks (content pages sit at 0, 2, 4, …).
-			for (let i = 1; i < boxes.length; i += 2) {
+			expect(boxes).toHaveLength(18);
+			// Posters (landscape) at 0, 2, 4 with blanks at 1, 3, 5; the five
+			// one-page sheets follow at 6, 8, 10, 12, 14 with blanks at 7, 9, 11, 13,
+			// 15; the GE's two pages are 16 and 17. Every blank copies its neighbour.
+			for (const i of [1, 3, 5, 7, 9, 11, 13, 15]) {
 				expect(boxes[i], `blank page ${i}`).toBe(boxes[i - 1]);
 			}
-			// And the blanks really are there: a box list for a packet with no
-			// blanks would pass the loop above vacuously only if it were empty.
-			expect(boxes.filter((_, i) => i % 2 === 1)).toHaveLength(8);
+		});
+
+		// protects=packetPageCount agrees with the rendered page count for the GE
+		// alone (2) and for posters before the GE (6: poster, blank, poster, blank,
+		// GE front, GE back); fails_when=the duplex logic adds a blank after the
+		// two-page GE, or the prediction and the render drift apart; no_claim=page
+		// order or content: this reads counts only.
+		it("renders the same count packetPageCount predicts for GE alone and GE with posters", async () => {
+			const ge = await renderPacketPdf(
+				seed.meetingId,
+				["general-evaluator"],
+				0,
+				true,
+			);
+			expect(pageCount(ge?.bytes as Uint8Array)).toBe(2);
+			expect(ge?.pages).toBe(2);
+			const withPosters = await renderPacketPdf(
+				seed.meetingId,
+				["word-poster", "general-evaluator"],
+				2,
+				true,
+			);
+			// poster, blank, poster, blank, GE front, GE back.
+			expect(pageCount(withPosters?.bytes as Uint8Array)).toBe(6);
+			expect(withPosters?.pages).toBe(6);
+		});
+
+		// protects=no blank page sits between the GE's front and back pages in a
+		// duplex packet of all six sheets; fails_when=a blank is inserted there (the
+		// page tree is then 13, not 12); no_claim=where the GE pages are: this is
+		// count-based, and the key-order unit tests on withDuplexBlanks cover
+		// position.
+		it("a duplex packet of all six sheets puts the GE's back page right after its front", async () => {
+			const six = ROLE_SHEETS.map((r) => r.key);
+			const out = await renderPacketPdf(seed.meetingId, six, 0, true);
+			// 5 one-page sheets, each followed by a blank, then the GE's two pages.
+			expect(pageCount(out?.bytes as Uint8Array)).toBe(12);
+			expect(out?.pages).toBe(12);
+			// The page tree is 12 only if nothing sits between the GE's pages: a
+			// blank there makes it 13.
+			expect(mediaBoxes(out?.bytes as Uint8Array)).toHaveLength(12);
 		});
 	});
 

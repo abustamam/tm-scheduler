@@ -230,7 +230,7 @@ describe("table topics limits wiring (#443)", () => {
 		expect(loader).toContain("maxSeconds: row.tableTopicsMaxSeconds,");
 
 		// The MEETING PACKET staples that same sheet in, through its own call one
-		// frame up, and nothing pinned it (#679). `buildRoleSheetPage` takes
+		// frame up, and nothing pinned it (#679). `buildRoleSheetPages` takes
 		// `RoleSheetFill | undefined`, so mutating this argument to `undefined`
 		// typechecks, reverts every packet-stapled Timer sheet to the standard
 		// window, and fails nothing — `packet-pdf.integration.test.ts` names
@@ -240,9 +240,9 @@ describe("table topics limits wiring (#443)", () => {
 		expect(packet, "the packet loads a real fill").toContain(
 			"loadRoleSheetFill(",
 		);
-		expect(packet).toMatch(/buildRoleSheetPage\(\s*[^,()]+,\s*fill\b/);
+		expect(packet).toMatch(/buildRoleSheetPages\(\s*[^,()]+,\s*fill\b/);
 		expect(packet, "must not staple a blank sheet in").not.toMatch(
-			/buildRoleSheetPage\(\s*[^,()]+,\s*(undefined|null)\b/,
+			/buildRoleSheetPages\(\s*[^,()]+,\s*(undefined|null)\b/,
 		);
 	});
 

@@ -33,13 +33,15 @@ import {
 	View,
 } from "@react-pdf/renderer";
 import {
+	Children,
 	cloneElement,
 	createElement as h,
+	isValidElement,
 	type ReactElement,
 	type ReactNode,
 } from "react";
 import { GREEN, RED, YELLOW } from "../components/agenda/print-theme";
-import type { RoleSheetKey } from "../data/role-sheets";
+import { type RoleSheetKey, roleSheetByKey } from "../data/role-sheets";
 import {
 	EVALUATION_TIMING_ASK,
 	SPEECH_OBJECTIVES_ASK,
@@ -244,6 +246,31 @@ const s = StyleSheet.create({
 	},
 	/** The words to read aloud. Italic is the signal that this IS the speech. */
 	cueSay: { fontSize: 9, fontFamily: "Helvetica-Oblique", marginTop: 0.5 },
+	/** The one-line heading on a continuation page (#1883). */
+	contTitle: {
+		fontSize: 14,
+		fontFamily: "Helvetica-Bold",
+		lineHeight: 1.3,
+		marginBottom: 2,
+	},
+	checkCols: { flexDirection: "row", gap: 22, marginTop: 2 },
+	checkCol: { flexGrow: 1, flexBasis: 0 },
+	checkGroup: {
+		fontSize: 10.5,
+		fontFamily: "Helvetica-Bold",
+		marginTop: 10,
+		marginBottom: 3,
+	},
+	checkItem: { flexDirection: "row", alignItems: "flex-start", marginTop: 4 },
+	checkBox: {
+		width: 9,
+		height: 9,
+		borderWidth: 1,
+		borderColor: C.soft,
+		marginRight: 6,
+		marginTop: 2,
+	},
+	checkText: { flexGrow: 1, flexBasis: 0, fontSize: 9.5 },
 	footer: {
 		position: "absolute",
 		left: 44,
@@ -514,6 +541,35 @@ function sheet(
 	fill?: RoleSheetFill,
 ): ReactNode {
 	return h(Document, {}, sheetPage(title, subtitle, body, fill));
+}
+
+/**
+ * A sheet of several pages in ONE `Document` (#1883). Page 1 carries the full
+ * header; every later page gets a one-line "<title>, continued" heading
+ * instead, so the title, club, date and logo print once. All pages carry the
+ * footer disclaimer. Added beside `sheet` rather than changing every builder.
+ */
+function sheetPages(
+	title: string,
+	subtitle: string,
+	pages: ReactNode[][],
+	fill?: RoleSheetFill,
+): ReactNode {
+	return h(
+		Document,
+		{},
+		...pages.map((body, i) =>
+			i === 0
+				? sheetPage(title, subtitle, body, fill, `p${i}`)
+				: h(
+						Page,
+						{ key: `p${i}`, size: "LETTER", style: s.page },
+						h(Text, { style: s.contTitle }, `${title}, continued`),
+						...body,
+						h(Text, { style: s.footer, fixed: true }, TOASTMASTERS_DISCLAIMER),
+					),
+		),
+	);
 }
 
 // ---- The six sheets --------------------------------------------------------
@@ -1013,30 +1069,124 @@ function ballotCounter(fill?: RoleSheetFill): ReactNode {
 	);
 }
 
+/** One ticked-off line of the back-page checklist: an empty box and its text. */
+function checkItem(text: string, key: string): ReactNode {
+	return h(
+		View,
+		{ key, style: s.checkItem, wrap: false },
+		h(View, { style: s.checkBox }),
+		h(Text, { style: s.checkText }, text),
+	);
+}
+
+/**
+ * The General Evaluator's back page (#1883): a checklist for each part of the
+ * meeting. Group headings that name a role use the club's own names (#520).
+ */
+export function generalEvaluatorChecklist(
+	n: SheetRoleNames = CANONICAL_SHEET_ROLE_NAMES,
+): { heading: string; items: string[] }[] {
+	return [
+		{
+			heading: "Opening",
+			items: [
+				"Started at the posted time",
+				"Guests were greeted and made welcome",
+				"The room was ready before the start",
+				"Members came ready for their roles",
+			],
+		},
+		{
+			heading: n.toastmaster_of_the_day,
+			items: [
+				"Explained how the meeting runs",
+				"Set each speaker up with a clear introduction",
+				"Kept the energy up between parts",
+				"Handed over smoothly",
+				"Handled surprises calmly",
+			],
+		},
+		{
+			heading: n.table_topics_master,
+			items: [
+				"Questions were clear and short",
+				"Gave many people a turn, guests included",
+				"Kept the part to its time",
+				"Made it feel safe to try",
+			],
+		},
+		{
+			heading: `Speech ${n.evaluator}s`,
+			items: [
+				"Named specific strengths",
+				"Gave at least one thing to try next",
+				"Pointed to real moments in the speech",
+				"Were kind and direct",
+				"Kept to time",
+			],
+		},
+		{
+			heading: "Evaluation team",
+			items: [
+				"Explained their role at the start",
+				"Did what the role asks",
+				"Gave short, useful reports",
+			],
+		},
+		{
+			heading: "The meeting overall",
+			items: [
+				"The audience was attentive",
+				"Members supported each other",
+				"Little dead time",
+				"Kept to the agenda's times",
+				"Felt like a place to learn",
+			],
+		},
+	];
+}
+
 function generalEvaluator(fill?: RoleSheetFill): ReactNode {
-	return sheet(
+	const groups = generalEvaluatorChecklist(fill?.roleNames).map((g, gi) =>
+		h(
+			View,
+			{ key: `g${gi}` },
+			h(Text, { style: s.checkGroup }, g.heading),
+			...g.items.map((item, i) => checkItem(item, `g${gi}-${i}`)),
+		),
+	);
+	return sheetPages(
 		"General Evaluator notes",
 		"Evaluate the meeting as a whole and lead the evaluation team.",
 		[
-			...script(sheetScripts(fill?.roleNames)["general-evaluator"]),
-			h(Text, { key: "a", style: s.sectionTitle }, "Meeting flow & timing"),
-			h(View, { key: "a-lines" }, ...lines(2)),
-			h(
-				Text,
-				{ key: "b", style: s.sectionTitle },
-				"Evaluators (evaluate the evaluators)",
-			),
-			h(View, { key: "b-lines" }, ...lines(3)),
-			h(
-				Text,
-				{ key: "d", style: s.sectionTitle },
-				"Environment & Sergeant at Arms",
-			),
-			h(View, { key: "d-lines" }, ...lines(2)),
-			h(Text, { key: "e", style: s.sectionTitle }, "Overall commendations"),
-			h(View, { key: "e-lines" }, ...lines(3)),
-			h(Text, { key: "f", style: s.sectionTitle }, "Overall recommendations"),
-			h(View, { key: "f-lines" }, ...lines(3)),
+			[
+				...script(sheetScripts(fill?.roleNames)["general-evaluator"]),
+				h(Text, { key: "e", style: s.sectionTitle }, "Overall commendations"),
+				h(View, { key: "e-lines" }, ...lines(3)),
+				h(Text, { key: "f", style: s.sectionTitle }, "Overall recommendations"),
+				h(View, { key: "f-lines" }, ...lines(3)),
+			],
+			[
+				h(Text, { key: "wt", style: s.sectionTitle }, "What to watch for"),
+				h(
+					Text,
+					{ key: "wt-sub", style: s.note },
+					"Tick what went well. Note what to change beside it.",
+				),
+				h(
+					View,
+					{ key: "cols", style: s.checkCols },
+					h(View, { style: s.checkCol }, ...groups.slice(0, 3)),
+					h(View, { style: s.checkCol }, ...groups.slice(3)),
+				),
+				h(Text, { key: "nt", style: s.sectionTitle }, "Notes"),
+				h(
+					Text,
+					{ key: "nt-sub", style: s.note },
+					"For each note: what happened \u00b7 why it mattered \u00b7 keep it or change it",
+				),
+				h(View, { key: "nt-lines" }, ...lines(6)),
+			],
 		],
 		fill,
 	);
@@ -1426,27 +1576,41 @@ export function buildRoleSheetDoc(
 }
 
 /**
- * One sheet as a PAGE, for the meeting packet (#589).
+ * One sheet as its PAGES, for the meeting packet (#589, #1883).
  *
  * Unwraps the `Document` the builders return rather than duplicating the six
  * layouts — react-pdf documents cannot nest, and two copies of a sheet's layout
  * is exactly the drift this module exists to prevent (it was three divergent
- * copies of the print CSS until v1.8.4.0). `props.children` is the single Page
- * every builder wraps; taking it here keeps `sheet`/`sheetPage` private.
+ * copies of the print CSS until v1.8.4.0). The `Document`'s children are the
+ * sheet's pages; taking them here keeps `sheet`/`sheetPage` private.
  *
- * `key` is required because these become siblings in an array — without it
- * react-pdf renders them but React warns, and a warning in a PDF pipeline is
- * noise nobody reads.
+ * Throws unless the sheet rendered exactly `ROLE_SHEETS[key].pages` pages: the
+ * packet's page count and its duplex blanks are computed from that number, so a
+ * sheet that quietly grew a page would print the wrong packet.
+ *
+ * Each page gets `${reactKey}-${i}`: they become siblings in an array — without
+ * a key react-pdf renders them but React warns, and a warning in a PDF pipeline
+ * is noise nobody reads.
  */
-export function buildRoleSheetPage(
+export function buildRoleSheetPages(
 	key: RoleSheetKey,
 	fill: RoleSheetFill | undefined,
 	reactKey: string,
-): ReactNode {
+): ReactNode[] {
 	const doc = BUILDERS[key](fill && capFill(fill)) as {
 		props?: { children?: ReactNode };
 	};
-	const page = doc.props?.children;
-	if (page == null) throw new Error(`role sheet "${key}" rendered no page`);
-	return cloneElement(page as ReactElement, { key: reactKey });
+	const pages = Children.toArray(doc.props?.children).filter(isValidElement);
+	if (pages.length === 0)
+		throw new Error(`role sheet "${key}" rendered no page`);
+	const expected = roleSheetByKey(key)?.pages;
+	if (pages.length !== expected) {
+		throw new Error(
+			`role sheet "${key}" rendered ${pages.length} pages; ROLE_SHEETS says ${expected}`,
+		);
+	}
+	return pages.map((page, i) =>
+		// biome-ignore lint/suspicious/noArrayIndexKey: a fixed page list whose order is the print order
+		cloneElement(page as ReactElement, { key: `${reactKey}-${i}` }),
+	);
 }
