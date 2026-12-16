@@ -428,6 +428,13 @@ const REVIEWED_UNGATED: Record<string, string> = {
 	// club row, and archiving a club must not stop a member from signing in.
 	requestSignIn:
 		"not club-scoped; sign-in reads and writes no club row, and archiving a club must not stop a member signing in (#1861)",
+	// The one-tap sign-in (#1862). Club-scoped, and gated inline: both
+	// `resolveTarget` callers read `clubs.archived_at` through `isClubArchived`
+	// and answer an archived club with the same `ineligible` bytes as an unknown id.
+	getPickedMemberSignInTarget:
+		"gated inside resolveTarget via isClubArchived; an archived club answers ineligible (#1862)",
+	sendPickedMemberSignIn:
+		"gated inside resolveTarget via isClubArchived; an archived club answers ineligible (#1862)",
 	// Gated, but through a different helper than a WIRINGS row can express.
 	getClubLogoMeta: "gated inside loadClubLogoMeta via isReadableClub (#495)",
 	// Each of these resolves the meeting's club and then runs requireUser +

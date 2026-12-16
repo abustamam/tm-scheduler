@@ -659,6 +659,12 @@ const WRITE_PROOF_EXCEPTIONS: Record<
 		reason:
 			"bounded guest intake for one meeting: shares the guest book's per-club hourly new-guest cap under the club lock; writes only inside the meeting's sign-in window (90 min before to 60 min after)",
 	},
+	// The one-tap sign-in (#1862): the sign-in request below, for a picked member.
+	"picked-member-sign-in.ts#sendPickedMemberSignIn": {
+		class: "public-intake",
+		reason:
+			"a sign-in request has no session by definition; mails only the address the club holds for an ACTIVE member of an open club (read server-side, never client-supplied), one send per member per 2 minutes and 5 per 24 hours, and every ineligible case answers the same bytes",
+	},
 	// The sign-in request (#1861): the same shape as /signin's magic-link send.
 	"sign-in-request.ts#requestSignIn": {
 		class: "public-intake",
@@ -1329,6 +1335,8 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		// #1696's two Timer Table Topics fns are `console-asserted`: 17 and 27.
 		//
 		// #1861's sign-in request is one more `public-intake` row: 6 and 28.
+		//
+		// #1862's one-tap sign-in is one more `public-intake` row: 7 and 29.
 		const byClass = (c: WriteProofClass) =>
 			Object.values(WRITE_PROOF_EXCEPTIONS).filter((v) => v.class === c).length;
 		expect({
@@ -1338,10 +1346,10 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 			publicIntake: byClass("public-intake"),
 			fillBlank: byClass("fill-blank"),
 		}).toEqual({
-			total: 28,
+			total: 29,
 			pendingProof: 0,
 			consoleAsserted: 17,
-			publicIntake: 6,
+			publicIntake: 7,
 			fillBlank: 5,
 		});
 	});

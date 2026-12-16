@@ -39,27 +39,65 @@ import {
  * Read INSIDE the click handler, never at module scope: this module is imported
  * by components that render during SSR, where `window` does not exist.
  */
-function currentPath(): string {
+export function currentPath(): string {
 	return `${window.location.pathname}${window.location.search}`;
+}
+
+/** Who the page believes is acting: the member picked in this browser (#1862). */
+export interface SignInIdentity {
+	clubId: string;
+	memberId: string;
+}
+
+let openSignInSheet: ((identity: SignInIdentity) => void) | null = null;
+
+/**
+ * The page's `SignInSheetHost` (`one-tap-sign-in.tsx`) registers how to open
+ * the sign-in sheet here: this module is `.ts` and cannot render one. Returns
+ * the unregister function, for an effect's cleanup.
+ */
+export function registerSignInSheetOpener(
+	open: (identity: SignInIdentity) => void,
+): () => void {
+	openSignInSheet = open;
+	return () => {
+		if (openSignInSheet === open) openSignInSheet = null;
+	};
 }
 
 /**
  * Report a failed write.
  *
+ * @param identity when given, and the error is a sign-in refusal, "Sign in"
+ * opens the one-tap sheet for this member instead of navigating. Omitted, the
+ * toast is byte-identical to what it was before #1862.
+ *
  * @param fallback what to show when the throw was not an `Error`, and for a
  * browser network failure — keep each call site's existing string, it is the
  * only thing that carries the context.
  */
-export function showWriteError(err: unknown, fallback: string): void {
+export function showWriteError(
+	err: unknown,
+	fallback: string,
+	identity?: SignInIdentity,
+): void {
 	if (isSignInRequiredError(err)) {
 		toast.error((err as Error).message, {
 			action: {
 				label: "Sign in",
-				// A full navigation, not the router: sign-in ends in an email round
+				// With an identity and a mounted `SignInSheetHost`, "Sign in" opens the
+				// one-tap sheet for that member (#1862). Otherwise, as before: a full
+				// navigation, not the router: sign-in ends in an email round
 				// trip that comes back as a fresh document load anyway, and the
 				// refusal already means this page's data is not what the user can act
 				// on.
-				onClick: () => window.location.assign(signInHref(currentPath())),
+				onClick: () => {
+					if (identity && openSignInSheet) {
+						openSignInSheet(identity);
+						return;
+					}
+					window.location.assign(signInHref(currentPath()));
+				},
 			},
 		});
 		return;

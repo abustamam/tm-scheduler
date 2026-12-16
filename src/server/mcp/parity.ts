@@ -578,6 +578,13 @@ export const PARITY_ROWS: ParityRow[] = [
 				"sign-in is a browser flow, and a connector caller is already authenticated",
 		},
 	}),
+	row("picked-member-sign-in", "sendPickedMemberSignIn", "public", {
+		notOnConnector: {
+			category: "sign-in flow",
+			reason:
+				"sign-in is a browser flow, and a connector caller is already authenticated",
+		},
+	}),
 	row("account-invite", "finishAccountClaim", "self", {
 		notOnConnector: {
 			category: "sign-in flow",
