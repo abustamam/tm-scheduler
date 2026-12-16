@@ -203,6 +203,8 @@ panels `xl` (14px). A nested element's radius is its parent's radius minus the g
   Present is the only other prominent action, and the rest live in a Manage menu.
   Member-facing buttons are 44px tall on phones; `xs`/`icon-xs` sizes are for dense officer
   tables on desktop only.
+  Below `sm`, a card's member-facing actions are full-width rows under the card's text, not
+  right-aligned; officer columns keep their layout.
 - **Grid cells:** 44px tall below `md`, 32px at `md` and up (#224). States as in Colors. Busy
   state: optimistic fill (see Motion), not a spinner replacing the label.
 - **Focus:** `focus-visible` ring, 3px, `ring` at 50%, on every interactive element.
@@ -261,3 +263,4 @@ panels `xl` (14px). A nested element's radius is its parent's radius minus the g
 | 2026-10-24 | Background cut to one lagoon wash (R4) | The palm halo, bottom wash, `body::before` highlight and `body::after` grid overlay sat behind every Operate screen; the top-left wash alone keeps the identity |
 | 2026-10-29 | The second authored moment: milestones (600ms exception) | Toastmasters is about growth; first speech, 10th meeting and the last open role filled each get one beat of recognition, approved by the maintainer |
 | 2026-12-14 | Metadata rows, link style, tap-target scope and status dots written down; text links underline on hover only, with the leading icon required | The meeting header shipped a two-line venue block in a row of single-line items, a permanent-underline Directions link beside a hover-underline one, a 44px phone target on desktop and a teal open-roles dot; the 375px-only UI gate could not see any of it. Hover-only underline leaves touch without an affordance, so the icon is mandatory (maintainer decision) |
+| 2026-12-14 | Below `sm`, a role card's member-facing actions are full-width 44px rows (#1843) | Long role names need the whole line at 375px, and a full-width 44px button is the easiest thumb target; a lone 32px Claim sat in the card's bottom-right corner |
