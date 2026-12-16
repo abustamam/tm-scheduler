@@ -100,7 +100,9 @@ const { applyAssignGuestToSlot, listClubGuests } = await import(
 // The roster the season grid and every role picker read (`listMembers` serves
 // it verbatim). Imported here so #501's "the member is invisible" can be stated
 // in the READER's terms rather than as a column value.
-const { loadPublicClubRoster } = await import("#/server/members-logic");
+const { loadPublicClubRoster, applySetMemberStatus } = await import(
+	"#/server/members-logic"
+);
 const { loadNextMeetingSummary } = await import("#/server/meetings-logic");
 
 /**
@@ -5173,6 +5175,28 @@ describe.skipIf(!hasTestDb)("guest pipeline (#208)", () => {
 					actorMemberId: seed.adminMemberId,
 				});
 				expect(await flagFor(guestId)).toBe(false);
+			});
+
+			it("carries whether an admin changed the created membership since (#1736), the undo's own test", async () => {
+				const { guestId, membershipId } = await converted("Flag Edited");
+				const edited = async () =>
+					(await loadGuestPipeline(seed.clubId)).find((r) => r.id === guestId)
+						?.conversionEditedSince;
+				expect(await edited()).toBe(false);
+				await applySetMemberStatus({
+					clubId: seed.clubId,
+					memberId: membershipId,
+					status: "inactive",
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(await edited()).toBe(true);
+				// What the board says the undo will do is what it does.
+				const res = await applyUndoGuestConversion({
+					clubId: seed.clubId,
+					guestId,
+					actorMemberId: seed.adminMemberId,
+				});
+				expect(res.membershipDeleted).toBe(false);
 			});
 
 			it("is false for a conversion with no replayable record", async () => {

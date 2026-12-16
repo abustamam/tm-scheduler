@@ -1207,6 +1207,42 @@ describe("VP Membership guest card — ⋯ menu writes", () => {
 		expect(undoGuestConversion).toHaveBeenCalledTimes(1);
 	});
 
+	it("the confirm text says a reused membership stays, and one an admin changed is left standing (#1736)", async () => {
+		const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+		const textFor = async (extra: Record<string, unknown>) => {
+			confirm.mockClear();
+			await renderRoute([
+				guestRow({
+					stage: "joined",
+					convertedMembershipId: MEMBERSHIP,
+					conversionUndoable: true,
+					...extra,
+				}),
+			]);
+			openMoreMenu("Ada Guest");
+			fireEvent.click(
+				await screen.findByRole("menuitem", { name: "Undo conversion" }),
+			);
+			const text = String(confirm.mock.calls[0]?.[0]);
+			cleanup();
+			return text;
+		};
+		const reused = await textFor({ conversionCreatedMembership: false });
+		expect(reused).toContain("it stays");
+		expect(reused).not.toContain("removes the membership");
+		const edited = await textFor({
+			conversionCreatedMembership: true,
+			conversionEditedSince: true,
+		});
+		expect(edited).toContain("the membership stays as it is");
+		expect(edited).not.toContain("removes the membership");
+		const removed = await textFor({
+			conversionCreatedMembership: true,
+			conversionEditedSince: false,
+		});
+		expect(removed).toContain("removes the membership the conversion created");
+	});
+
 	it("says the membership was left standing, its status and that it keeps its roles, when an admin had changed it", async () => {
 		const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
 		vi.mocked(undoGuestConversion).mockResolvedValue({

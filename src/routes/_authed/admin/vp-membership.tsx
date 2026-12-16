@@ -1097,6 +1097,7 @@ function GuestRowActions({
 				undoConversionConfirmText(
 					guest.name,
 					guest.conversionCreatedMembership,
+					guest.conversionEditedSince,
 				),
 			)
 		) {

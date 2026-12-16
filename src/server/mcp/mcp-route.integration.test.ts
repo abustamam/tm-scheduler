@@ -246,6 +246,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"set_my_attendance",
 			"set_my_contact_preference",
 			"set_my_speech_details",
+			"undo_guest_conversion",
 			"unlink_guest",
 			"update_meeting_schedule",
 			"upsert_agendas",
@@ -868,6 +869,11 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 				absorbMemberId: mergeAbsorb!.id,
 			}),
 			toolsCall("convert_guest", {
+				clubId: seed.clubId,
+				guestId: dupe!.id,
+			}),
+			// #1736. A preview only: this guest was never converted.
+			toolsCall("undo_guest_conversion", {
 				clubId: seed.clubId,
 				guestId: dupe!.id,
 			}),
