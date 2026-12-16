@@ -963,6 +963,10 @@ describe("every role sheet renders the page count its registry entry says", () =
 		}
 	}
 
+	// protects=the registry's page counts (only the GE is two pages), which the
+	// packet's page arithmetic and duplex blanks read; fails_when=a sheet's
+	// `pages` changes without this list; no_claim=that the layout renders that
+	// many pages (the per-fill test above does).
 	it("only the General Evaluator's sheet is two pages", () => {
 		expect(
 			Object.fromEntries(ROLE_SHEETS.map((r) => [r.key, r.pages])),
@@ -976,6 +980,18 @@ describe("every role sheet renders the page count its registry entry says", () =
 		});
 	});
 });
+
+/** A club that renamed its roles (#520); shared by the script and GE tests. */
+const RENAMED = {
+	...CANONICAL_SHEET_ROLE_NAMES,
+	timer: "Timekeeper",
+	grammarian: "Wordsmith",
+	general_evaluator: "Lead Evaluator",
+	evaluator: "Coach",
+	table_topics_master: "Topics Host",
+	vote_counter: "Teller",
+	toastmaster_of_the_day: "Host",
+};
 
 describe("General Evaluator back-page checklist (#1883)", () => {
 	const CHECKLIST = [
@@ -1006,14 +1022,11 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 		"Kept to the agenda's times",
 		"Felt like a place to learn",
 	];
+	/** Each text node on page i, so a heading can be matched whole. */
+	const pageNodes = (i: number, f?: RoleSheetFill) =>
+		textOf(buildRoleSheetPages("general-evaluator", f, "t")[i]);
 	const pageText = (i: number, f?: RoleSheetFill) =>
-		textOf(buildRoleSheetPages("general-evaluator", f, "t")[i]).join(" | ");
-	const RENAMED_GE = {
-		...CANONICAL_SHEET_ROLE_NAMES,
-		evaluator: "Coach",
-		table_topics_master: "Topics Host",
-		toastmaster_of_the_day: "Host",
-	};
+		pageNodes(i, f).join(" | ");
 
 	// protects=the back page carries all 26 checklist items, the six group
 	// headings and the Notes block; fails_when=an item or heading is dropped,
@@ -1023,6 +1036,9 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 		expect(CHECKLIST).toHaveLength(26);
 		const back = pageText(1);
 		for (const item of CHECKLIST) expect(back).toContain(item);
+		// Whole text nodes: "Toastmaster" also appears inside the footer's
+		// "Toastmasters International", so a substring match could not fail.
+		const nodes = pageNodes(1);
 		for (const heading of [
 			"Opening",
 			"Toastmaster",
@@ -1036,7 +1052,7 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 			"For each note: what happened \u00b7 why it mattered \u00b7 keep it or change it",
 			"General Evaluator notes, continued",
 		]) {
-			expect(back).toContain(heading);
+			expect(nodes).toContain(heading);
 		}
 		// The header prints on page 1 only.
 		expect(back).not.toContain("GAVELUP");
@@ -1048,12 +1064,15 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 	// role; no_claim=the Opening/Evaluation team/overall headings, which name no
 	// role and so are fixed.
 	it("page 2's headings use the club's own role names", () => {
-		const back = pageText(1, { ...fill, roleNames: RENAMED_GE });
-		expect(back).toContain("Host");
-		expect(back).toContain("Topics Host");
-		expect(back).toContain("Speech Coachs");
-		expect(back).not.toContain("Table Topics Master");
-		expect(back).not.toContain("Speech Evaluators");
+		// Whole text nodes: "Host" is also a substring of "Topics Host", so only
+		// an exact node proves the Toastmaster heading itself was renamed.
+		const nodes = pageNodes(1, { ...fill, roleNames: RENAMED });
+		expect(nodes).toContain("Host");
+		expect(nodes).toContain("Topics Host");
+		expect(nodes).toContain("Speech Coachs");
+		expect(nodes).not.toContain("Toastmaster");
+		expect(nodes).not.toContain("Table Topics Master");
+		expect(nodes).not.toContain("Speech Evaluators");
 	});
 
 	// protects=page 1 no longer carries the three blocks the checklist replaced;
@@ -1088,6 +1107,10 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 		expect(buildRoleSheetPages("general-evaluator", fill, "t")).toHaveLength(2);
 	});
 
+	// protects=the two GE pages carry distinct React keys, so they are safe
+	// siblings when the packet concatenates sheets; fails_when=the key suffix is
+	// dropped or both pages share one; no_claim=the keys' exact format beyond
+	// "<prefix>-<page index>".
 	it("keys each page so they are safe siblings in the packet", () => {
 		const pages = buildRoleSheetPages("general-evaluator", fill, "sheet-ge");
 		expect(pages.map((p) => (p as { key: string }).key)).toEqual([
@@ -1438,17 +1461,6 @@ describe("render caps bound what a public request can make us lay out (#519)", (
  * gated separately, and `capFill` bounds the length.
  */
 describe("sheet scripts adopt the club's role names (#520)", () => {
-	const RENAMED = {
-		...CANONICAL_SHEET_ROLE_NAMES,
-		timer: "Timekeeper",
-		grammarian: "Wordsmith",
-		general_evaluator: "Lead Evaluator",
-		evaluator: "Coach",
-		table_topics_master: "Topics Host",
-		vote_counter: "Teller",
-		toastmaster_of_the_day: "Host",
-	};
-
 	/**
 	 * Everything a RENDERED sheet says, as one string.
 	 *

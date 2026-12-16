@@ -273,7 +273,12 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 			99999,
 			true,
 		);
-		expect(pageCount(duplex?.bytes as Uint8Array)).toBe(ceiling + 17);
+		// One blank per poster copy and per one-page sheet; the GE is the only
+		// two-page sheet and the last group, so it gets none.
+		const blanks =
+			WORD_POSTER_COPIES.max + ROLE_SHEETS.filter((r) => r.pages === 1).length;
+		expect(blanks).toBe(17);
+		expect(pageCount(duplex?.bytes as Uint8Array)).toBe(ceiling + blanks);
 	});
 
 	// #1166. A blank after every page but the last, so a duplex printer does not
@@ -322,12 +327,11 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 			}
 		});
 
-		// protects=the GE's back page printing directly behind its front on one
-		// leaf; fails_when=a blank is put between the GE's two pages (the back then
-		// prints on its own leaf and the next sheet lands behind the front) or
-		// after the GE when it is last; no_claim=which content is on each page
-		// (role-sheet-layout.test.ts reads that); the page order is read from the
-		// portrait/landscape MediaBox pattern and the byte length, not the text.
+		// protects=packetPageCount agrees with the rendered page count for the GE
+		// alone (2) and for posters before the GE (6: poster, blank, poster, blank,
+		// GE front, GE back); fails_when=the duplex logic adds a blank after the
+		// two-page GE, or the prediction and the render drift apart; no_claim=page
+		// order or content: this reads counts only.
 		it("renders the same count packetPageCount predicts for GE alone and GE with posters", async () => {
 			const ge = await renderPacketPdf(
 				seed.meetingId,
@@ -348,6 +352,11 @@ describe.skipIf(!hasTestDb)("meeting packet (#589)", () => {
 			expect(withPosters?.pages).toBe(6);
 		});
 
+		// protects=no blank page sits between the GE's front and back pages in a
+		// duplex packet of all six sheets; fails_when=a blank is inserted there (the
+		// page tree is then 13, not 12); no_claim=where the GE pages are: this is
+		// count-based, and the key-order unit tests on withDuplexBlanks cover
+		// position.
 		it("a duplex packet of all six sheets puts the GE's back page right after its front", async () => {
 			const six = ROLE_SHEETS.map((r) => r.key);
 			const out = await renderPacketPdf(seed.meetingId, six, 0, true);

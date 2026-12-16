@@ -46,8 +46,10 @@ import {
  *
  * The bound is arithmetic, not a check: `clampPosterCopies` caps the poster at
  * `WORD_POSTER_COPIES.max` (12) and the pieces are a closed set of six sheets,
- * so a packet cannot exceed 18 content pages, or 35 with `duplex` (a blank after
- * every page but the last: 2 * 18 - 1), however hostile the query string. An
+ * so a packet cannot exceed 19 content pages (the General Evaluator's sheet is
+ * two), or 36 with `duplex` (a blank after every odd-length group but the last:
+ * 12 posters + 5 one-page sheets + the GE's 2 pages), however hostile the query
+ * string. An
  * explicit `MAX_PACKET_PAGES` guard was written here first and removed — it was
  * unreachable, which a test proved by failing to trip it, and an unreachable
  * guard is worse than none: it reads as the thing keeping the render bounded
