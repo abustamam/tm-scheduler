@@ -13,7 +13,6 @@ import { ResultsList } from "#/components/timer/results-list";
 import {
 	SegmentClock,
 	type TimerSegment,
-	useWakeLock,
 } from "#/components/timer/timer-clock";
 import {
 	buildResult,
@@ -32,6 +31,7 @@ import {
 } from "#/components/timer/timer-presets";
 import { useTimerResults } from "#/components/timer/use-timer-results";
 import { Button } from "#/components/ui/button";
+import { useWakeLock } from "#/hooks/use-wake-lock";
 import {
 	elapsedSeconds,
 	formatElapsedSeconds,

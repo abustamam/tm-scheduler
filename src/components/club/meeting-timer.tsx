@@ -34,11 +34,11 @@ import {
 	SegmentClock,
 	type TimerSegment,
 	type UnrecordableReason,
-	useWakeLock,
 } from "#/components/timer/timer-clock";
 import { TimingResult } from "#/components/timer/timing-result";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
+import { useWakeLock } from "#/hooks/use-wake-lock";
 import type { AgendaRow, AgendaSlot, TimingMarks } from "#/lib/agenda-runsheet";
 import {
 	hasTableTopicsLimits,
