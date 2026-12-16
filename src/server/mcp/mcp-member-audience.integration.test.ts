@@ -214,7 +214,7 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(40);
+		expect(OFFICER_TOOLS).toHaveLength(41);
 	});
 
 	it.each(
