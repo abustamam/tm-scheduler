@@ -696,7 +696,14 @@ export interface TimerSpeakers {
 	speakers: {
 		id: string;
 		name: string;
-		timing: { elapsedSeconds: number } | null;
+		/** The window is the one STORED on the row when it was measured (#1771),
+		 *  never the club's current limits. Optional on the type only: an older
+		 *  cached response has none, and absent reads as null. */
+		timing: {
+			elapsedSeconds: number;
+			windowMinSeconds?: number | null;
+			windowMaxSeconds?: number | null;
+		} | null;
 	}[];
 	candidates: {
 		members: { id: string; name: string }[];
@@ -721,6 +728,8 @@ export async function listTableTopicsSpeakersForTimer(args: {
 			memberName: members.name,
 			guestName: guests.name,
 			elapsedSeconds: meetingTimings.elapsedSeconds,
+			windowMinSeconds: meetingTimings.windowMinSeconds,
+			windowMaxSeconds: meetingTimings.windowMaxSeconds,
 		})
 		.from(tableTopicsSpeakers)
 		.leftJoin(members, eq(members.id, tableTopicsSpeakers.memberId))
@@ -760,7 +769,13 @@ export async function listTableTopicsSpeakersForTimer(args: {
 			id: r.id,
 			name: r.memberName ?? r.guestName ?? "Speaker",
 			timing:
-				r.elapsedSeconds === null ? null : { elapsedSeconds: r.elapsedSeconds },
+				r.elapsedSeconds === null
+					? null
+					: {
+							elapsedSeconds: r.elapsedSeconds,
+							windowMinSeconds: r.windowMinSeconds,
+							windowMaxSeconds: r.windowMaxSeconds,
+						},
 		})),
 		candidates: {
 			members: memberRows.filter((m) => !unavailable.has(m.id)),

@@ -20,10 +20,13 @@ import { MINUTES_RENDER_CAPS } from "#/lib/minutes-render-caps";
 // so this pure-unit test runs without a DATABASE_URL and without Postgres.
 vi.mock("#/db", () => ({ db: {} }));
 
+import type { ReactElement, ReactNode } from "react";
+import { TIMER_BAND_HEX } from "#/lib/timing-band";
 import type { MinutesMemberRow, MinutesTimingRow } from "./minutes-logic";
 import {
 	buildAttendanceSection,
 	buildTimingSection,
+	timingRowElement,
 } from "./minutes-pdf-logic";
 
 function member(
@@ -119,16 +122,23 @@ function timing(over: Partial<MinutesTimingRow> = {}): MinutesTimingRow {
 		isGuest: false,
 		elapsedSeconds: 371,
 		markGreen: 5,
+		markYellow: 6,
 		markRed: 7,
 		...over,
 	};
 }
 
 describe("buildTimingSection (#730)", () => {
+	// protects=a 6:11 speech on 5/6/7 builds one row model: label, clock, verdict Qualified and the yellow band it showed; fails_when=the label, clock, verdict or band is dropped or reordered, or the band is not the card at stop; no_claim=how the model is drawn (the pill tests below and minutes-pdf-timing-layout.test.ts)
 	it("renders the role, the holder, the clock and the verdict", () => {
 		const section = buildTimingSection({ timings: [timing()] });
 		expect(section?.rows).toEqual([
-			"Speaker 1: Rehanna Khan — 6:11 · Qualified",
+			{
+				label: "Speaker 1: Rehanna Khan",
+				clock: "6:11",
+				verdict: "Qualified",
+				band: "yellow",
+			},
 		]);
 		expect(section?.tail).toBeNull();
 	});
@@ -153,7 +163,7 @@ describe("buildTimingSection (#730)", () => {
 		const section = buildTimingSection({
 			timings: [timing({ assigneeName: "Gale Okafor", isGuest: true })],
 		});
-		expect(section?.rows[0]).toContain("Gale Okafor (Guest)");
+		expect(section?.rows[0].label).toContain("Gale Okafor (Guest)");
 	});
 
 	it("prints an em dash for a slot nobody held", () => {
@@ -163,9 +173,10 @@ describe("buildTimingSection (#730)", () => {
 		const section = buildTimingSection({
 			timings: [timing({ assigneeName: null })],
 		});
-		expect(section?.rows[0]).toBe("Speaker 1: — — 6:11 · Qualified");
+		expect(section?.rows[0].label).toBe("Speaker 1: —");
 	});
 
+	// protects=the verdict on each row comes from that row's own marks at the 5:00, 6:00, 7:00 boundaries; fails_when=a boundary moves or a row reads another row's marks; no_claim=the band colour
 	it("derives the verdict from the row's OWN marks at every boundary", () => {
 		const section = buildTimingSection({
 			timings: [
@@ -175,7 +186,7 @@ describe("buildTimingSection (#730)", () => {
 				timing({ slotId: "d", roleName: "Over", elapsedSeconds: 451 }),
 			],
 		});
-		expect(section?.rows.map((r) => r.split(" · ")[1])).toEqual([
+		expect(section?.rows.map((r) => r.verdict)).toEqual([
 			"Under time",
 			"Qualified",
 			"Qualified",
@@ -183,11 +194,13 @@ describe("buildTimingSection (#730)", () => {
 		]);
 	});
 
+	// protects=a row with a null mark has verdict No window set and a null band, so the PDF draws no pill; fails_when=a half-null row keeps a verdict or a band; no_claim=the web pill (timing-band.test.ts)
 	it("says so rather than judging when the row has no window", () => {
 		const section = buildTimingSection({
 			timings: [timing({ markGreen: null, markRed: null })],
 		});
-		expect(section?.rows[0]).toContain("No window set");
+		expect(section?.rows[0].verdict).toBe("No window set");
+		expect(section?.rows[0].band).toBeNull();
 	});
 
 	it("two rows measured identically against different windows disagree", () => {
@@ -205,8 +218,8 @@ describe("buildTimingSection (#730)", () => {
 				}),
 			],
 		});
-		expect(section?.rows[0]).toContain("Over time");
-		expect(section?.rows[1]).toContain("Qualified");
+		expect(section?.rows[0].verdict).toBe("Over time");
+		expect(section?.rows[1].verdict).toBe("Qualified");
 	});
 
 	it("labels a Table Topics speaker's row and judges it by its stored window", () => {
@@ -226,7 +239,9 @@ describe("buildTimingSection (#730)", () => {
 		const section = buildTimingSection({
 			timings: [tt(59, "a"), tt(60, "b"), tt(150, "c"), tt(151, "d")],
 		});
-		expect(section?.rows).toEqual([
+		expect(
+			section?.rows.map((r) => `${r.label} — ${r.clock} · ${r.verdict}`),
+		).toEqual([
 			"Table Topics: Ann — 0:59 · Under time",
 			"Table Topics: Ann — 1:00 · Qualified",
 			"Table Topics: Ann — 2:30 · Qualified",
@@ -260,7 +275,7 @@ describe("buildTimingSection (#730)", () => {
 				timing({ roleName: "R".repeat(400), assigneeName: "N".repeat(400) }),
 			],
 		});
-		const row = section?.rows[0] ?? "";
+		const row = section?.rows[0].label ?? "";
 		expect(row).not.toContain("R".repeat(MINUTES_RENDER_CAPS.roleName + 1));
 		expect(row).not.toContain("N".repeat(MINUTES_RENDER_CAPS.name + 1));
 		// …and it did not cap them to nothing: both runs are still recognisable.
@@ -279,5 +294,56 @@ describe("buildAttendanceSection: Excused is retired from the roll (#1255)", () 
 		});
 		expect(section.countsLine).toContain("Excused: 1");
 		expect(section.rows.find((r) => r.label === "Excused")?.names).toBe("Ben");
+	});
+});
+
+/** Every element in a react element tree, parents first. */
+function walk(node: ReactNode): ReactElement<Record<string, unknown>>[] {
+	if (Array.isArray(node)) return node.flatMap(walk);
+	if (node === null || typeof node !== "object") return [];
+	const el = node as ReactElement<Record<string, unknown>>;
+	return [el, ...walk(el.props?.children as ReactNode)];
+}
+const textOf = (node: ReactNode): string =>
+	Array.isArray(node)
+		? node.map(textOf).join("")
+		: typeof node === "string"
+			? node
+			: node && typeof node === "object"
+				? textOf(
+						(node as ReactElement<{ children?: ReactNode }>).props.children,
+					)
+				: "";
+const filled = (node: ReactNode) =>
+	walk(node).filter(
+		(e) =>
+			typeof (e.props.style as { backgroundColor?: string } | undefined)
+				?.backgroundColor === "string",
+	);
+
+describe("the Timing rows' coloured pill in the PDF (#1771)", () => {
+	// protects=a 5:30 row on 5/6/7 marks draws a rect filled TIMER_BAND_HEX.green.fill holding "Qualified"; fails_when=the PDF drops the band, draws the wrong band, or puts the verdict outside the rect; no_claim=the rendered bytes or the web pill
+	it("fills a 5:30 row's pill with the green fill and holds Qualified", () => {
+		const section = buildTimingSection({
+			timings: [timing({ elapsedSeconds: 330 })],
+		});
+		const el = timingRowElement(section?.rows[0] as never, "k");
+		const rects = filled(el);
+		expect(rects).toHaveLength(1);
+		expect(
+			(rects[0].props.style as { backgroundColor: string }).backgroundColor,
+		).toBe(TIMER_BAND_HEX.green.fill);
+		expect(textOf(rects[0])).toBe("Qualified");
+	});
+
+	// protects=a row with a null mark draws NO filled rect and prints the verdict-free "No window set"; fails_when=a partial-null row is coloured or keeps a verdict from green and red alone; no_claim=the web pill
+	it("draws no rect for a partial-null row and says No window set", () => {
+		const section = buildTimingSection({
+			timings: [timing({ elapsedSeconds: 330, markYellow: null })],
+		});
+		const el = timingRowElement(section?.rows[0] as never, "k");
+		expect(filled(el)).toHaveLength(0);
+		expect(textOf(el)).toContain("No window set");
+		expect(textOf(el)).not.toContain("Qualified");
 	});
 });
