@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
 	appendResult,
+	editResult,
 	MAX_RESULTS,
 	RESULTS_KEY,
 	readResults,
@@ -57,6 +58,21 @@ export function useTimerResults() {
 		return null;
 	};
 
+	/** Renames and re-times one result, on a fresh read so another tab's writes
+	 *  survive. The error to show, or null; nothing on screen or in storage
+	 *  changes unless the write took. */
+	const update = (
+		id: string,
+		input: { name: string; seconds: number | null },
+	): string | null => {
+		const edited = editResult(readResults().list, id, input);
+		if (edited.error !== null) return edited.error;
+		if (!saveResults(edited.list)) return SAVE_FAILED;
+		publish(edited.list);
+		setNotice(null);
+		return null;
+	};
+
 	const remove = (id: string) => {
 		const next = readResults().list.filter((r) => r.id !== id);
 		if (!saveResults(next)) {
@@ -76,5 +92,5 @@ export function useTimerResults() {
 		setNotice(null);
 	};
 
-	return { results, status, notice, add, remove, clearAll };
+	return { results, status, notice, add, update, remove, clearAll };
 }

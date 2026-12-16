@@ -13,7 +13,6 @@ import { ResultsList } from "#/components/timer/results-list";
 import {
 	SegmentClock,
 	type TimerSegment,
-	useWakeLock,
 } from "#/components/timer/timer-clock";
 import {
 	buildResult,
@@ -32,6 +31,7 @@ import {
 } from "#/components/timer/timer-presets";
 import { useTimerResults } from "#/components/timer/use-timer-results";
 import { Button } from "#/components/ui/button";
+import { useWakeLock } from "#/hooks/use-wake-lock";
 import {
 	elapsedSeconds,
 	formatElapsedSeconds,
@@ -107,6 +107,11 @@ export function StandaloneTimer() {
 	const dispatch = useCallback((action: TimerAction) => {
 		const leavingIdle =
 			action.type === "start" && stateRef.current.phase === "idle";
+		// The idle Speaker field's name does not outlive the run it was for.
+		if (action.type === "reset") {
+			setSaveName("");
+			setSaveError(null);
+		}
 		stateRef.current = timerReducer(stateRef.current, action);
 		setState(stateRef.current);
 		setNow(Date.now());
@@ -270,6 +275,22 @@ export function StandaloneTimer() {
 						Show clock
 					</label>
 				</div>
+
+				{state.phase === "idle" ? (
+					<label className="block space-y-1.5 text-sm font-semibold">
+						Speaker (optional)
+						<input
+							value={saveName}
+							onChange={(e) => {
+								setSaveName(e.target.value);
+								setSaveError(null);
+							}}
+							maxLength={MAX_NAME_LENGTH}
+							autoComplete="off"
+							className={inputClass}
+						/>
+					</label>
+				) : null}
 			</div>
 
 			{/* Idle, the clock is a card in the same column as the settings above;
@@ -354,6 +375,7 @@ export function StandaloneTimer() {
 					status={saved.status}
 					notice={saved.notice}
 					onRemove={saved.remove}
+					onEdit={saved.update}
 					onClearAll={saved.clearAll}
 				/>
 			</div>

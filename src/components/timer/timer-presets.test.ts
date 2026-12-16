@@ -5,10 +5,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	appendResult,
 	buildResult,
+	editResult,
 	loadResults,
 	MAX_RESULTS,
 	NAME_ERROR,
 	newestFirst,
+	RESULT_GONE,
 	readResults,
 	saveResults,
 	TIME_ERROR,
@@ -191,5 +193,60 @@ describe("buildResult", () => {
 		);
 		const ok = buildResult({ ...base, name: " Ana ", seconds: 90 });
 		expect(ok.entry).toMatchObject({ name: "Ana", elapsedSeconds: 90 });
+	});
+});
+
+describe("editResult (#1878)", () => {
+	const list = [
+		entry({ id: "a", savedAt: 100 }),
+		entry({ id: "b", name: "Ben", savedAt: 200 }),
+	];
+
+	// protects=an edit replaces name and time on ONE entry and keeps id, marks, preset label and savedAt, so the list does not reorder; fails_when=another entry changes, an identity field is rewritten, or the edit moves to the end of the list; no_claim=storage (use-timer-results)
+	it("replaces name and time on the one entry and keeps its identity", () => {
+		const r = editResult(list, "a", { name: " Ada ", seconds: 465 });
+		expect(r.error).toBeNull();
+		expect(r.list).toEqual([
+			{ ...list[0], name: "Ada", elapsedSeconds: 465, entered: true },
+			list[1],
+		]);
+	});
+
+	// protects=entered turns true only when the time changed, and stays true once true; fails_when=a name-only edit marks the run typed, a changed time leaves it measured, or an edit back to the measured time clears typed; no_claim=the "typed" label
+	it("marks the time typed only when it changed, and never un-types it", () => {
+		const nameOnly = editResult(list, "a", { name: "Ada", seconds: 330 });
+		expect(nameOnly.list?.[0]).toMatchObject({ name: "Ada", entered: false });
+		const timeChanged = editResult(list, "a", { name: "Ana", seconds: 331 });
+		expect(timeChanged.list?.[0].entered).toBe(true);
+		const typedBefore = [entry({ entered: true })];
+		const sameTime = editResult(typedBefore, "a", { name: "X", seconds: 330 });
+		expect(sameTime.list?.[0].entered).toBe(true);
+	});
+
+	// protects=an empty name and an unparsed time are refused with the shared messages, name first; fails_when=either is accepted, or the messages differ from the save form's; no_claim=the 80 character limit
+	it("refuses a bad name or time with the shared messages", () => {
+		expect(editResult(list, "a", { name: "  ", seconds: null })).toEqual({
+			list: null,
+			error: NAME_ERROR,
+		});
+		expect(editResult(list, "a", { name: "Ada", seconds: null })).toEqual({
+			list: null,
+			error: TIME_ERROR,
+		});
+	});
+
+	// protects=editing an id that is no longer stored says so instead of changing anything; fails_when=the edit resurrects the entry or returns the list unchanged with no error; no_claim=which tab removed it
+	it("says the result is gone when the id is not in the list", () => {
+		expect(editResult(list, "zzz", { name: "Ada", seconds: 60 })).toEqual({
+			list: null,
+			error: RESULT_GONE,
+		});
+	});
+
+	// protects=a valid name and time on an id that is missing still reports the missing id only after validation passes; fails_when=a bad name on a missing id reports RESULT_GONE instead of the field error; no_claim=none beyond protects
+	it("reports a field error before a missing id", () => {
+		expect(editResult(list, "zzz", { name: "", seconds: 60 }).error).toBe(
+			NAME_ERROR,
+		);
 	});
 });

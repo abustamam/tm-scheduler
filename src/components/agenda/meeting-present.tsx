@@ -17,6 +17,7 @@ import { NextMeetingBodyView } from "#/components/agenda/next-meeting-body";
 import { SignalDot } from "#/components/agenda/signal-dot";
 import { useAwardWinners } from "#/components/agenda/use-award-winners";
 import { PptxDownloadButton } from "#/components/club/pptx-download-button";
+import { useWakeLock } from "#/hooks/use-wake-lock";
 import type { Slide } from "#/lib/agenda-slides";
 import {
 	clampStep,
@@ -145,6 +146,10 @@ export function MeetingPresent({
 	 *  the .pptx button rather than over the slide (#361). */
 	offlineBadge?: ReactNode;
 }) {
+	// Awake for as long as the slideshow is open (#1877): the room's screen sits
+	// on one slide for minutes. Constant argument, so no slide or overview change
+	// can release it.
+	useWakeLock(true);
 	const [iState, setI] = useState(0);
 	// The overview is closed until asked for (#360): the meeting sees the deck
 	// and nothing else. `cursor` is the highlighted card while it is open —

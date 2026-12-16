@@ -291,6 +291,39 @@ export function buildResult(input: {
 	};
 }
 
+export const RESULT_GONE = "That result is no longer saved on this device.";
+
+/** `list` with the entry `id` given a new name and time, or the message to
+ *  show. Keeps `id`, `marks`, `presetLabel` and `savedAt`, so the list order
+ *  does not move. `entered` turns true once the time differs from the measured
+ *  one, and never turns back: a typed time stays "typed". */
+export function editResult(
+	list: readonly TimerResult[],
+	id: string,
+	input: { name: string; seconds: number | null },
+): { list: TimerResult[]; error: null } | { list: null; error: string } {
+	const name = cleanName(input.name);
+	if (!name) return { list: null, error: NAME_ERROR };
+	if (input.seconds === null) return { list: null, error: TIME_ERROR };
+	const seconds = input.seconds;
+	if (!list.some((r) => r.id === id)) {
+		return { list: null, error: RESULT_GONE };
+	}
+	return {
+		error: null,
+		list: list.map((r) =>
+			r.id === id
+				? {
+						...r,
+						name,
+						elapsedSeconds: seconds,
+						entered: r.entered || seconds !== r.elapsedSeconds,
+					}
+				: r,
+		),
+	};
+}
+
 /** Writes the list, or removes the key for an empty one. False when storage
  *  refused, so the caller can keep the time on screen. */
 export function saveResults(list: readonly TimerResult[]): boolean {
