@@ -8,7 +8,10 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from "#/components/ui/sheet";
-import { showWriteError } from "#/components/write-error-toast";
+import {
+	type SignInIdentity,
+	showWriteError,
+} from "#/components/write-error-toast";
 import { formatLastServed } from "#/lib/agenda";
 import {
 	type CoverSlot,
@@ -43,6 +46,8 @@ export interface CoverSheetProps {
 	onClose: () => void;
 	/** After a release, an ask or an Undo: the route re-fetches its data. */
 	onChanged?: () => void | Promise<void>;
+	/** The picked member: a sign-in refusal opens the one-tap sheet (#1863). */
+	signInIdentity?: SignInIdentity;
 }
 
 /**
@@ -58,6 +63,7 @@ export function CoverSheet({
 	mode = "release",
 	onClose,
 	onChanged,
+	signInIdentity,
 }: CoverSheetProps) {
 	const open = slots.length > 0;
 	const [index, setIndex] = useState(0);
@@ -155,7 +161,7 @@ export function CoverSheet({
 			unmarkHandedOff(target.slotId);
 			await onChanged?.();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			undoing.current = false;
 			setBusy(false);
@@ -185,7 +191,7 @@ export function CoverSheet({
 			await onChanged?.();
 			onClose();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusy(false);
 		}
@@ -212,7 +218,7 @@ export function CoverSheet({
 				await onChanged?.();
 			}
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 			setBusy(false);
 			return;
 		}

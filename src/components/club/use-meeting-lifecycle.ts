@@ -20,6 +20,7 @@ import {
 } from "#/server/meetings";
 import { addRoleSlot } from "#/server/slots";
 import type { LifecycleAction } from "./meeting-toolbar";
+import { pickedIdentity } from "./sign-in-identity";
 
 /**
  * The meeting page's lifecycle domain (#1476): add a role, complete, reopen,
@@ -40,6 +41,9 @@ export function useMeetingLifecycle(args: {
 	noticeRequested: boolean;
 	cancelled: boolean;
 	effectiveCanManage: boolean;
+	/** The page's resolved member, so a sign-in refusal opens the one-tap sheet
+	 *  for a name-picked viewer (#1863). */
+	myId?: string | null;
 }) {
 	const {
 		meetingId,
@@ -50,7 +54,9 @@ export function useMeetingLifecycle(args: {
 		noticeRequested,
 		cancelled,
 		effectiveCanManage,
+		myId = null,
 	} = args;
+	const signInIdentity = pickedIdentity(clubUuid, myId);
 	const router = useRouter();
 
 	const [addRoleOpen, setAddRoleOpen] = useState(false);
@@ -93,7 +99,7 @@ export function useMeetingLifecycle(args: {
 			setAddRoleOpen(false);
 			await router.invalidate();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setAddRoleBusy(false);
 		}
@@ -106,7 +112,7 @@ export function useMeetingLifecycle(args: {
 			toast.success("Meeting closed out and locked.");
 			await router.invalidate();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setLifecycleAction(null);
 		}
@@ -119,7 +125,7 @@ export function useMeetingLifecycle(args: {
 			toast.success("Meeting reopened for edits.");
 			await router.invalidate();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setLifecycleAction(null);
 		}
@@ -167,7 +173,7 @@ export function useMeetingLifecycle(args: {
 				setNoticeOpen(true);
 			}
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setLifecycleAction(null);
 		}
@@ -180,7 +186,7 @@ export function useMeetingLifecycle(args: {
 			toast.success("Meeting restored. Everyone still has their role.");
 			await router.invalidate();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setLifecycleAction(null);
 		}
@@ -198,7 +204,7 @@ export function useMeetingLifecycle(args: {
 			);
 			setTemplateOpen(true);
 		} catch (err) {
-			showWriteError(err, "Couldn't load the meeting types.");
+			showWriteError(err, "Couldn't load the meeting types.", signInIdentity);
 		}
 	}
 

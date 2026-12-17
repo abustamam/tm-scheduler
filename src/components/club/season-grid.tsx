@@ -56,6 +56,8 @@ import {
 } from "./grid-cell";
 import { MeetingLink } from "./meeting-link";
 import { MemberRolePicker } from "./member-role-picker";
+import { pickedIdentity } from "./sign-in-identity";
+import { SignInPrompt } from "./sign-in-prompt";
 
 /*
  * Sticky row-label cell colours (#1302). The table is border-separate with a 4px
@@ -80,6 +82,12 @@ const VIEWS: { value: Orientation; label: string }[] = [
 	{ value: "roles", label: "Roles × Meetings" },
 	{ value: "members", label: "Members × Meetings" },
 ];
+
+// The chip is deliberately not a button for a name-picked viewer (#762) and a
+// tooltip cannot hold the one-tap control, so the chip keeps its text and one
+// `SignInPrompt` above the table carries the control (#1863).
+// sign-in-fallback: the chip's tooltip, and that prompt's lead.
+const CHIP_SIGN_IN_TITLE = "Sign in to say you can make it after all";
 
 /** A completed or past meeting takes no new claim and no role-picker edit (#1107). */
 function isLocked(m: { isCompleted: boolean; isPast: boolean }): boolean {
@@ -166,6 +174,18 @@ export function SeasonGrid({
 	// your own cell, #763, or while declining), and taking a decline back. Both refuse an asserted caller
 	// server-side (ADR-0026), so both have to disappear rather than refuse.
 	const provenIdentity = currentMemberSource === "session";
+	// A refused write opens the one-tap sheet for a picked member (#1863); with
+	// no pick, `/signin` as before.
+	const signInIdentity = pickedIdentity(clubId, currentMemberId);
+	// A visible "Not going" chip that is not a control (see `chipIsControl` in
+	// the header): only then is there a dead end for the prompt to stand in for.
+	const hasStaticDeclinedChip =
+		!!currentMemberId &&
+		!!clubId &&
+		!provenIdentity &&
+		data.meetings.some(
+			(m) => !isLocked(m) && meetingStatus.get(m.id)?.declined,
+		);
 	const labelHead = orientation === "roles" ? "Role" : "Member";
 	const anchorRef = useRef<HTMLTableCellElement>(null);
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -335,12 +355,16 @@ export function SeasonGrid({
 		if (claimingRef.current.has(slotId)) return;
 		claimingRef.current.add(slotId);
 		let entry: PendingWrite | null = null;
+		// The member may be picked DURING this click, after the render that built
+		// `signInIdentity`: a refusal then must name the one the click resolved.
+		let refusedAs = signInIdentity;
 		try {
 			let memberId = currentMemberId;
 			if (!memberId && requireIdentity) {
 				const me = await requireIdentity();
 				if (!me) return; // dismissed — nothing was set
 				memberId = me.id;
+				refusedAs = pickedIdentity(clubId, me.id);
 			}
 			if (!memberId) return;
 			entry = { kind: "claim", name: memberNameById.get(memberId) ?? null };
@@ -375,7 +399,7 @@ export function SeasonGrid({
 			if (!afterRelease) noteClaim();
 			await refetchQuietly("claim");
 		} catch (err) {
-			showWriteError(err, "Couldn't claim role.");
+			showWriteError(err, "Couldn't claim role.", refusedAs);
 		} finally {
 			claimingRef.current.delete(slotId);
 			if (entry) endPending(slotId, entry);
@@ -415,7 +439,7 @@ export function SeasonGrid({
 			});
 			await refetchQuietly("release");
 		} catch (err) {
-			showWriteError(err, "Couldn't release role.");
+			showWriteError(err, "Couldn't release role.", signInIdentity);
 		} finally {
 			endPending(slotId, entry);
 		}
@@ -461,7 +485,7 @@ export function SeasonGrid({
 					: {}),
 			});
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusyMeetingId(null);
 		}
@@ -504,7 +528,7 @@ export function SeasonGrid({
 				},
 			);
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusyMeetingId(null);
 		}
@@ -532,7 +556,7 @@ export function SeasonGrid({
 				toast.success(t.text, { duration: t.duration });
 			}
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusyMeetingId(null);
 		}
@@ -694,6 +718,24 @@ export function SeasonGrid({
 				) : null}
 			</div>
 
+			{/* One one-tap control for the "Not going" chips that are not buttons
+			    (#1863): a name-picked viewer cannot take a decline back, and a
+			    tooltip cannot hold a control. Outside the scroller, so it is never
+			    scrolled away; nothing renders when there is no such chip. */}
+			{hasStaticDeclinedChip ? (
+				<SignInPrompt
+					clubId={signInIdentity?.clubId}
+					memberId={signInIdentity?.memberId}
+					returnTo={
+						data.clubSlug
+							? `/club/${data.clubSlug}?view=${orientation}&count=${count}`
+							: "/"
+					}
+					lead={CHIP_SIGN_IN_TITLE}
+					fallback={() => null}
+				/>
+			) : null}
+
 			{/* Border on the wrapper, scroll + fade on the inner div (#542, F-006):
 			    `scroll-fade-r` masks the scroll container's right edge as a "more
 			    columns this way" hint (retracting at scroll end), and a mask on the
@@ -808,7 +850,7 @@ export function SeasonGrid({
 															? status?.declined
 																? "Tap if you can make it after all"
 																: "Mark yourself unavailable — I can't make this one"
-															: "Sign in to say you can make it after all"
+															: CHIP_SIGN_IN_TITLE
 													}
 													aria-label={`${
 														status?.declined ? "Not going" : "Can't go"
@@ -965,6 +1007,7 @@ export function SeasonGrid({
 															isOwnRow={isOwnRow}
 															canReassign={canManageOthers}
 															actorMemberId={currentMemberId}
+															signInIdentity={signInIdentity}
 															declined={cell.kind === "na"}
 															onMarkUnavailable={() =>
 																requestUnavailable(
@@ -1145,6 +1188,7 @@ export function SeasonGrid({
 
 			<CoverSheet
 				slots={cover ? [cover] : []}
+				signInIdentity={signInIdentity}
 				onClose={() => setCover(null)}
 				onChanged={() => refetchQuietly("cover")}
 			/>

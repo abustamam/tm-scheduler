@@ -282,4 +282,44 @@ describe("useMeetingCover", () => {
 		expect(result.current.coverChipBySlotId.get("slot1")).toBeDefined();
 		act(() => result.current.dismissCoverCard());
 	});
+	// #1863 AC2. protects=a refusal names the member the CLICK resolved: the
+	//   pick is made inside `takeCoveredRole`, after the render that built the
+	//   hook's own identity (undefined for a visitor with no pick yet).
+	// fails_when=the catch reads the render-time identity, so a member picked
+	//   during the click gets the plain /signin toast instead of the sheet.
+	// no_claim=the toast's own wiring (write-error-toast tests).
+	describe("a refused take names the member resolved during the click", () => {
+		const refused = new Error("Sign in required");
+
+		it("pick made during the click: the refusal carries that member", async () => {
+			s.claimSlot.mockRejectedValueOnce(refused);
+			requireIdentity.mockResolvedValueOnce({ id: "picked" });
+			const { result } = setup({ search: { cover: "slot1" }, myId: null });
+			await act(() => result.current.takeCoveredRole());
+			expect(showWriteError).toHaveBeenCalledWith(
+				refused,
+				"Something went wrong.",
+				{ clubId: "c1", memberId: "picked" },
+			);
+		});
+
+		it("no pick (picker dismissed): nothing is written and nothing is refused", async () => {
+			requireIdentity.mockResolvedValueOnce(null);
+			const { result } = setup({ search: { cover: "slot1" }, myId: null });
+			await act(() => result.current.takeCoveredRole());
+			expect(s.claimSlot).not.toHaveBeenCalled();
+			expect(showWriteError).not.toHaveBeenCalled();
+		});
+
+		it("a viewer already picked at render: the refusal carries them", async () => {
+			s.claimSlot.mockRejectedValueOnce(refused);
+			const { result } = setup({ search: { cover: "slot1" } });
+			await act(() => result.current.takeCoveredRole());
+			expect(showWriteError).toHaveBeenCalledWith(
+				refused,
+				"Something went wrong.",
+				{ clubId: "c1", memberId: "me" },
+			);
+		});
+	});
 });

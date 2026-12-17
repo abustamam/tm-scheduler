@@ -16,7 +16,9 @@ import {
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { showWriteError } from "#/components/write-error-toast";
 import type { StoredMember } from "#/lib/member-identity";
+import { SIGN_IN_REQUIRED_MESSAGE } from "#/lib/write-proof";
 import type { SeasonGridData } from "#/server/season-grid";
 import { renderUnderMemoryRouter } from "#/test/router-harness";
 
@@ -66,6 +68,26 @@ const {
 	toastMessage: vi.fn(),
 	toastError: vi.fn(),
 }));
+// The one-tap control (#1863) reads the session store, which schedules a
+// cleanup 1000ms after unmount: after jsdom teardown it throws an unhandled
+// "window is not defined" and reds the run. Mocked at the module edge, signed
+// out and `ineligible`, so the control renders nothing here.
+vi.mock("#/lib/auth-client", () => ({
+	authClient: {
+		useSession: vi.fn(() => ({ data: null, isPending: false })),
+	},
+}));
+vi.mock("#/server/picked-member-sign-in", () => ({
+	getPickedMemberSignInTarget: vi.fn(async () => ({ kind: "ineligible" })),
+	sendPickedMemberSignIn: vi.fn(),
+}));
+
+// Calls through, so every older case sees the real toast; the #1863 cases read
+// which identity a refusal was handed.
+vi.mock("#/components/write-error-toast", async (orig) => {
+	const real = await orig<typeof import("#/components/write-error-toast")>();
+	return { ...real, showWriteError: vi.fn(real.showWriteError) };
+});
 vi.mock("#/server/slots", () => ({ claimSlot, releaseSlot }));
 vi.mock("#/server/availability", () => ({
 	clearAvailability,
@@ -237,6 +259,7 @@ async function renderGrid(
 		data?: SeasonGridData;
 		currentMemberId?: string | null;
 		currentMemberSource?: "anon" | "session";
+		clubId?: string;
 	} = {},
 ) {
 	const rootRoute = createRootRoute({
@@ -248,6 +271,7 @@ async function renderGrid(
 				currentMemberId={over.currentMemberId ?? null}
 				currentMemberSource={over.currentMemberSource}
 				requireIdentity={requireIdentity}
+				clubId={over.clubId}
 			/>
 		),
 	});
@@ -258,6 +282,65 @@ async function renderGrid(
 	render(<RouterProvider router={router} />);
 	await waitFor(() => expect(router.state.status).toBe("idle"));
 }
+
+describe("SeasonGrid: a refused claim names the member resolved during the click (#1863)", () => {
+	// protects=a member picked inside `claim()` gets the one-tap sheet when the
+	//   server refuses with sign-in required; the identity is the click's, not
+	//   the render's (undefined before the pick).
+	// fails_when=the catch reads the render-time identity.
+	// no_claim=the sheet itself (sign-in-prompts.test.tsx).
+	const refused = new Error(SIGN_IN_REQUIRED_MESSAGE);
+	afterEach(() => {
+		claimSlot.mockClear();
+		vi.mocked(showWriteError).mockClear();
+	});
+
+	it("pick during the click: the refusal carries that member", async () => {
+		claimSlot.mockRejectedValueOnce(refused);
+		await renderGrid(
+			vi.fn(async () => PICKED),
+			{ clubId: "club-1" },
+		);
+		await userEvent.click(
+			await screen.findByRole("button", { name: /claim/i }),
+		);
+		await waitFor(() =>
+			expect(showWriteError).toHaveBeenCalledWith(
+				refused,
+				"Couldn't claim role.",
+				{ clubId: "club-1", memberId: PICKED.id },
+			),
+		);
+	});
+
+	it("already picked at render: the refusal carries that member", async () => {
+		claimSlot.mockRejectedValueOnce(refused);
+		await renderGrid(undefined, { clubId: "club-1", currentMemberId: "m-had" });
+		await userEvent.click(
+			await screen.findByRole("button", { name: /claim/i }),
+		);
+		await waitFor(() =>
+			expect(showWriteError).toHaveBeenCalledWith(
+				refused,
+				"Couldn't claim role.",
+				{ clubId: "club-1", memberId: "m-had" },
+			),
+		);
+	});
+
+	it("no pick (picker dismissed): no claim and no refusal", async () => {
+		await renderGrid(
+			vi.fn(async () => null),
+			{ clubId: "club-1" },
+		);
+		await userEvent.click(
+			await screen.findByRole("button", { name: /claim/i }),
+		);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(claimSlot).not.toHaveBeenCalled();
+		expect(showWriteError).not.toHaveBeenCalled();
+	});
+});
 
 describe("SeasonGrid prospective claim + undo", () => {
 	afterEach(() => {

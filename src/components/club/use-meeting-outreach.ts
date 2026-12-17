@@ -13,6 +13,7 @@ import {
 import { getLineupBlastAccess } from "#/server/lineup-blast";
 import { clearContacted, setContacted } from "#/server/outreach";
 import type { PendingDecline } from "./decline-release-dialog";
+import { pickedIdentity } from "./sign-in-identity";
 import type { HeldRolesByMember, MeetingDetail } from "./use-meeting-types";
 
 /**
@@ -342,7 +343,7 @@ export function useMeetingOutreach(args: {
 			// reverting to empty would silently erase a rung the officer did not
 			// touch.
 			setRungOverride((o) => ({ ...o, [memberId]: previous }));
-			showWriteError(e, "Couldn't save that.");
+			showWriteError(e, "Couldn't save that.", pickedIdentity(clubUuid, myId));
 			// Released HERE rather than in a `finally`, because the success path
 			// hands the release to the invalidate above; a `finally` would release
 			// a second time and drop another concurrent write's refcount.
@@ -461,7 +462,11 @@ export function useMeetingOutreach(args: {
 			});
 			await router.invalidate();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(
+				err,
+				"Something went wrong.",
+				pickedIdentity(clubUuid, myId),
+			);
 		}
 	}
 
@@ -476,7 +481,11 @@ export function useMeetingOutreach(args: {
 			});
 			await router.invalidate();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(
+				err,
+				"Something went wrong.",
+				pickedIdentity(clubUuid, myId),
+			);
 		}
 	}
 

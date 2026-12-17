@@ -7,8 +7,10 @@ import { ClubHomeHeader } from "#/components/club/club-home-header";
 import { CoverSheet, type CoverSlot } from "#/components/club/cover-sheet";
 import { GuestOnboarding } from "#/components/club/guest-onboarding";
 import { useRequireIdentity } from "#/components/club/identity-gate";
+import { SignInSheetHost } from "#/components/club/one-tap-sign-in";
 import { SeasonGrid } from "#/components/club/season-grid";
 import { ClubHomeSkeleton } from "#/components/club/season-grid-skeleton";
+import { pickedIdentity } from "#/components/club/sign-in-identity";
 import { ViewingAs } from "#/components/club/viewing-as";
 import { EvaluationResourceLinks } from "#/components/pathways/evaluation-resource-link";
 import { CLUB_HOME_WRAPPER_CLASS } from "#/components/route-layout";
@@ -101,6 +103,8 @@ function ClubHome() {
 			: null;
 	const { member, source } = useEffectiveMember(clubId, session);
 	const { requireIdentity, promptIdentity } = useRequireIdentity();
+	// A refused write opens the one-tap sheet for a picked member (#1863).
+	const signInIdentity = pickedIdentity(clubUuid, member?.id);
 	const router = useRouter();
 	const navigate = Route.useNavigate();
 	const [busySlotId, setBusySlotId] = useState<string | null>(null);
@@ -139,7 +143,7 @@ function ClubHome() {
 			toast.success(roleFreedDutyText(1), { duration: DUTY_TOAST_MS });
 			await refetchAll();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusySlotId(null);
 		}
@@ -147,6 +151,9 @@ function ClubHome() {
 
 	return (
 		<div className={CLUB_HOME_WRAPPER_CLASS}>
+			{/* Always mounted: a member can be picked during a claim click, before
+			    this page holds an identity. Renders nothing until opened. */}
+			<SignInSheetHost />
 			{/* Header — the club name is the H1 (#542, F-005). */}
 			<ClubHomeHeader clubName={clubName} memberName={member?.name ?? null} />
 			{source === "anon" ? (
@@ -316,6 +323,7 @@ function ClubHome() {
 			</section>
 			<CoverSheet
 				slots={coverSlots}
+				signInIdentity={signInIdentity}
 				onClose={() => setCoverSlots([])}
 				onChanged={refetchAll}
 			/>
