@@ -103,6 +103,89 @@ describe("OneTapSignIn renders nothing", () => {
 	});
 });
 
+describe("OneTapSignIn survives the session store's refetches (#1863)", () => {
+	// protects=a visibility refetch while signed out (Better Auth sets
+	//   `isPending` true, then false) does not tear the control down: the sent
+	//   confirmation stays, and the target is fetched once.
+	// fails_when=`isPending` flipping back to true hides the control or fetches
+	//   the target again; or a real sign-in no longer hides it.
+	// no_claim=what Better Auth does between the two states; the mock only
+	//   replays the settled / pending / settled sequence it was seen to produce.
+	it("settled, pending, settled: the confirmation stays and the target is fetched once", async () => {
+		const { rerender } = render(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {});
+		fireEvent.click(
+			await screen.findByRole("button", { name: /Email a sign-in link to/ }),
+		);
+		expect(await screen.findByText(CHECK_YOUR_EMAIL)).toBeTruthy();
+
+		useSession.mockReturnValue(session(null, true));
+		await act(async () =>
+			rerender(<OneTapSignIn {...props} variant="inline" />),
+		);
+		expect(screen.getByText(CHECK_YOUR_EMAIL)).toBeTruthy();
+
+		useSession.mockReturnValue(session(null));
+		await act(async () =>
+			rerender(<OneTapSignIn {...props} variant="inline" />),
+		);
+		expect(screen.getByText(CHECK_YOUR_EMAIL)).toBeTruthy();
+		expect(getTarget).toHaveBeenCalledTimes(1);
+	});
+
+	it("a pending refetch does not clear the typed form", async () => {
+		const { rerender } = render(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {});
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Different email?" }),
+		);
+		const input = await screen.findByLabelText("Your email address");
+		fireEvent.change(input, { target: { value: "me@example.com" } });
+		useSession.mockReturnValue(session(null, true));
+		await act(async () =>
+			rerender(<OneTapSignIn {...props} variant="inline" />),
+		);
+		expect(
+			(screen.getByLabelText("Your email address") as HTMLInputElement).value,
+		).toBe("me@example.com");
+	});
+
+	it("becoming signed in still hides it", async () => {
+		const { rerender } = render(<OneTapSignIn {...props} variant="inline" />);
+		await act(async () => {});
+		expect(
+			await screen.findByRole("button", { name: /Email a sign-in link to/ }),
+		).toBeTruthy();
+		useSession.mockReturnValue(session({ id: "u1" }));
+		await act(async () =>
+			rerender(<OneTapSignIn {...props} variant="inline" />),
+		);
+		expect(document.body.textContent).toBe("");
+	});
+});
+
+describe("OneTapSignIn: one filled primary per screen (#1863)", () => {
+	// protects=DESIGN.md's single primary: the inline and card sends are
+	//   outlined, the sheet's (a modal of its own) is the filled one.
+	// fails_when=an inline send is filled, so it can sit beside a page's own
+	//   filled button.
+	// no_claim=pixel colour; this reads the variant's class.
+	const FILLED = /(^|\s)bg-primary(\s|$)/;
+	it.each([
+		["inline", false],
+		["card", false],
+		["sheet", true],
+	] as const)("%s: filled is %s", async (variant, filled) => {
+		await mount(
+			<OneTapSignIn {...props} variant={variant} onClose={() => {}} />,
+		);
+		const send = await screen.findByRole("button", {
+			name: /Email a sign-in link to/,
+		});
+		expect(FILLED.test(send.className)).toBe(filled);
+	});
+});
+
 describe("OneTapSignIn", () => {
 	it("inline: offers the masked address, sends once, then says to check email with no code field", async () => {
 		// protects=link-only: after a send the control shows the confirmation and nothing that signs in

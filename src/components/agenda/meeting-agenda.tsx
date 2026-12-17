@@ -1,5 +1,5 @@
 import { Loader2, Trash2 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SuggestFillsDialog } from "#/components/agenda/suggest-fills-dialog";
 import { AssignSlotSheet } from "#/components/club/assign-slot-sheet";
@@ -11,7 +11,9 @@ import {
 	NudgeRecruitPicker,
 } from "#/components/club/nudge-recruit-picker";
 import type { OfflineMinutesHandle } from "#/components/club/offline-role-writes";
+import { SignInSheetHost } from "#/components/club/one-tap-sign-in";
 import { useQueuedWriteFlag } from "#/components/club/queued-write-flag";
+import { pickedIdentity } from "#/components/club/sign-in-identity";
 import { ProjectPicker } from "#/components/pathways/project-picker";
 import { useProjectOptions } from "#/components/pathways/use-project-options";
 import { Badge } from "#/components/ui/badge";
@@ -36,7 +38,10 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from "#/components/ui/sheet";
-import { showWriteError } from "#/components/write-error-toast";
+import {
+	type SignInIdentity,
+	showWriteError,
+} from "#/components/write-error-toast";
 import {
 	buildRoleCounts,
 	isVisitingSlot,
@@ -278,6 +283,13 @@ export function MeetingAgenda({
 	offlineMinutes: rawOfflineMinutes,
 }: MeetingAgendaProps) {
 	const { currentMemberId } = viewer;
+	// A name-picked viewer's refused write opens the one-tap sheet (#1863).
+	const signInIdentity = pickedIdentity(meeting.clubId, currentMemberId);
+	// `run` below outlives the render that created it: a pick made during the
+	// click (`requireIdentity`) re-renders the page before the server answers,
+	// and a refusal must name that member, not the one at click time.
+	const signInIdentityRef = useRef(signInIdentity);
+	signInIdentityRef.current = signInIdentity;
 	// Claiming an open slot requires the capability AND either an identity or a
 	// `requireIdentity` resolver to collect one at click time — a `lockedViewer`
 	// sets `canClaim` false so a locked/past meeting is read-only. Without a
@@ -419,7 +431,7 @@ export function MeetingAgenda({
 			await fn();
 			await actions.onMutated();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentityRef.current);
 		} finally {
 			setBusySlotId(null);
 		}
@@ -556,6 +568,10 @@ export function MeetingAgenda({
 
 	return (
 		<>
+			{/* Always mounted: the pick can be made during the click, so the host
+			    must exist before an identity does. It renders nothing until the
+			    toast's "Sign in" opens it. */}
+			<SignInSheetHost />
 			{viewer.canManage ? (
 				<section className="rounded-xl border bg-card p-4">
 					<div className="flex flex-wrap items-center justify-between gap-3">
@@ -1131,6 +1147,7 @@ export function MeetingAgenda({
 			<ClaimSheet
 				slot={claimSlotState}
 				claimantMemberId={currentMemberId}
+				signInIdentity={signInIdentity}
 				canClaim={canClaim}
 				roleCounts={roleCounts}
 				onClaim={actions.claim}
@@ -1166,6 +1183,7 @@ export function MeetingAgenda({
 				unavailableIds={unavailableMemberIds}
 				roleRecency={roleRecency}
 				actorMemberId={currentMemberId}
+				signInIdentity={signInIdentity}
 				canReassign={viewer.canReassignHeld}
 				allowGuests={viewer.canManage}
 				clubGuests={clubGuests}
@@ -1196,6 +1214,7 @@ export function MeetingAgenda({
 					roleRecency={roleRecency}
 					roleCounts={roleCounts}
 					actorMemberId={currentMemberId}
+					signInIdentity={signInIdentity}
 					onMutated={actions.onMutated}
 				/>
 			) : null}
@@ -1224,6 +1243,7 @@ export function MeetingAgenda({
 				onOpenChange={(open) => {
 					if (!open) setEditSpeechSlot(null);
 				}}
+				signInIdentity={signInIdentity}
 				onSaved={async () => {
 					setEditSpeechSlot(null);
 					await actions.onMutated();
@@ -1276,6 +1296,7 @@ export function ClaimSheet({
 	onClaim,
 	onOpenChange,
 	onClaimed,
+	signInIdentity,
 }: {
 	slot: AgendaSlot | null;
 	/** Who is claiming — whose declared paths the project picker offers. Null on
@@ -1287,6 +1308,8 @@ export function ClaimSheet({
 	onClaim: (slot: AgendaSlot, speakerDetails?: SpeakerDetails) => Promise<void>;
 	onOpenChange: (open: boolean) => void;
 	onClaimed: () => void | Promise<void>;
+	/** The picked member: a sign-in refusal opens the one-tap sheet (#1863). */
+	signInIdentity?: SignInIdentity;
 }) {
 	const [submitting, setSubmitting] = useState(false);
 	const [projectId, setProjectId] = useState<string | null>(null);
@@ -1329,7 +1352,7 @@ export function ClaimSheet({
 			toast.success(`You're on as ${slot.roleName}.`);
 			await onClaimed();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setSubmitting(false);
 		}
@@ -1374,7 +1397,7 @@ export function ClaimSheet({
 			setProjectId(null);
 			await onClaimed();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setSubmitting(false);
 		}

@@ -135,6 +135,7 @@ import { buildDutyContext } from "./duty-context";
 import { DUTY_ROW, DutyMark, dutyLabelClass } from "./duty-row";
 import { OneTapSignIn, SignInSheetHost } from "./one-tap-sign-in";
 import { guideOpenState, RoleGuideSections } from "./role-guide-sections";
+import { SignInPrompt } from "./sign-in-prompt";
 
 /** The scannable stamp above a heading — the club shell header's own recipe,
  *  and `roles-guide.tsx`'s for a group label. */
@@ -499,19 +500,33 @@ export function PersonalMeetingBody({
 						I'll be there
 						{pending === "coming" ? <SavingIndicator /> : null}
 					</Button>
-					<p className="text-muted-foreground text-sm">
-						Sign in to change your answer.
-					</p>
+					<SignInPrompt
+						clubId={signInIdentity?.clubId}
+						memberId={signInIdentity?.memberId}
+						returnTo={personalMeetingHref({ clubId, meetingId })}
+						lead="Sign in to change your answer."
+						fallback={(text) => (
+							<p className="text-muted-foreground text-sm">{text}</p>
+						)}
+					/>
 				</div>
 			) : !canAnswer ? (
 				// Answered already, with no session to change it. The ANSWER itself is
-				// above (`AnswerState`); this says what would let them change it, and
-				// it is text rather than a link for the reason the strip gives — a
-				// refusal that is actually attempted still carries a real one-tap
-				// link through `showWriteError`.
-				<p className="rounded-md border border-border p-3 text-muted-foreground text-sm">
-					Sign in to change your answer.
-				</p>
+				// above (`AnswerState`); this says what would let them change it. For
+				// a picked member it is the one-tap sign-in button (#1863); for anyone
+				// else, the plain sentence, because an anonymous undo is session-only
+				// (ADR-0026) and there is no sign-in link in a test with no router.
+				<SignInPrompt
+					clubId={signInIdentity?.clubId}
+					memberId={signInIdentity?.memberId}
+					returnTo={personalMeetingHref({ clubId, meetingId })}
+					lead="Sign in to change your answer."
+					fallback={(text) => (
+						<p className="rounded-md border border-border p-3 text-muted-foreground text-sm">
+							{text}
+						</p>
+					)}
+				/>
 			) : (
 				<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 					<Button

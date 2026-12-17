@@ -21,7 +21,10 @@ import {
 	SheetHeader,
 	SheetTitle,
 } from "#/components/ui/sheet";
-import { showWriteError } from "#/components/write-error-toast";
+import {
+	type SignInIdentity,
+	showWriteError,
+} from "#/components/write-error-toast";
 import { useOnlineStatus } from "#/hooks/use-online-status";
 import {
 	buildPickerRows,
@@ -36,6 +39,8 @@ import {
 	assignRoleViaQueue,
 	type OfflineMinutesHandle,
 } from "./offline-role-writes";
+import { useReturnPath } from "./sign-in-identity";
+import { SignInPrompt } from "./sign-in-prompt";
 
 type AssignPerson = PickerPerson &
 	({ kind: "guest"; row?: undefined } | { kind: "member"; row: PickerRow });
@@ -74,6 +79,7 @@ export function AssignSlotSheet({
 	offlineMinutes,
 	onOpenChange,
 	onAssigned,
+	signInIdentity,
 }: {
 	slot: AssignSlot | null;
 	roster: {
@@ -89,6 +95,9 @@ export function AssignSlotSheet({
 	 *  actor on the wire (the TMOD's asserted claim, #747). `reassignSlot` does
 	 *  not: it reads the session (#763). */
 	actorMemberId: string | null;
+	/** The picked member: a sign-in refusal, and the reassign dead end, open the
+	 *  one-tap sheet for them (#1863). Absent: `/signin`, as before. */
+	signInIdentity?: SignInIdentity;
 	/**
 	 * May this viewer reassign a HELD slot (#1003)? `reassignSlot` refuses a
 	 * caller with no session since #763, so a non-manager TMOD identified by a
@@ -120,6 +129,8 @@ export function AssignSlotSheet({
 	onAssigned: () => void | Promise<void>;
 }) {
 	const [busy, setBusy] = useState(false);
+	// `/` until mounted, then this page without `?as=`: safe in SSR (#1863).
+	const returnPath = useReturnPath();
 	const online = useOnlineStatus();
 	const guestsAvailable =
 		allowGuests &&
@@ -236,7 +247,7 @@ export function AssignSlotSheet({
 			else toast.success(message);
 			await onAssigned();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusy(false);
 		}
@@ -257,7 +268,7 @@ export function AssignSlotSheet({
 			else toast.success("Guest assigned.");
 			await onAssigned();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusy(false);
 		}
@@ -294,9 +305,15 @@ export function AssignSlotSheet({
 				</SheetHeader>
 				<div className="px-4 pb-4">
 					{reassignBlocked ? (
-						<p className="text-sm text-muted-foreground">
-							Someone already holds this role. Sign in to reassign it.
-						</p>
+						<SignInPrompt
+							clubId={signInIdentity?.clubId}
+							memberId={signInIdentity?.memberId}
+							returnTo={returnPath}
+							lead="Someone already holds this role. Sign in to reassign it."
+							fallback={(text) => (
+								<p className="text-sm text-muted-foreground">{text}</p>
+							)}
+						/>
 					) : (
 						<PersonPicker
 							key={slot?.id ?? "closed"}

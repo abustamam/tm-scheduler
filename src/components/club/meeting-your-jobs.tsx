@@ -15,6 +15,8 @@ import { getPublicPersonalMeetingView } from "#/server/personal-meeting";
 import { RoleCalendarButton } from "./add-to-calendar-button";
 import { buildDutyContext } from "./duty-context";
 import { DUTY_ROW, DutyMark, dutyLabelClass } from "./duty-row";
+import { pickedIdentity } from "./sign-in-identity";
+import { SignInPrompt } from "./sign-in-prompt";
 import { useConfirmOwnRole } from "./use-confirm-own-role";
 
 export function MeetingYourJobs({
@@ -53,6 +55,7 @@ export function MeetingYourJobs({
 	const router = useRouter();
 	const { confirm, confirming } = useConfirmOwnRole({
 		memberId,
+		signInIdentity: pickedIdentity(clubUuid, memberId),
 		refetch: () =>
 			Promise.all([
 				queryClient.invalidateQueries({ queryKey: ["personal-meeting"] }),
@@ -134,16 +137,22 @@ export function MeetingYourJobs({
 										if (source === "anon" && !done) {
 											return (
 												<li key={duty.id}>
-													<Link
-														to="/signin"
-														search={{ redirect: meetingPath }}
-														className={DUTY_ROW}
-													>
-														{content}
-														<span className={labelClass}>
-															Sign in to add your speech details
-														</span>
-													</Link>
+													<SignInPrompt
+														clubId={clubUuid}
+														memberId={memberId}
+														returnTo={meetingPath}
+														lead="Sign in to add your speech details"
+														fallback={(text) => (
+															<Link
+																to="/signin"
+																search={{ redirect: meetingPath }}
+																className={DUTY_ROW}
+															>
+																{content}
+																<span className={labelClass}>{text}</span>
+															</Link>
+														)}
+													/>
 												</li>
 											);
 										}

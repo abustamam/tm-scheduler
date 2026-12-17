@@ -10,7 +10,10 @@ import { toast } from "sonner";
 import { BrandMark } from "#/components/brand-mark";
 import { CancelledMeetingNotice } from "#/components/club/cancelled-meeting-notice";
 import { CoverSheet } from "#/components/club/cover-sheet";
+import { SignInSheetHost } from "#/components/club/one-tap-sign-in";
 import { PickNameForm } from "#/components/club/pick-name-form";
+import { pickedIdentity } from "#/components/club/sign-in-identity";
+import { SignInPrompt } from "#/components/club/sign-in-prompt";
 import { ThemeToggle } from "#/components/club/theme-toggle";
 import { useConfirmOwnRole } from "#/components/club/use-confirm-own-role";
 import { MeetingNotFound } from "#/components/meeting-not-found";
@@ -427,8 +430,15 @@ function RsvpControls({
 	// and does not write the member's answer, except that a signed-in holder
 	// acting from a stale tab can move their own decline to Coming via the
 	// holder floor (ADR-0026); the server is the gate, not this page.
+	// Who a sign-in refusal's one-tap control is for (#1863): this page's
+	// resolved member, and only while no session exists.
+	const signInIdentity = pickedIdentity(
+		view.club.id,
+		signedIn ? null : view.member.id,
+	);
 	const { confirm: confirmRole, confirming } = useConfirmOwnRole({
 		memberId: view.member.id,
+		signInIdentity,
 		refetch: onChanged,
 	});
 	const heldRoles = view.roles.map((r) => r.roleName);
@@ -485,7 +495,7 @@ function RsvpControls({
 			}
 			await onChanged();
 		} catch (err) {
-			showWriteError(err, "Couldn't save that answer.");
+			showWriteError(err, "Couldn't save that answer.", signInIdentity);
 		} finally {
 			setPending(null);
 		}
@@ -523,6 +533,7 @@ function RsvpControls({
 
 	return (
 		<div className="space-y-4">
+			{signInIdentity ? <SignInSheetHost /> : null}
 			<p className="text-sm">Hi {view.member.name}.</p>
 			{rolesBlock}
 			{locked ? (
@@ -530,14 +541,22 @@ function RsvpControls({
 					<p className="text-base font-semibold">
 						You said {STATUS_WORDS[answered]}.
 					</p>
-					<Link
-						to="/signin"
-						search={{ redirect: rsvpPageUrl(meetingPath) }}
-						className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
-					>
-						<LogIn className="size-4" aria-hidden />
-						Sign in to change it
-					</Link>
+					<SignInPrompt
+						clubId={signInIdentity?.clubId}
+						memberId={signInIdentity?.memberId}
+						returnTo={rsvpPageUrl(meetingPath)}
+						lead="Sign in to change it"
+						fallback={(text) => (
+							<Link
+								to="/signin"
+								search={{ redirect: rsvpPageUrl(meetingPath) }}
+								className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
+							>
+								<LogIn className="size-4" aria-hidden />
+								{text}
+							</Link>
+						)}
+					/>
 				</div>
 			) : (
 				<div className="space-y-3">
@@ -562,16 +581,24 @@ function RsvpControls({
 						Can't make it
 					</Button>
 					{needsSignIn ? (
-						<p className="text-sm">
-							<Link
-								to="/signin"
-								search={{ redirect: meetingPath }}
-								className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
-							>
-								<LogIn className="size-4" aria-hidden />
-								Sign in to hand off {heldRoles.join(" and ")}
-							</Link>
-						</p>
+						<SignInPrompt
+							clubId={signInIdentity?.clubId}
+							memberId={signInIdentity?.memberId}
+							returnTo={meetingPath}
+							lead={`Sign in to hand off ${heldRoles.join(" and ")}`}
+							fallback={(text) => (
+								<p className="text-sm">
+									<Link
+										to="/signin"
+										search={{ redirect: meetingPath }}
+										className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-primary underline-offset-4 hover:underline sm:min-h-0"
+									>
+										<LogIn className="size-4" aria-hidden />
+										{text}
+									</Link>
+								</p>
+							)}
+						/>
 					) : null}
 				</div>
 			)}
@@ -587,6 +614,7 @@ function RsvpControls({
 			<CoverSheet
 				slots={freed}
 				mode="released"
+				signInIdentity={signInIdentity}
 				onClose={() => setFreed([])}
 				onChanged={onChanged}
 			/>

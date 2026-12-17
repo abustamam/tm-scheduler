@@ -1,5 +1,5 @@
 import { Mail, PencilLine, X } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
@@ -102,9 +102,19 @@ function OneTapSignInInner({
 	onClose,
 	onUnavailable,
 }: OneTapSignInProps) {
+	// Two `inline` controls can be open on one page (the meeting page's strip and
+	// its jobs list, for a member with no address on file), so the field id is
+	// per instance, not per variant.
+	const emailId = useId();
 	const session = authClient.useSession();
 	const signedIn = Boolean(session.data?.user);
-	const sessionSettled = !session.isPending;
+	// Better Auth sets `isPending` on every visibility refetch while signed out.
+	// Once the first answer is in, a later pending flag must not tear the control
+	// down (the sent confirmation, the typed form's focus, the target fetch). A
+	// real sign-in still hides it: `signedIn` is read from `data`, not this.
+	const everSettled = useRef(false);
+	if (!session.isPending) everSettled.current = true;
+	const sessionSettled = everSettled.current;
 	const [loaded, setLoaded] = useState<Loaded>(null);
 	const [phase, setPhase] = useState<Phase>("idle");
 	const [error, setError] = useState<string | null>(null);
@@ -210,7 +220,9 @@ function OneTapSignInInner({
 	}
 
 	const showForm = typing || loaded.kind === "no_email";
-	const sendVariant = variant === "card" ? "outline" : "default";
+	// One filled primary per screen (DESIGN.md): the inline control sits beside
+	// pages' own buttons, so only the sheet is filled.
+	const sendVariant = variant === "sheet" ? "default" : "outline";
 
 	const description =
 		phase === "sent"
@@ -253,9 +265,9 @@ function OneTapSignInInner({
 				</div>
 			) : showForm ? (
 				<form onSubmit={sendToTyped} className="space-y-2">
-					<Label htmlFor={`one-tap-email-${variant}`}>Your email address</Label>
+					<Label htmlFor={emailId}>Your email address</Label>
 					<Input
-						id={`one-tap-email-${variant}`}
+						id={emailId}
 						type="email"
 						name="email"
 						autoComplete="email"
@@ -282,7 +294,9 @@ function OneTapSignInInner({
 						onClick={() => void sendToRoster()}
 					>
 						<Mail aria-hidden className="size-4 shrink-0" />
-						<span>
+						{/* Left-aligned: a wrapped address would otherwise centre its two
+						    lines against a left-hand icon. */}
+						<span className="text-left">
 							Email a sign-in link to{" "}
 							<span className="whitespace-nowrap">
 								{loaded.kind === "ready" ? loaded.masked : ""}

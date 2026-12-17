@@ -58,10 +58,24 @@ vi.mock("#/server/attendance-plan", () => ({
 vi.mock("sonner", () => ({
 	toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }),
 }));
+// The one-tap control (#1862/#1863) at the module edge. Default `ineligible`:
+// it renders nothing, so every older case still sees today's sentence.
+vi.mock("#/lib/auth-client", () => ({
+	authClient: {
+		useSession: vi.fn(() => ({ data: null, isPending: false })),
+	},
+}));
+vi.mock("#/server/picked-member-sign-in", () => ({
+	getPickedMemberSignInTarget: vi.fn(async () => ({ kind: "ineligible" })),
+	sendPickedMemberSignIn: vi.fn(),
+}));
 
 const { markUnavailableReleasing } = await import("#/server/availability");
 const { setPlannedAttendance } = await import("#/server/attendance-plan");
 const { toast } = await import("sonner");
+const { getPickedMemberSignInTarget } = await import(
+	"#/server/picked-member-sign-in"
+);
 const {
 	formatMeetingKeyLabel,
 	FullMeetingLink,
@@ -489,6 +503,59 @@ describe("PersonalMeetingBody — what it renders", () => {
 		expect(screen.getByText(/sign in to change your answer/i)).toBeTruthy();
 		// And the state line drops its "Tap below" — there is nothing below.
 		expect(screen.queryByText(/Tap below/)).toBeNull();
+	});
+
+	// protects=an anon viewer who already answered gets the one-tap button, with
+	//   the sentence as its lead, in the card and in the answer area (the card
+	//   has its own lead, so the lead text is asserted by exact string).
+	// fails_when=the answer area is still the bare sentence for a picked member.
+	// no_claim=the send (one-tap-sign-in.test.tsx); the server answer is mocked,
+	//   and the card's own button is counted, not inspected.
+	it("answered + anon: the answer area is the one-tap button with its sentence", async () => {
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		try {
+			await renderBody(makeView({ planStatus: "not_coming" }));
+			await waitFor(() =>
+				expect(
+					screen.getAllByRole("button", { name: /Email a sign-in link to/ }),
+				).toHaveLength(2),
+			);
+			expect(screen.getByText("Sign in to change your answer.")).toBeTruthy();
+		} finally {
+			vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+				kind: "ineligible",
+			});
+		}
+	});
+
+	// protects=the same, for the holder-of-an-unconfirmed-role variant, which
+	//   keeps its "I'll be there" button above the sentence.
+	// fails_when=that variant keeps the bare sentence for a picked member.
+	// no_claim=as above.
+	it("coming + unconfirmed role + anon: the one-tap button, and I'll be there stays", async () => {
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		try {
+			await renderBody(makeView({ planStatus: "coming" }));
+			await waitFor(() =>
+				expect(
+					screen.getAllByRole("button", { name: /Email a sign-in link to/ }),
+				).toHaveLength(2),
+			);
+			expect(screen.getByText("Sign in to change your answer.")).toBeTruthy();
+			expect(
+				screen.getByRole("button", { name: /I'll be there/ }),
+			).toBeTruthy();
+		} finally {
+			vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+				kind: "ineligible",
+			});
+		}
 	});
 
 	it("still answers for an anon viewer with NO answer yet — the control", async () => {

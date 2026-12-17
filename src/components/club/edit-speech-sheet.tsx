@@ -17,7 +17,10 @@ import {
 	SheetTitle,
 } from "#/components/ui/sheet";
 import { Textarea } from "#/components/ui/textarea";
-import { showWriteError } from "#/components/write-error-toast";
+import {
+	type SignInIdentity,
+	showWriteError,
+} from "#/components/write-error-toast";
 import {
 	speechWindowForProject,
 	windowForProjectId,
@@ -173,6 +176,7 @@ export function EditSpeechSheet({
 	onOpenChange,
 	onSaved,
 	writer = "agenda",
+	signInIdentity,
 }: {
 	slot: SpeechSlot | null;
 	onOpenChange: (open: boolean) => void;
@@ -181,6 +185,8 @@ export function EditSpeechSheet({
 	 *  open meetings only, a blank save unlinks. `speech-log` is `editSpeechFromLog`:
 	 *  completed meetings too, never unlinks. The sheet chooses; no fn is a prop. */
 	writer?: "agenda" | "speech-log" | "past-speech";
+	/** The picked member: a sign-in refusal opens the one-tap sheet (#1863). */
+	signInIdentity?: SignInIdentity;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [projectId, setProjectId] = useState<string | null>(null);
@@ -260,7 +266,7 @@ export function EditSpeechSheet({
 			toast.success(`Using "${title}".`);
 			await onSaved();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusy(false);
 		}
@@ -275,7 +281,7 @@ export function EditSpeechSheet({
 			toast.success("Speech deleted.");
 			await onSaved();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusy(false);
 		}
@@ -370,7 +376,7 @@ export function EditSpeechSheet({
 			);
 			await onSaved();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.");
+			showWriteError(err, "Something went wrong.", signInIdentity);
 		} finally {
 			setBusy(false);
 		}
