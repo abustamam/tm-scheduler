@@ -80,6 +80,18 @@ describe("a 'Sign in to …' sentence is a one-tap lead or a marked fallback (#1
 		expect(offenders).toEqual([]);
 	});
 
+	// The `sign-in-fallback` comment is an escape hatch: any "Sign in to" within
+	// three lines of it passes. So its uses are listed, and a new one fails here
+	// until a person adds it (and says why) in review.
+	it("the sign-in-fallback escape is used only where it is listed", () => {
+		const users = coveredFiles()
+			.filter((file) =>
+				/^\s*\/\/ sign-in-fallback/m.test(readFileSync(file, "utf8")),
+			)
+			.map((file) => file.slice(SRC.length + 1));
+		expect(users).toEqual(["components/club/season-grid.tsx"]);
+	});
+
 	it("rejects a bare string and accepts a lead or a marked fallback", () => {
 		expect(
 			bareSignInSentences('<p className="x">Sign in to change it</p>'),

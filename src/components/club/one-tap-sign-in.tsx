@@ -1,5 +1,5 @@
 import { Mail, PencilLine, X } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useId, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Label } from "#/components/ui/label";
@@ -102,6 +102,10 @@ function OneTapSignInInner({
 	onClose,
 	onUnavailable,
 }: OneTapSignInProps) {
+	// Two `inline` controls can be open on one page (the meeting page's strip and
+	// its jobs list, for a member with no address on file), so the field id is
+	// per instance, not per variant.
+	const emailId = useId();
 	const session = authClient.useSession();
 	const signedIn = Boolean(session.data?.user);
 	const sessionSettled = !session.isPending;
@@ -253,9 +257,9 @@ function OneTapSignInInner({
 				</div>
 			) : showForm ? (
 				<form onSubmit={sendToTyped} className="space-y-2">
-					<Label htmlFor={`one-tap-email-${variant}`}>Your email address</Label>
+					<Label htmlFor={emailId}>Your email address</Label>
 					<Input
-						id={`one-tap-email-${variant}`}
+						id={emailId}
 						type="email"
 						name="email"
 						autoComplete="email"

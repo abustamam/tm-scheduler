@@ -281,3 +281,36 @@ describe("use-confirm-own-role toast wiring", () => {
 		vi.unstubAllGlobals();
 	});
 });
+
+describe("two inline controls on one page", () => {
+	// protects=each inline control's email field is labelled by its OWN label,
+	//   so on the meeting page (the strip and the jobs list, both open for a
+	//   member with no address on file) a label never focuses the other's field.
+	// fails_when=both fields share an id (the id was per variant, not per
+	//   instance), so the second label's `for` resolves to the first input.
+	// no_claim=real focus behaviour in a browser; this checks the label/input
+	//   association jsdom computes.
+	it("gives each open form its own field id", async () => {
+		getTarget.mockResolvedValue({ kind: "no_email" });
+		await mount(
+			<>
+				<SignInPrompt
+					{...PICKED}
+					returnTo="/club/c"
+					lead="Sign in to one"
+					fallback={() => null}
+				/>
+				<SignInPrompt
+					{...PICKED}
+					returnTo="/club/c"
+					lead="Sign in to two"
+					fallback={() => null}
+				/>
+			</>,
+		);
+		const fields = await screen.findAllByLabelText("Your email address");
+		expect(fields).toHaveLength(2);
+		expect(fields[0]).not.toBe(fields[1]);
+		expect(fields[0].id).not.toBe(fields[1].id);
+	});
+});

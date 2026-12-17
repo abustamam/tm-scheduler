@@ -57,6 +57,7 @@ import {
 import { MeetingLink } from "./meeting-link";
 import { MemberRolePicker } from "./member-role-picker";
 import { pickedIdentity } from "./sign-in-identity";
+import { SignInPrompt } from "./sign-in-prompt";
 
 /*
  * Sticky row-label cell colours (#1302). The table is border-separate with a 4px
@@ -82,12 +83,13 @@ const VIEWS: { value: Orientation; label: string }[] = [
 	{ value: "members", label: "Members × Meetings" },
 ];
 
-/** A completed or past meeting takes no new claim and no role-picker edit (#1107). */
-// sign-in-fallback: a hover tooltip on the "Not going" chip. A tooltip cannot
-// hold the one-tap control, and the chip is deliberately not a button for a
-// name-picked viewer (#762), so this site keeps its text (#1863).
+// The chip is deliberately not a button for a name-picked viewer (#762) and a
+// tooltip cannot hold the one-tap control, so the chip keeps its text and one
+// `SignInPrompt` above the table carries the control (#1863).
+// sign-in-fallback: the chip's tooltip, and that prompt's lead.
 const CHIP_SIGN_IN_TITLE = "Sign in to say you can make it after all";
 
+/** A completed or past meeting takes no new claim and no role-picker edit (#1107). */
 function isLocked(m: { isCompleted: boolean; isPast: boolean }): boolean {
 	return m.isCompleted || m.isPast;
 }
@@ -175,6 +177,15 @@ export function SeasonGrid({
 	// A refused write opens the one-tap sheet for a picked member (#1863); with
 	// no pick, `/signin` as before.
 	const signInIdentity = pickedIdentity(clubId, currentMemberId);
+	// A visible "Not going" chip that is not a control (see `chipIsControl` in
+	// the header): only then is there a dead end for the prompt to stand in for.
+	const hasStaticDeclinedChip =
+		!!currentMemberId &&
+		!!clubId &&
+		!provenIdentity &&
+		data.meetings.some(
+			(m) => !isLocked(m) && meetingStatus.get(m.id)?.declined,
+		);
 	const labelHead = orientation === "roles" ? "Role" : "Member";
 	const anchorRef = useRef<HTMLTableCellElement>(null);
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -702,6 +713,20 @@ export function SeasonGrid({
 					</div>
 				) : null}
 			</div>
+
+			{/* One one-tap control for the "Not going" chips that are not buttons
+			    (#1863): a name-picked viewer cannot take a decline back, and a
+			    tooltip cannot hold a control. Outside the scroller, so it is never
+			    scrolled away; nothing renders when there is no such chip. */}
+			{hasStaticDeclinedChip ? (
+				<SignInPrompt
+					clubId={signInIdentity?.clubId}
+					memberId={signInIdentity?.memberId}
+					returnTo={data.clubSlug ? `/club/${data.clubSlug}` : "/"}
+					lead={CHIP_SIGN_IN_TITLE}
+					fallback={() => null}
+				/>
+			) : null}
 
 			{/* Border on the wrapper, scroll + fade on the inner div (#542, F-006):
 			    `scroll-fade-r` masks the scroll container's right edge as a "more
