@@ -53,12 +53,12 @@ import { resolveAgendaRows } from "#/lib/agenda-runsheet";
 import { formatMeetingDate } from "#/lib/format";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { findTimerSlot, findTmodSlot } from "#/lib/meeting-roles";
 import { useEffectiveMember } from "#/lib/member-identity";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { personalMeetingHref } from "#/lib/role-duties";
 import { getMeetingByKey, getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/me_/timer",
@@ -91,7 +91,7 @@ export const Route = createFileRoute(
 			og: loaderData?.og,
 			noun: "timer page",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/me/timer`,
-			documentTitle: "Time the meeting",
+			title: "Time the meeting",
 		}),
 	}),
 });

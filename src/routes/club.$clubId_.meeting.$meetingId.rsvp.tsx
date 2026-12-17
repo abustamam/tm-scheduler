@@ -43,6 +43,7 @@ import { utcToZonedWallTime } from "#/lib/datetime";
 import { rsvpPageUrl } from "#/lib/lineup-blast";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { isMeetingOver } from "#/lib/meeting-lifecycle";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { type StoredMember, useCurrentMember } from "#/lib/member-identity";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
@@ -51,7 +52,6 @@ import { NOINDEX } from "#/lib/share-meta";
 import { setPlannedAttendance } from "#/server/attendance-plan";
 import type { submitGuestRsvp } from "#/server/guest-rsvp";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 import {
 	getPublicPersonalMeetingView,
 	type PersonalMeetingView,
@@ -113,7 +113,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 				og: loaderData?.og,
 				noun: "RSVP",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/rsvp`,
-				documentTitle: `Are you coming? — ${club}`,
+				title: `Are you coming? — ${club}`,
 				robots: [NOINDEX],
 			}),
 		};

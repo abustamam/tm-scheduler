@@ -22,6 +22,7 @@ import {
 	meetingGuestBookPhase,
 } from "#/lib/guest-book-window";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { promoDate, promoTime } from "#/lib/promo-template";
 import { NOINDEX } from "#/lib/share-meta";
@@ -29,7 +30,6 @@ import {
 	getMeetingGuestBook,
 	submitMeetingGuestBook,
 } from "#/server/guest-pipeline";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 // The per-meeting guest book (#1690): the link an officer pastes into the call
 // chat so an ONLINE guest adds themselves to THIS meeting's guest list. PUBLIC
@@ -69,7 +69,7 @@ export const Route = createFileRoute(
 				og: loaderData?.og,
 				noun: "guest book",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/guest-book`,
-				documentTitle: `Sign in — ${club}`,
+				title: `Sign in — ${club}`,
 				robots: [NOINDEX],
 			}),
 		};

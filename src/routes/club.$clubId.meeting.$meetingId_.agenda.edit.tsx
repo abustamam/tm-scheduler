@@ -31,6 +31,7 @@ import { AgendaEditor } from "#/components/agenda/agenda-editor";
 import { BackLink } from "#/components/back-link";
 import { MeetingNotFound } from "#/components/meeting-not-found";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	addAgendaRoleFn,
@@ -43,7 +44,6 @@ import {
 	updateAgendaRowFn,
 } from "#/server/meeting-agenda-edit";
 import { resolveMeetingKeyForUser } from "#/server/meeting-key";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/agenda/edit",
@@ -120,7 +120,7 @@ export const Route = createFileRoute(
 			og: loaderData?.og,
 			noun: "agenda editor",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/agenda/edit`,
-			documentTitle: loaderData
+			title: loaderData
 				? `Edit agenda — ${loaderData.templateName}`
 				: "Edit agenda",
 		}),

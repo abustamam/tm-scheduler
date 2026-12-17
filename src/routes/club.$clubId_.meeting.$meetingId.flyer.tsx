@@ -36,13 +36,13 @@ import { PublicFooter } from "#/components/public-footer";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	buildFlyerContent,
 	projectFlyerMeeting,
 	promoValues,
 } from "#/lib/promo-template";
-import { loadMeetingOgShare } from "#/server/og-card";
 import { getPublicFlyer } from "#/server/promo";
 
 type FlyerLayout = "letter" | "square";
@@ -96,7 +96,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/flyer")(
 				og: loaderData?.og,
 				noun: "flyer",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/flyer`,
-				documentTitle: loaderData
+				title: loaderData
 					? `${loaderData.club.slug}-flyer-${loaderData.meeting.urlKey}`
 					: "Flyer — GavelUp",
 				robots: [{ name: "robots", content: "noindex, nofollow" }],

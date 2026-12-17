@@ -19,13 +19,13 @@ import {
 } from "#/lib/feedback-window";
 import { formatMeetingDate } from "#/lib/format";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	GENERAL_FEEDBACK_LABEL,
 	TABLE_TOPICS_SPEAKER_LABEL,
 } from "#/lib/role-feedback-input";
 import { NOINDEX } from "#/lib/share-meta";
-import { loadMeetingOgShare } from "#/server/og-card";
 import {
 	type FeedbackRoleChoice,
 	type FeedbackTargetsPublic,
@@ -96,7 +96,7 @@ export const Route = createFileRoute(
 				og: loaderData?.og,
 				noun: "feedback page",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/feedback`,
-				documentTitle: `Meeting feedback — ${club}`,
+				title: `Meeting feedback — ${club}`,
 				robots: [NOINDEX],
 			}),
 		};

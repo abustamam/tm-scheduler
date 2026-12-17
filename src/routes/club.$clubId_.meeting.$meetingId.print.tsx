@@ -55,12 +55,12 @@ import { APP_LOCALE } from "#/lib/format";
 import { inRoomMeetingPayload } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { meetingHubUrlFor } from "#/lib/meeting-hub";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { AGENDA_COPIES } from "#/lib/meeting-packet";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { meetingPdfBasename } from "#/lib/pdf-filename";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 // One-page layouts lead: we prefer single-page agendas, and both one-pagers now
 // carry color-coded timing. The two-page Timing/Spacious layouts stay available.
@@ -190,7 +190,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/print")(
 				og: loaderData?.og,
 				noun: "printable agenda",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/print`,
-				documentTitle: loaderData
+				title: loaderData
 					? meetingPdfBasename(
 							loaderData.clubName,
 							loaderData.meeting.scheduledAt,

@@ -159,6 +159,14 @@ const WIRINGS: Wiring[] = [
 		leaks: "a meeting's theme, time, location and Word of the Day",
 	},
 	{
+		file: "server/og-card.ts",
+		fn: "getMeetingShareInfo",
+		mustCall: "loadPublicMeetingCardInput",
+		// Same input as `getMeetingOgVersion` above, so the same gate; it returns
+		// the date, timezone, theme and cancelled flag that card is drawn from.
+		leaks: "a meeting's date, timezone, theme and whether it is cancelled",
+	},
+	{
 		file: "server/meetings.ts",
 		fn: "getTmodPanelData",
 		mustCall: "loadTmodPanelData",

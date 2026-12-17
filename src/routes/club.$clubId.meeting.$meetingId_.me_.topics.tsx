@@ -38,10 +38,10 @@ import { MeetingNotFound } from "#/components/meeting-not-found";
 import { Button } from "#/components/ui/button";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { useEffectiveMember } from "#/lib/member-identity";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { getMeetingByKey, getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/me_/topics",
@@ -79,7 +79,7 @@ export const Route = createFileRoute(
 			og: loaderData?.og,
 			noun: "Table Topics page",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/me/topics`,
-			documentTitle: "Set your Table Topics",
+			title: "Set your Table Topics",
 		}),
 	}),
 });

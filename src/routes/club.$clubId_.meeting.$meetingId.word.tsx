@@ -45,12 +45,12 @@ import { resolveClubOrRedirect } from "#/lib/club-route";
 import { APP_LOCALE } from "#/lib/format";
 import { inRoomMeetingPayload } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { meetingPdfBasename } from "#/lib/pdf-filename";
 import { hasWordOfTheDay } from "#/lib/word-poster";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 	loader: async ({ params, location }) => {
@@ -100,7 +100,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 			og: loaderData?.og,
 			noun: "Word of the Day",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/word`,
-			documentTitle: loaderData
+			title: loaderData
 				? meetingPdfBasename(
 						loaderData.clubName,
 						loaderData.meeting.scheduledAt,

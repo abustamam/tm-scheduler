@@ -107,8 +107,8 @@ export interface MeetingPageShareInput {
 	noun: string;
 	/** The page's path, for `og:url`. */
 	path: string;
-	/** Keep a deliberate `<title>` (a PDF filename, a tab title). */
-	documentTitle?: string;
+	/** The page's `<title>` (a tab title, a PDF filename); every route states it. */
+	title: string;
 	/** Robots tags the route already carries. */
 	robots?: MetaTag[];
 }
@@ -148,7 +148,5 @@ export function meetingPageShare(i: MeetingPageShareInput): MetaTag[] {
 		),
 		extra: [...OG_IMAGE_SIZE_META, ...(i.robots ?? [])],
 	});
-	return i.documentTitle
-		? meta.map((t) => ("title" in t ? { title: i.documentTitle as string } : t))
-		: meta;
+	return meta.map((t) => ("title" in t ? { title: i.title } : t));
 }

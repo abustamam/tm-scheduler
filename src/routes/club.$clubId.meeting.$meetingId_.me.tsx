@@ -92,10 +92,10 @@ import {
 import { MeetingNotFound } from "#/components/meeting-not-found";
 import { Button } from "#/components/ui/button";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { resolveAsSeed, useCurrentMember } from "#/lib/member-identity";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 import { getPublicPersonalMeetingView } from "#/server/personal-meeting";
 import { getPublicClubRoles } from "#/server/role-definitions";
 
@@ -148,7 +148,7 @@ export const Route = createFileRoute("/club/$clubId/meeting/$meetingId_/me")({
 			og: loaderData?.og,
 			noun: "meeting page",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/me`,
-			documentTitle: "Your meeting",
+			title: "Your meeting",
 		}),
 	}),
 });

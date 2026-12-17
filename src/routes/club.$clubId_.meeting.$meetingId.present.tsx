@@ -18,11 +18,11 @@ import {
 } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { meetingFeedbackUrlFor } from "#/lib/meeting-hub";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { signupUrlFor } from "#/lib/next-meeting-summary";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId_/meeting/$meetingId/present",
@@ -76,7 +76,7 @@ export const Route = createFileRoute(
 			og: loaderData?.og,
 			noun: "slides",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/present`,
-			documentTitle: `Present · ${loaderData?.clubName ?? "GavelUp"}`,
+			title: `Present · ${loaderData?.clubName ?? "GavelUp"}`,
 			robots: [{ name: "robots", content: "noindex, nofollow" }],
 		}),
 	}),

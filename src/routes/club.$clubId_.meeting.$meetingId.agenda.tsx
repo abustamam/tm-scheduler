@@ -20,10 +20,10 @@ import { resolveClubOrRedirect } from "#/lib/club-route";
 import { APP_LOCALE } from "#/lib/format";
 import { inRoomMeetingPayload } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 import { getPublicClubRoles } from "#/server/role-definitions";
 
 export const Route = createFileRoute(
@@ -87,7 +87,7 @@ export const Route = createFileRoute(
 				og: loaderData?.og,
 				noun: "agenda",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/agenda`,
-				documentTitle: loaderData
+				title: loaderData
 					? `${loaderData.clubName} agenda · ${date}`
 					: "Agenda — GavelUp",
 				robots: [{ name: "robots", content: "noindex, nofollow" }],

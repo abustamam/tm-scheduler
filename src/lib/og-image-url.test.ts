@@ -49,7 +49,9 @@ describe("meetingPageShare", () => {
 			og: { clubUuid: U, page: "agenda", info: null },
 			noun: "agenda",
 			path: "/club/acme/meeting/k/agenda",
+			title: "Agenda — Acme",
 		});
+		expect(m.find((t) => "title" in t)).toEqual({ title: "Agenda — Acme" });
 		expect(m.find((t) => t.property === "og:title")?.content).toBe(
 			"Acme agenda",
 		);
@@ -67,6 +69,7 @@ describe("meetingPageShare", () => {
 			og: undefined,
 			noun: "flyer",
 			path: "/p",
+			title: "Flyer",
 		});
 		expect(m.find((t) => t.property === "og:image")?.content).toBe(
 			"https://gavelup.app/og/default.png",

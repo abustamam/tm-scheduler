@@ -1,15 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import type {
-	MeetingOgShare,
-	MeetingShareInfo,
-	OgPageKey,
-} from "#/lib/og-image-url";
-import {
-	loadPublicClubCardInput,
-	loadPublicMeetingCardInput,
-	ogCardVersion,
-} from "#/server/og-card-logic";
+import type { MeetingShareInfo } from "#/lib/og-image-url";
+
+// The logic is imported inside each handler, not at the top: it pulls `#/db`
+// and the PNG renderer in, so every test or client harness that only IMPORTS
+// this module for the server fn would otherwise need a database URL and the
+// native resvg binary (same reason as `picked-member-sign-in.ts`).
 
 /**
  * The `?v=` a page puts on its `og:image` URL (#1411): the hash of the same
@@ -19,6 +15,9 @@ import {
 export const getClubOgVersion = createServerFn({ method: "GET" })
 	.validator((d: unknown) => z.object({ clubId: z.string().uuid() }).parse(d))
 	.handler(async ({ data }) => {
+		const { loadPublicClubCardInput, ogCardVersion } = await import(
+			"./og-card-logic"
+		);
 		const input = await loadPublicClubCardInput(data.clubId);
 		return input ? ogCardVersion(input) : null;
 	});
@@ -32,6 +31,9 @@ const meetingOgInput = z.object({
 export const getMeetingOgVersion = createServerFn({ method: "GET" })
 	.validator((d: unknown) => meetingOgInput.parse(d))
 	.handler(async ({ data }) => {
+		const { loadPublicMeetingCardInput, ogCardVersion } = await import(
+			"./og-card-logic"
+		);
 		const input = await loadPublicMeetingCardInput(
 			data.clubId,
 			data.key,
@@ -49,6 +51,9 @@ export const getMeetingOgVersion = createServerFn({ method: "GET" })
 export const getMeetingShareInfo = createServerFn({ method: "GET" })
 	.validator((d: unknown) => meetingOgInput.parse(d))
 	.handler(async ({ data }): Promise<MeetingShareInfo | null> => {
+		const { loadPublicMeetingCardInput, ogCardVersion } = await import(
+			"./og-card-logic"
+		);
 		const input = await loadPublicMeetingCardInput(
 			data.clubId,
 			data.key,
@@ -64,20 +69,3 @@ export const getMeetingShareInfo = createServerFn({ method: "GET" })
 				}
 			: null;
 	});
-
-/**
- * A sub-page loader's one call (#1889): the share facts for `page`, with the
- * page key kept beside them so `head` reads the SAME value for `?page=`. A
- * failed lookup gives `info: null` (no date, no `?v=`), never a failed page.
- */
-export function loadMeetingOgShare(i: {
-	clubUuid: string;
-	key: string;
-	page: OgPageKey | null;
-}): Promise<MeetingOgShare> {
-	return getMeetingShareInfo({
-		data: { clubId: i.clubUuid, key: i.key, page: i.page ?? undefined },
-	})
-		.catch(() => null)
-		.then((info) => ({ clubUuid: i.clubUuid, page: i.page, info }));
-}

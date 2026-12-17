@@ -30,6 +30,7 @@ import { buildTimeline } from "#/lib/agenda-timing";
 import { formatMeetingDate } from "#/lib/format";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { personalMeetingHref } from "#/lib/role-duties";
 import {
@@ -37,7 +38,6 @@ import {
 	scriptSignInRedirect,
 } from "#/lib/toastmaster-script";
 import { getMeetingByKey, getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/me_/script",
@@ -70,7 +70,7 @@ export const Route = createFileRoute(
 			og: loaderData?.og,
 			noun: "Toastmaster's script",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/me/script`,
-			documentTitle: "Toastmaster's script",
+			title: "Toastmaster's script",
 		}),
 	}),
 });

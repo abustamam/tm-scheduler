@@ -16,12 +16,13 @@ import { PublicFooter } from "#/components/public-footer";
 import { Button } from "#/components/ui/button";
 import { authClient } from "#/lib/auth-client";
 import { resolveClubOrRedirect } from "#/lib/club-route";
+import { ballotUrlFor } from "#/lib/digital-voting";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { readStoredMember } from "#/lib/member-identity";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { NOINDEX } from "#/lib/share-meta";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { loadMeetingOgShare } from "#/server/og-card";
 
 // Escapes the `/club/$clubId` shell (trailing `_`) so it never hits the
 // pick-your-name member gate and never loads the shell's payload — this is the
@@ -89,8 +90,14 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 				meetingKey: params.meetingId,
 				og: loaderData?.og,
 				noun: "ballot",
-				path: `/club/${params.clubId}/meeting/${params.meetingId}/vote`,
-				documentTitle: `Vote — ${club}`,
+				// The vote page's own URL, from the one seam that builds a ballot path.
+				path:
+					ballotUrlFor(
+						true,
+						{ clubKey: params.clubId, meetingKey: params.meetingId },
+						"",
+					) ?? "",
+				title: `Vote — ${club}`,
 				robots: [NOINDEX],
 			}),
 		};
