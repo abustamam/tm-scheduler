@@ -55,6 +55,16 @@ export interface ClubCardView {
 
 export const SIGN_UP_LINE = "Sign up for meeting roles";
 
+/**
+ * The meeting card's line budget (#1889). The column is 550px tall inside its
+ * padding: with the chip (47px), a theme of N 67px lines, the date (52px), a
+ * 2-line venue (82px) and a 1-line Word of the Day (48px), N = 4 uses 511px and
+ * N = 5 uses 578px. So the theme gets 5 lines, which is what fits with no chip
+ * (531px), and 4 with the chip.
+ */
+const THEME_LINES = 4;
+const THEME_LINES_WITH_CHIP = 3;
+
 const FRAME = {
 	display: "flex",
 	width: OG_WIDTH,
@@ -124,7 +134,11 @@ function Line({
 	return (
 		<div
 			style={{
-				display: "flex",
+				// `block`, not `flex`: satori applies `lineClamp` (the ellipsis) only
+				// to a block, and ignored it on the flex box this was, so a long
+				// theme or venue ran off the card (#1889).
+				display: "block",
+				wordBreak: "break-word",
 				fontFamily: serif ? SERIF : SANS,
 				fontWeight: weight,
 				fontSize: size,
@@ -185,7 +199,7 @@ export function MeetingCard({ view }: { view: MeetingCardView }) {
 						<Line
 							text={view.theme}
 							size={56}
-							clamp={3}
+							clamp={view.pageLabel ? THEME_LINES_WITH_CHIP : THEME_LINES}
 							weight={600}
 							serif
 							color={INK}
@@ -208,7 +222,7 @@ export function MeetingCard({ view }: { view: MeetingCardView }) {
 						color={INK}
 					/>
 				)}
-				{view.where ? <Line text={view.where} size={28} clamp={1} /> : null}
+				{view.where ? <Line text={view.where} size={28} clamp={2} /> : null}
 				{view.word ? (
 					<Line text={`Word of the Day: ${view.word}`} size={28} clamp={1} />
 				) : null}
