@@ -37,6 +37,11 @@ import type { AttendanceStatus } from "#/server/minutes-logic";
  * dead control for a dead import. The refusal path still carries a real
  * one-tap link wherever a write is actually attempted (`showWriteError`).
  *
+ * Since #1863 that line is the one-tap control instead, for a picked member
+ * when the page passes `clubId` and `meetingPath`. A cancelled meeting keeps
+ * the plain sentence: its answer stays read-only after sign-in, so a send
+ * would promise something signing in cannot give.
+ *
  * ADR-0026 decided this directly rather than inheriting it: "a same-device undo
  * for a mis-tapped answer" was considered and declined, because the device is
  * not the person.
@@ -54,6 +59,7 @@ export function MeetingPersonalStrip({
 	primary,
 	clubId,
 	meetingPath,
+	cancelled,
 }: {
 	source: "anon" | "session";
 	member: StoredMember | null;
@@ -78,6 +84,9 @@ export function MeetingPersonalStrip({
 	 *  sentence, as before. */
 	clubId?: string;
 	meetingPath?: string;
+	/** A cancelled meeting's answer is read-only even once signed in, so the
+	 *  line stays a sentence. The route's wiring guard pins that it passes it. */
+	cancelled?: boolean;
 }) {
 	// Identity IS the member object — a separate boolean was two flags that
 	// had to agree, with no caller able to make them diverge.
@@ -139,7 +148,7 @@ export function MeetingPersonalStrip({
 							: "You can't make this one."}
 					</p>
 					<SignInPrompt
-						clubId={clubId}
+						clubId={cancelled ? undefined : clubId}
 						memberId={member?.id}
 						returnTo={meetingPath ?? "/"}
 						lead="Sign in to change your answer."

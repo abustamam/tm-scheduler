@@ -151,7 +151,9 @@ function ClubHome() {
 
 	return (
 		<div className={CLUB_HOME_WRAPPER_CLASS}>
-			{signInIdentity ? <SignInSheetHost /> : null}
+			{/* Always mounted: a member can be picked during a claim click, before
+			    this page holds an identity. Renders nothing until opened. */}
+			<SignInSheetHost />
 			{/* Header — the club name is the H1 (#542, F-005). */}
 			<ClubHomeHeader clubName={clubName} memberName={member?.name ?? null} />
 			{source === "anon" ? (

@@ -13,6 +13,20 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// The one-tap control (#1863) reads the session store, which schedules a
+// cleanup 1000ms after unmount: after jsdom teardown it throws an unhandled
+// "window is not defined" and reds the run. Mocked at the module edge, signed
+// out and `ineligible`, so the control renders nothing here.
+vi.mock("#/lib/auth-client", () => ({
+	authClient: {
+		useSession: vi.fn(() => ({ data: null, isPending: false })),
+	},
+}));
+vi.mock("#/server/picked-member-sign-in", () => ({
+	getPickedMemberSignInTarget: vi.fn(async () => ({ kind: "ineligible" })),
+	sendPickedMemberSignIn: vi.fn(),
+}));
+
 vi.mock("#/server/availability", () => ({
 	markUnavailableReleasing: vi.fn(),
 }));

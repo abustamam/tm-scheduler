@@ -365,19 +365,22 @@ export function useMeetingCover(args: {
 	async function takeCoveredRole() {
 		const slot = coverView.slot;
 		if (!slot) return;
+		// The pick may be made during this click, after the render that built
+		// `signInIdentity`: a refusal then names the member the click resolved.
+		let refusedAs = signInIdentity;
 		await takeCoveredSlot({
 			// The same self-serve claim the agenda uses: a signed-out visitor
 			// picks their name first (PickNameForm), a signed-in member does not.
 			claim: async () => {
 				const me = await requireIdentity();
 				if (!me) return false;
+				refusedAs = pickedIdentity(clubUuid, me.id);
 				await claimAs(me, slot);
 				return true;
 			},
 			onTaken: () => toast.success(`You're on as ${coverView.roleLabel}.`),
 			refresh: () => router.invalidate(),
-			onError: (err) =>
-				showWriteError(err, "Something went wrong.", signInIdentity),
+			onError: (err) => showWriteError(err, "Something went wrong.", refusedAs),
 			setBusy: setCoverTakeBusy,
 		});
 	}

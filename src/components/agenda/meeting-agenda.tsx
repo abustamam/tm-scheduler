@@ -1,5 +1,5 @@
 import { Loader2, Trash2 } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SuggestFillsDialog } from "#/components/agenda/suggest-fills-dialog";
 import { AssignSlotSheet } from "#/components/club/assign-slot-sheet";
@@ -285,6 +285,11 @@ export function MeetingAgenda({
 	const { currentMemberId } = viewer;
 	// A name-picked viewer's refused write opens the one-tap sheet (#1863).
 	const signInIdentity = pickedIdentity(meeting.clubId, currentMemberId);
+	// `run` below outlives the render that created it: a pick made during the
+	// click (`requireIdentity`) re-renders the page before the server answers,
+	// and a refusal must name that member, not the one at click time.
+	const signInIdentityRef = useRef(signInIdentity);
+	signInIdentityRef.current = signInIdentity;
 	// Claiming an open slot requires the capability AND either an identity or a
 	// `requireIdentity` resolver to collect one at click time — a `lockedViewer`
 	// sets `canClaim` false so a locked/past meeting is read-only. Without a
@@ -426,7 +431,7 @@ export function MeetingAgenda({
 			await fn();
 			await actions.onMutated();
 		} catch (err) {
-			showWriteError(err, "Something went wrong.", signInIdentity);
+			showWriteError(err, "Something went wrong.", signInIdentityRef.current);
 		} finally {
 			setBusySlotId(null);
 		}
@@ -563,7 +568,10 @@ export function MeetingAgenda({
 
 	return (
 		<>
-			{signInIdentity ? <SignInSheetHost /> : null}
+			{/* Always mounted: the pick can be made during the click, so the host
+			    must exist before an identity does. It renders nothing until the
+			    toast's "Sign in" opens it. */}
+			<SignInSheetHost />
 			{viewer.canManage ? (
 				<section className="rounded-xl border bg-card p-4">
 					<div className="flex flex-wrap items-center justify-between gap-3">

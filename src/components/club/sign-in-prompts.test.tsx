@@ -7,6 +7,7 @@
 import {
 	act,
 	cleanup,
+	fireEvent,
 	render,
 	renderHook,
 	screen,
@@ -45,8 +46,12 @@ import { useConfirmOwnRole } from "#/components/club/use-confirm-own-role";
 import { authClient } from "#/lib/auth-client";
 import { assignLocation } from "#/lib/browser-location";
 import { SIGN_IN_REQUIRED_MESSAGE } from "#/lib/write-proof";
-import { getPickedMemberSignInTarget } from "#/server/picked-member-sign-in";
+import {
+	getPickedMemberSignInTarget,
+	sendPickedMemberSignIn,
+} from "#/server/picked-member-sign-in";
 import { confirmSlot } from "#/server/slots";
+import { returnPathFrom } from "./sign-in-identity";
 
 const useSession = vi.mocked(authClient.useSession);
 const getTarget = vi.mocked(getPickedMemberSignInTarget);
@@ -83,6 +88,19 @@ afterEach(() => {
 const PICKED = { clubId: "club-1", memberId: "member-1" };
 const SENTENCE = "Sign in to change your answer.";
 
+describe("returnPathFrom", () => {
+	it("keeps the query but drops the keys that name a person or carry a credential", () => {
+		expect(returnPathFrom("/club/c", "?view=members&count=4")).toBe(
+			"/club/c?view=members&count=4",
+		);
+		expect(returnPathFrom("/club/c", "?as=m1&token=x&t=y&view=roles")).toBe(
+			"/club/c?view=roles",
+		);
+		expect(returnPathFrom("/club/c", "?as=m1")).toBe("/club/c");
+		expect(returnPathFrom("/club/c", "")).toBe("/club/c");
+	});
+});
+
 describe("SignInPrompt", () => {
 	// protects=a picked, signed-out member sees the site's own sentence as the
 	//   lead above the one-tap button, and not the fallback beside it.
@@ -102,6 +120,40 @@ describe("SignInPrompt", () => {
 		expect(await screen.findByRole("button", { name: BUTTON })).toBeTruthy();
 		expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
 		expect(screen.queryByTestId("fallback")).toBeNull();
+	});
+
+	// protects=the parent's `space-y-*` margin lands on the prompt: its host is a
+	//   real box while the control is there (a `contents` element has no margin
+	//   box), and box-less while empty so a viewer without the control sees the
+	//   layout they always did.
+	// fails_when=the host is `contents` while the button shows, or a box while
+	//   nothing shows.
+	// no_claim=measured pixels (jsdom does no layout; the page check reads them).
+	it("its host is a box with the button and `contents` without", async () => {
+		const { container } = render(
+			<SignInPrompt
+				{...PICKED}
+				returnTo="/club/c"
+				lead={SENTENCE}
+				fallback={(t) => <p>{t}</p>}
+			/>,
+		);
+		await screen.findByRole("button", { name: BUTTON });
+		expect(container.firstElementChild?.className ?? "").not.toContain(
+			"contents",
+		);
+		cleanup();
+		getTarget.mockResolvedValue({ kind: "ineligible" });
+		const empty = render(
+			<SignInPrompt
+				{...PICKED}
+				returnTo="/club/c"
+				lead={SENTENCE}
+				fallback={(t) => <p>{t}</p>}
+			/>,
+		);
+		await waitFor(() => expect(empty.queryByText(SENTENCE)).toBeTruthy());
+		expect(empty.container.firstElementChild?.className).toContain("contents");
 	});
 
 	// protects=a guest, no-pick visitor sees exactly today's text.
@@ -146,8 +198,9 @@ describe("SignInPrompt", () => {
 });
 
 describe("meeting-personal-strip site", () => {
-	const strip = (clubId: string | undefined) => (
+	const strip = (clubId: string | undefined, cancelled?: boolean) => (
 		<MeetingPersonalStrip
+			cancelled={cancelled}
 			source="anon"
 			member={{ id: "member-1", name: "Nina" }}
 			promptIdentity={vi.fn()}
@@ -181,6 +234,50 @@ describe("meeting-personal-strip site", () => {
 	});
 });
 
+describe("meeting-personal-strip site: when the sentence stays a sentence (#1863)", () => {
+	const strip = (cancelled?: boolean) => (
+		<MeetingPersonalStrip
+			source="anon"
+			member={{ id: "member-1", name: "Nina" }}
+			promptIdentity={vi.fn()}
+			over={false}
+			myStatus="coming"
+			availBusy={false}
+			canToggleAvailability
+			onSetStatus={vi.fn()}
+			primary={false}
+			clubId="club-1"
+			meetingPath="/club/c/meeting/m"
+			cancelled={cancelled}
+		/>
+	);
+
+	// protects=a cancelled meeting's answer is read-only even after sign-in, so
+	//   the strip offers no send for it, picked member or not.
+	// fails_when=a button appears on a cancelled meeting, or the server is asked
+	//   who to mail for it.
+	// no_claim=that the route passes `cancelled` (sign-in-wiring.guard.test.ts).
+	it("cancelled: the plain sentence, no button, no lookup", async () => {
+		await mount(strip(true));
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.getByText(SENTENCE).tagName).toBe("P");
+		expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+		expect(getTarget).not.toHaveBeenCalled();
+	});
+
+	// protects=the negative half with a club id present: an ineligible member
+	//   keeps today's sentence.
+	// fails_when=the sentence disappears when the control renders nothing.
+	// no_claim=none beyond protects.
+	it("a picked but ineligible member keeps the sentence", async () => {
+		getTarget.mockResolvedValue({ kind: "ineligible" });
+		await mount(strip(false));
+		await waitFor(() => expect(getTarget).toHaveBeenCalled());
+		await waitFor(() => expect(screen.getByText(SENTENCE).tagName).toBe("P"));
+		expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
+	});
+});
+
 describe("assign-slot-sheet site", () => {
 	const held = {
 		id: "slot-held",
@@ -203,6 +300,29 @@ describe("assign-slot-sheet site", () => {
 		/>
 	);
 	const LEAD = "Someone already holds this role. Sign in to reassign it.";
+
+	// protects=the held-slot prompt returns to this page with its query, without
+	//   `?as=`, and `currentPath()` is no longer read in render.
+	// fails_when=returnTo is `/` after mount, keeps `as`, or drops `view`.
+	// no_claim=the SSR value (`/`) is the first render's only; not asserted.
+	it("returns to the current path and query, minus ?as=", async () => {
+		window.history.replaceState({}, "", "/club/c?as=secret&view=members");
+		vi.mocked(sendPickedMemberSignIn).mockResolvedValue({
+			kind: "sent",
+			masked: "a•••@example.com",
+		});
+		await mount(sheet(PICKED));
+		fireEvent.click(await screen.findByRole("button", { name: BUTTON }));
+		await waitFor(() => expect(sendPickedMemberSignIn).toHaveBeenCalled());
+		expect(
+			(
+				vi.mocked(sendPickedMemberSignIn).mock.calls[0][0] as {
+					data: { returnTo: string };
+				}
+			).data.returnTo,
+		).toBe("/club/c?view=members");
+		window.history.replaceState({}, "", "/");
+	});
 
 	// protects=a picked member on a held slot gets the button, not a dead end.
 	// fails_when=the sentence renders with no control for a picked member.

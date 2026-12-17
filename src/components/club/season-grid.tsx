@@ -355,12 +355,16 @@ export function SeasonGrid({
 		if (claimingRef.current.has(slotId)) return;
 		claimingRef.current.add(slotId);
 		let entry: PendingWrite | null = null;
+		// The member may be picked DURING this click, after the render that built
+		// `signInIdentity`: a refusal then must name the one the click resolved.
+		let refusedAs = signInIdentity;
 		try {
 			let memberId = currentMemberId;
 			if (!memberId && requireIdentity) {
 				const me = await requireIdentity();
 				if (!me) return; // dismissed — nothing was set
 				memberId = me.id;
+				refusedAs = pickedIdentity(clubId, me.id);
 			}
 			if (!memberId) return;
 			entry = { kind: "claim", name: memberNameById.get(memberId) ?? null };
@@ -395,7 +399,7 @@ export function SeasonGrid({
 			if (!afterRelease) noteClaim();
 			await refetchQuietly("claim");
 		} catch (err) {
-			showWriteError(err, "Couldn't claim role.", signInIdentity);
+			showWriteError(err, "Couldn't claim role.", refusedAs);
 		} finally {
 			claimingRef.current.delete(slotId);
 			if (entry) endPending(slotId, entry);
@@ -722,7 +726,11 @@ export function SeasonGrid({
 				<SignInPrompt
 					clubId={signInIdentity?.clubId}
 					memberId={signInIdentity?.memberId}
-					returnTo={data.clubSlug ? `/club/${data.clubSlug}` : "/"}
+					returnTo={
+						data.clubSlug
+							? `/club/${data.clubSlug}?view=${orientation}&count=${count}`
+							: "/"
+					}
 					lead={CHIP_SIGN_IN_TITLE}
 					fallback={() => null}
 				/>

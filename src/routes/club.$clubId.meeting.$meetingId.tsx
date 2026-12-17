@@ -1301,6 +1301,7 @@ function MeetingView() {
 				<MeetingPersonalStrip
 					clubId={clubUuid}
 					meetingPath={`/club/${clubId}/meeting/${urlKey}`}
+					cancelled={cancelled}
 					source={source}
 					member={member}
 					promptIdentity={promptIdentity}

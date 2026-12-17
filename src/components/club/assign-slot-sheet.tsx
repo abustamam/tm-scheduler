@@ -22,7 +22,6 @@ import {
 	SheetTitle,
 } from "#/components/ui/sheet";
 import {
-	currentPath,
 	type SignInIdentity,
 	showWriteError,
 } from "#/components/write-error-toast";
@@ -40,6 +39,7 @@ import {
 	assignRoleViaQueue,
 	type OfflineMinutesHandle,
 } from "./offline-role-writes";
+import { useReturnPath } from "./sign-in-identity";
 import { SignInPrompt } from "./sign-in-prompt";
 
 type AssignPerson = PickerPerson &
@@ -129,6 +129,8 @@ export function AssignSlotSheet({
 	onAssigned: () => void | Promise<void>;
 }) {
 	const [busy, setBusy] = useState(false);
+	// `/` until mounted, then this page without `?as=`: safe in SSR (#1863).
+	const returnPath = useReturnPath();
 	const online = useOnlineStatus();
 	const guestsAvailable =
 		allowGuests &&
@@ -306,7 +308,7 @@ export function AssignSlotSheet({
 						<SignInPrompt
 							clubId={signInIdentity?.clubId}
 							memberId={signInIdentity?.memberId}
-							returnTo={currentPath()}
+							returnTo={returnPath}
 							lead="Someone already holds this role. Sign in to reassign it."
 							fallback={(text) => (
 								<p className="text-sm text-muted-foreground">{text}</p>

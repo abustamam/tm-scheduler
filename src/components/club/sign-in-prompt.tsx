@@ -48,7 +48,10 @@ function Armed({
 
 	return (
 		<>
-			<div ref={host} className="contents">
+			{/* A box while the control is there, so the parent's `space-y-*` margin
+			    lands on it; box-less while empty, so a viewer without the control
+			    sees exactly today's layout. */}
+			<div ref={host} className={rendered ? undefined : "contents"}>
 				<OneTapSignIn
 					variant="inline"
 					clubId={clubId}

@@ -10,7 +10,13 @@ import {
 	createRouter,
 	RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SeasonGridData } from "#/server/season-grid";
 
@@ -38,7 +44,10 @@ vi.mock("sonner", () => ({
 }));
 
 import { authClient } from "#/lib/auth-client";
-import { getPickedMemberSignInTarget } from "#/server/picked-member-sign-in";
+import {
+	getPickedMemberSignInTarget,
+	sendPickedMemberSignIn,
+} from "#/server/picked-member-sign-in";
 import { SeasonGrid } from "./season-grid";
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -93,13 +102,15 @@ async function renderGrid(opts: {
 	data: SeasonGridData;
 	currentMemberId: string | null;
 	source: "anon" | "session";
+	orientation?: "roles" | "members";
+	count?: 4 | 8 | "all";
 }) {
 	const rootRoute = createRootRoute({
 		component: () => (
 			<SeasonGrid
 				data={opts.data}
-				orientation="roles"
-				count="all"
+				orientation={opts.orientation ?? "roles"}
+				count={opts.count ?? "all"}
 				currentMemberId={opts.currentMemberId}
 				currentMemberSource={opts.source}
 				clubId="club-1"
@@ -191,5 +202,60 @@ describe("season grid: the declined chip's one-tap prompt (#1863)", () => {
 		await new Promise((r) => setTimeout(r, 20));
 		expect(screen.queryByRole("button", { name: BUTTON })).toBeNull();
 		expect(screen.queryByText(LEAD)).toBeNull();
+	});
+
+	// protects=the Members x Meetings orientation also gets the one prompt, for a
+	//   picked viewer with a declined meeting.
+	// fails_when=the prompt is wired to the roles orientation only.
+	// no_claim=that the chip is the same element in both orientations.
+	it("orientation=members: one prompt for a picked viewer", async () => {
+		const data = gridData(upcoming(["a", "b"]), ["a", "b"]);
+		data.members = [
+			{ id: "m1", name: "Me Myself" },
+		] as SeasonGridData["members"];
+		data.memberNames = [{ id: "m1", name: "Me Myself" }];
+		await renderGrid({
+			data,
+			currentMemberId: "m1",
+			source: "anon",
+			orientation: "members",
+		});
+		expect(await screen.findAllByRole("button", { name: BUTTON })).toHaveLength(
+			1,
+		);
+	});
+
+	// protects=a sign-in from the grid lands back on the same view: the current
+	//   path with `?view=&count=`, built from props (no `window` in render), and
+	//   never `?as=` or a token.
+	// fails_when=returnTo drops the query, or carries `as` / `token`.
+	// no_claim=the route's own search parsing.
+	it.each([
+		["roles", 8, "/club/demo?view=roles&count=8"],
+		["members", "all", "/club/demo?view=members&count=all"],
+	] as const)("returnTo for %s/%s is %s", async (orientation, count, want) => {
+		vi.mocked(sendPickedMemberSignIn).mockResolvedValue({
+			kind: "sent",
+			masked: "a•••@example.com",
+		});
+		const data = gridData(upcoming(["a"]), ["a"]);
+		data.members = [
+			{ id: "m1", name: "Me Myself" },
+		] as SeasonGridData["members"];
+		data.memberNames = [{ id: "m1", name: "Me Myself" }];
+		await renderGrid({
+			data,
+			currentMemberId: "m1",
+			source: "anon",
+			orientation,
+			count,
+		});
+		fireEvent.click(await screen.findByRole("button", { name: BUTTON }));
+		await waitFor(() => expect(sendPickedMemberSignIn).toHaveBeenCalled());
+		const sent = vi.mocked(sendPickedMemberSignIn).mock.calls[0][0] as {
+			data: { returnTo: string };
+		};
+		expect(sent.data.returnTo).toBe(want);
+		expect(sent.data.returnTo).not.toMatch(/[?&](as|token)=/);
 	});
 });

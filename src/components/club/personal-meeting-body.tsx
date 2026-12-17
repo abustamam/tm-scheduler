@@ -512,10 +512,10 @@ export function PersonalMeetingBody({
 				</div>
 			) : !canAnswer ? (
 				// Answered already, with no session to change it. The ANSWER itself is
-				// above (`AnswerState`); this says what would let them change it, and
-				// it is text rather than a link for the reason the strip gives — a
-				// refusal that is actually attempted still carries a real one-tap
-				// link through `showWriteError`.
+				// above (`AnswerState`); this says what would let them change it. For
+				// a picked member it is the one-tap sign-in button (#1863); for anyone
+				// else, the plain sentence, because an anonymous undo is session-only
+				// (ADR-0026) and there is no sign-in link in a test with no router.
 				<SignInPrompt
 					clubId={signInIdentity?.clubId}
 					memberId={signInIdentity?.memberId}
