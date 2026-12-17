@@ -50,15 +50,17 @@ import { meetingPdfBasename } from "#/lib/pdf-filename";
 import { hasWordOfTheDay } from "#/lib/word-poster";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { getMeetingShareInfo } from "#/server/og-card";
+import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: club.id, key: params.meetingId, page: "word" },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "word",
+		});
 		// An unknown meeting key is a 404, not a 500: `getPublicMeetingByKey`
 		// signals it by throwing, and without this the visitor gets the error
 		// boundary instead of the router's not-found page. Same translation the
@@ -83,7 +85,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 			logoUrl: clubLogoUrl(club.id, logoMeta?.updatedAt),
 			// #1057: a cancelled meeting's poster is marked, on screen and paper.
 			cancelled: data.meeting.status === "cancelled",
-			og: { clubUuid: club.id, info: await ogShare },
+			og: await ogShare,
 		};
 	},
 	component: WordPoster,
@@ -96,7 +98,6 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 			clubName: loaderData?.clubName ?? "Club",
 			meetingKey: params.meetingId,
 			og: loaderData?.og,
-			page: "word",
 			noun: "Word of the Day",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/word`,
 			documentTitle: loaderData

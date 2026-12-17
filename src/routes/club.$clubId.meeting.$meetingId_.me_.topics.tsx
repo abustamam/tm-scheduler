@@ -41,16 +41,18 @@ import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { useEffectiveMember } from "#/lib/member-identity";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { getMeetingByKey, getPublicMeetingByKey } from "#/server/meetings";
-import { getMeetingShareInfo } from "#/server/og-card";
+import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/me_/topics",
 )({
 	loader: async ({ params, context }) => {
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: context.clubUuid, key: params.meetingId },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: context.clubUuid,
+			key: params.meetingId,
+			page: null,
+		});
 		// PII boundary (#37), same fork as the meeting page — KEEP IT VERBATIM.
 		const load = context.shell ? getMeetingByKey : getPublicMeetingByKey;
 		const data = await load({
@@ -61,7 +63,7 @@ export const Route = createFileRoute(
 		});
 		// A meeting id belonging to a DIFFERENT club than the URL segment names.
 		if (data.meeting.clubId !== context.clubUuid) throw notFound();
-		return { ...data, og: { clubUuid: context.clubUuid, info: await ogShare } };
+		return { ...data, og: await ogShare };
 	},
 	// Loose, as the personal page's: a malformed `?as=` falls through to the
 	// identity picker and never throws. Validated server-side in the seed hook.
@@ -75,7 +77,6 @@ export const Route = createFileRoute(
 			clubName: match.context.clubName,
 			meetingKey: params.meetingId,
 			og: loaderData?.og,
-			page: null,
 			noun: "Table Topics page",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/me/topics`,
 			documentTitle: "Set your Table Topics",

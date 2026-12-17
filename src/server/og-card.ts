@@ -1,6 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import type { MeetingShareInfo } from "#/lib/og-image-url";
+import type {
+	MeetingOgShare,
+	MeetingShareInfo,
+	OgPageKey,
+} from "#/lib/og-image-url";
 import {
 	loadPublicClubCardInput,
 	loadPublicMeetingCardInput,
@@ -19,16 +23,14 @@ export const getClubOgVersion = createServerFn({ method: "GET" })
 		return input ? ogCardVersion(input) : null;
 	});
 
+const meetingOgInput = z.object({
+	clubId: z.string().uuid(),
+	key: z.string().min(1),
+	page: z.string().optional(),
+});
+
 export const getMeetingOgVersion = createServerFn({ method: "GET" })
-	.validator((d: unknown) =>
-		z
-			.object({
-				clubId: z.string().uuid(),
-				key: z.string().min(1),
-				page: z.string().optional(),
-			})
-			.parse(d),
-	)
+	.validator((d: unknown) => meetingOgInput.parse(d))
 	.handler(async ({ data }) => {
 		const input = await loadPublicMeetingCardInput(
 			data.clubId,
@@ -45,15 +47,7 @@ export const getMeetingOgVersion = createServerFn({ method: "GET" })
  * unknown or archived club. Callers treat a failure as "no date, no `?v=`".
  */
 export const getMeetingShareInfo = createServerFn({ method: "GET" })
-	.validator((d: unknown) =>
-		z
-			.object({
-				clubId: z.string().uuid(),
-				key: z.string().min(1),
-				page: z.string().optional(),
-			})
-			.parse(d),
-	)
+	.validator((d: unknown) => meetingOgInput.parse(d))
 	.handler(async ({ data }): Promise<MeetingShareInfo | null> => {
 		const input = await loadPublicMeetingCardInput(
 			data.clubId,
@@ -70,3 +64,20 @@ export const getMeetingShareInfo = createServerFn({ method: "GET" })
 				}
 			: null;
 	});
+
+/**
+ * A sub-page loader's one call (#1889): the share facts for `page`, with the
+ * page key kept beside them so `head` reads the SAME value for `?page=`. A
+ * failed lookup gives `info: null` (no date, no `?v=`), never a failed page.
+ */
+export function loadMeetingOgShare(i: {
+	clubUuid: string;
+	key: string;
+	page: OgPageKey | null;
+}): Promise<MeetingOgShare> {
+	return getMeetingShareInfo({
+		data: { clubId: i.clubUuid, key: i.key, page: i.page ?? undefined },
+	})
+		.catch(() => null)
+		.then((info) => ({ clubUuid: i.clubUuid, page: i.page, info }));
+}

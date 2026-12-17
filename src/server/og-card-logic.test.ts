@@ -6,7 +6,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
+import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { INK, MINT, SAND } from "#/components/agenda/print-theme";
 import { clubLogos, clubs, meetings } from "#/db/schema";
 import {
 	cleanup,
@@ -327,24 +329,58 @@ describe("renderOgCard", () => {
 		).toEqual({ w: 1200, h: 630 });
 	});
 
-	// protects=the longest label with a 3-line theme stays on a 1200x630 canvas
-	// and the chip is actually drawn; fails_when=the chip is dropped (identical
-	// bytes to the unlabelled card) or satori throws or the canvas grows;
-	// no_claim=the canvas is fixed, so this cannot see overflow: satori's
-	// lineClamp does not clamp a theme past 3 lines (existing, same without a
-	// chip). Checked by eye at a 4-line theme: chip, theme, date, place and word
-	// all inside 630px.
-	it("renders 'Printable agenda' over a 3-line theme at 1200x630", async () => {
-		const theme = "A very long theme that needs three whole lines ".repeat(4);
-		const plain = await renderOgCard({ ...meetingInput, theme });
-		const labelled = await renderOgCard({
-			...meetingInput,
-			theme,
-			page: "print",
-		});
+	// protects=the longest label ("Printable agenda") over a 3-line theme is
+	// drawn as a pill above the headline and nothing of the card (chip, theme,
+	// date, place, word) reaches the outer margin of the content column: the
+	// right 50px and the top and bottom 40px stay background;
+	// fails_when=the chip is dropped, sits below the headline, is wider than the
+	// column, or the content grows past the margin (a huge chip font, a longer
+	// stack); no_claim=measures the rendered pixels of one fixture (this theme,
+	// "Room 12", no logo): not other themes, and a 4-line theme still fits but a
+	// 7-line one does not (satori's lineClamp does not clamp it, with or without
+	// a chip, pre-existing).
+	it("renders 'Printable agenda' over a 3-line theme inside the margin", async () => {
+		const theme = "Finding your voice together ".repeat(2).trim();
+		const png = PNG.sync.read(
+			await renderOgCard({ ...meetingInput, theme, page: "print" }),
+		);
 		expect(OG_PAGE_LABELS.print).toBe("Printable agenda");
-		expect(pngSize(labelled)).toEqual({ w: 1200, h: 630 });
-		expect(labelled.equals(plain)).toBe(false);
+		expect({ w: png.width, h: png.height }).toEqual({ w: 1200, h: 630 });
+		const px = (x: number, y: number): [number, number, number] => {
+			const i = (y * png.width + x) * 4;
+			return [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0];
+		};
+		const near = (c: [number, number, number], hex: string, tol: number) => {
+			const want = [1, 3, 5].map((o) =>
+				Number.parseInt(hex.slice(o, o + 2), 16),
+			);
+			return c.every((v, k) => Math.abs(v - (want[k] ?? 0)) <= tol);
+		};
+		// The content column starts after the 400px brand panel (its edge is
+		// anti-aliased, so start 30px in).
+		const COLUMN_X = 430;
+		const off: Array<[number, number]> = [];
+		let sandTop = -1;
+		let sandRight = -1;
+		let inkTop = -1;
+		for (let y = 0; y < png.height; y++) {
+			for (let x = COLUMN_X; x < png.width; x++) {
+				const c = px(x, y);
+				if (!near(c, MINT, 3)) off.push([x, y]);
+				if (near(c, SAND, 2)) {
+					if (sandTop < 0) sandTop = y;
+					if (x > sandRight) sandRight = x;
+				}
+				if (inkTop < 0 && near(c, INK, 40)) inkTop = y;
+			}
+		}
+		const inBand = off.filter(([x, y]) => x >= 1150 || y < 40 || y >= 590);
+		expect(inBand).toEqual([]);
+		// Something is drawn, the pill is above the headline, and inside 1150.
+		expect(off.length).toBeGreaterThan(1000);
+		expect(sandTop).toBeGreaterThan(40);
+		expect(sandTop).toBeLessThan(inkTop);
+		expect(sandRight).toBeLessThan(1150);
 	});
 
 	// protects=the renderer revision moved with the chip (cached cards refresh);

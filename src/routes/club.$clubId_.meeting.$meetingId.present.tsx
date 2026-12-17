@@ -22,7 +22,7 @@ import { signupUrlFor } from "#/lib/next-meeting-summary";
 import { meetingPageShare } from "#/lib/og-image-url";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
-import { getMeetingShareInfo } from "#/server/og-card";
+import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId_/meeting/$meetingId/present",
@@ -30,9 +30,11 @@ export const Route = createFileRoute(
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: club.id, key: params.meetingId, page: "present" },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "present",
+		});
 		// An unknown meeting key is a 404, not a 500: `getPublicMeetingByKey`
 		// signals it by throwing, and without this the visitor gets the error
 		// boundary instead of the router's not-found page. Same translation the
@@ -62,7 +64,7 @@ export const Route = createFileRoute(
 			logoUrl: clubLogoUrl(club.id, logoMeta?.updatedAt),
 			// #1057: a cancelled meeting's deck is marked across every slide.
 			cancelled: data.meeting.status === "cancelled",
-			og: { clubUuid: club.id, info: await ogShare },
+			og: await ogShare,
 		};
 	},
 	component: PresentPage,
@@ -72,9 +74,9 @@ export const Route = createFileRoute(
 			clubName: loaderData?.clubName ?? "Club",
 			meetingKey: params.meetingId,
 			og: loaderData?.og,
-			page: "present",
 			noun: "slides",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/present`,
+			documentTitle: `Present · ${loaderData?.clubName ?? "GavelUp"}`,
 			robots: [{ name: "robots", content: "noindex, nofollow" }],
 		}),
 	}),

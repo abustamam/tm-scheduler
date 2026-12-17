@@ -36,17 +36,16 @@ import { PublicFooter } from "#/components/public-footer";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	buildFlyerContent,
 	projectFlyerMeeting,
 	promoValues,
 } from "#/lib/promo-template";
+import { loadMeetingOgShare } from "#/server/og-card";
 import { getPublicFlyer } from "#/server/promo";
 
 type FlyerLayout = "letter" | "square";
-
-import { meetingPageShare } from "#/lib/og-image-url";
-import { getMeetingShareInfo } from "#/server/og-card";
 
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/flyer")(
 	{
@@ -58,9 +57,11 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/flyer")(
 		loader: async ({ params, location }) => {
 			const club = await resolveClubOrRedirect(params.clubId, location);
 			// The preview card's facts: a failure drops the date and `?v=`, never the page.
-			const ogShare = getMeetingShareInfo({
-				data: { clubId: club.id, key: params.meetingId },
-			}).catch(() => null);
+			const ogShare = loadMeetingOgShare({
+				clubUuid: club.id,
+				key: params.meetingId,
+				page: null,
+			});
 			// Null for an unknown key or an archived club; a thrown "Meeting not
 			// found." is translated the same way every meeting sub-route does.
 			const data = await getPublicFlyer({
@@ -83,7 +84,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/flyer")(
 				// #1057: off the flyer's OWN row, carried through the allowlist, so
 				// there is no second lookup to fail open or to name another meeting.
 				cancelled: isMeetingCancelled(meeting.status),
-				og: { clubUuid: club.id, info: await ogShare },
+				og: await ogShare,
 			};
 		},
 		component: FlyerPage,
@@ -93,7 +94,6 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/flyer")(
 				clubName: loaderData?.club.name ?? "Club",
 				meetingKey: params.meetingId,
 				og: loaderData?.og,
-				page: null,
 				noun: "flyer",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/flyer`,
 				documentTitle: loaderData

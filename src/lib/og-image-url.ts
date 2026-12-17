@@ -88,6 +88,12 @@ export interface MeetingShareInfo {
 /** What a sub-page's loader hands its `head` (see `getMeetingShareInfo`). */
 export interface MeetingOgShare {
 	clubUuid: string;
+	/**
+	 * The page key the card was looked up with. The head reads it from here, so
+	 * the `?page=` in the URL and the page hashed into `?v=` come from ONE value
+	 * (set once per route, in `loadMeetingOgShare`).
+	 */
+	page: OgPageKey | null;
 	/** Null when the lookup failed: the head then drops the date and `?v=`. */
 	info: MeetingShareInfo | null;
 }
@@ -97,7 +103,6 @@ export interface MeetingPageShareInput {
 	/** The URL's meeting key, as the canonical route passes it. */
 	meetingKey: string;
 	og: MeetingOgShare | undefined;
-	page: OgPageKey | null;
 	/** What the page is, lower case, for the title ("agenda"). */
 	noun: string;
 	/** The page's path, for `og:url`. */
@@ -135,7 +140,12 @@ export function meetingPageShare(i: MeetingPageShareInput): MetaTag[] {
 			? `This meeting is cancelled. ${description}`
 			: description,
 		path: i.path,
-		image: meetingOgImage(i.og?.clubUuid, i.meetingKey, info?.version, i.page),
+		image: meetingOgImage(
+			i.og?.clubUuid,
+			i.meetingKey,
+			info?.version,
+			i.og?.page,
+		),
 		extra: [...OG_IMAGE_SIZE_META, ...(i.robots ?? [])],
 	});
 	return i.documentTitle

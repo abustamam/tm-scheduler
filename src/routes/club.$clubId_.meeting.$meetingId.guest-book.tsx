@@ -22,10 +22,6 @@ import {
 	meetingGuestBookPhase,
 } from "#/lib/guest-book-window";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
-// The per-meeting guest book (#1690): the link an officer pastes into the call
-// chat so an ONLINE guest adds themselves to THIS meeting's guest list. PUBLIC
-// and session-less, escaping the `/club/$clubId` shell like the club guest book.
-// The join URL never appears here or in its payload (#1443).
 import { meetingPageShare } from "#/lib/og-image-url";
 import { promoDate, promoTime } from "#/lib/promo-template";
 import { NOINDEX } from "#/lib/share-meta";
@@ -33,17 +29,23 @@ import {
 	getMeetingGuestBook,
 	submitMeetingGuestBook,
 } from "#/server/guest-pipeline";
-import { getMeetingShareInfo } from "#/server/og-card";
+import { loadMeetingOgShare } from "#/server/og-card";
 
+// The per-meeting guest book (#1690): the link an officer pastes into the call
+// chat so an ONLINE guest adds themselves to THIS meeting's guest list. PUBLIC
+// and session-less, escaping the `/club/$clubId` shell like the club guest book.
+// The join URL never appears here or in its payload (#1443).
 export const Route = createFileRoute(
 	"/club/$clubId_/meeting/$meetingId/guest-book",
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: club.id, key: params.meetingId, page: "guest-book" },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "guest-book",
+		});
 		const book = await getMeetingGuestBook({
 			data: { clubId: club.id, key: params.meetingId },
 		}).catch((err) => {
@@ -53,7 +55,7 @@ export const Route = createFileRoute(
 		return {
 			clubId: club.id,
 			...book,
-			og: { clubUuid: club.id, info: await ogShare },
+			og: await ogShare,
 		};
 	},
 	component: MeetingGuestBook,
@@ -65,7 +67,6 @@ export const Route = createFileRoute(
 				clubName: club,
 				meetingKey: params.meetingId,
 				og: loaderData?.og,
-				page: "guest-book",
 				noun: "guest book",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/guest-book`,
 				documentTitle: `Sign in — ${club}`,

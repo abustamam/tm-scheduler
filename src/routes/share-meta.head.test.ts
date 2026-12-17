@@ -2,6 +2,8 @@
 // The meeting page is public but its roll is members-only: its head may carry
 // the club name, date and theme and NOTHING roster-derived.
 import { describe, expect, it, vi } from "vitest";
+import { meetingPdfBasename } from "#/lib/pdf-filename";
+import { readSource } from "#/test/guard-source";
 
 vi.mock("#/lib/club-route", () => ({ resolveClubOrRedirect: vi.fn() }));
 vi.mock("#/server/meetings", () => ({ getPublicMeetingByKey: vi.fn() }));
@@ -263,6 +265,7 @@ describe("resources head", () => {
 // #1889: every meeting sub-page shares the meeting card, with a page label.
 const CLUB_UUID = "11111111-1111-4111-8111-111111111111";
 const KEY = "2026-11-04";
+const AT = "2026-12-17T19:00:00.000Z";
 const NOINDEXED = "noindex, nofollow";
 
 interface Case {
@@ -274,6 +277,10 @@ interface Case {
 	robots: string | undefined;
 	/** A distinctive word the og:title must carry beyond the club and date. */
 	titleHas: string;
+	/** The route's own <title> with loader data: unchanged from before #1889. */
+	docTitle: string;
+	/** Its <title> while the loader has not answered (loaderData undefined). */
+	pendingTitle: string;
 }
 const CASES: Case[] = [
 	{
@@ -282,6 +289,8 @@ const CASES: Case[] = [
 		suffix: "/agenda",
 		robots: NOINDEXED,
 		titleHas: "agenda",
+		docTitle: "Acme Speakers agenda · Dec 17, 2026",
+		pendingTitle: "Agenda — GavelUp",
 	},
 	{
 		file: "print",
@@ -289,6 +298,8 @@ const CASES: Case[] = [
 		suffix: "/print",
 		robots: NOINDEXED,
 		titleHas: "printable agenda",
+		docTitle: meetingPdfBasename("Acme Speakers", AT, "UTC"),
+		pendingTitle: "Agenda — GavelUp",
 	},
 	{
 		file: "present",
@@ -296,6 +307,8 @@ const CASES: Case[] = [
 		suffix: "/present",
 		robots: NOINDEXED,
 		titleHas: "slides",
+		docTitle: "Present · Acme Speakers",
+		pendingTitle: "Present · GavelUp",
 	},
 	{
 		file: "word",
@@ -303,6 +316,8 @@ const CASES: Case[] = [
 		suffix: "/word",
 		robots: NOINDEXED,
 		titleHas: "Word of the Day",
+		docTitle: meetingPdfBasename("Acme Speakers", AT, "UTC", "word-of-the-day"),
+		pendingTitle: "Word of the Day — GavelUp",
 	},
 	{
 		file: "flyer",
@@ -310,6 +325,8 @@ const CASES: Case[] = [
 		suffix: "/flyer",
 		robots: NOINDEXED,
 		titleHas: "flyer",
+		docTitle: `acme-flyer-${KEY}`,
+		pendingTitle: "Flyer — GavelUp",
 	},
 	{
 		file: "rsvp",
@@ -317,6 +334,8 @@ const CASES: Case[] = [
 		suffix: "/rsvp",
 		robots: NOINDEXED,
 		titleHas: "RSVP",
+		docTitle: "Are you coming? — Acme Speakers",
+		pendingTitle: "Are you coming? — Club",
 	},
 	{
 		file: "vote",
@@ -324,6 +343,8 @@ const CASES: Case[] = [
 		suffix: "/vote",
 		robots: NOINDEXED,
 		titleHas: "ballot",
+		docTitle: "Vote — Acme Speakers",
+		pendingTitle: "Vote — Club",
 	},
 	{
 		file: "feedback",
@@ -331,6 +352,8 @@ const CASES: Case[] = [
 		suffix: "/feedback",
 		robots: NOINDEXED,
 		titleHas: "feedback",
+		docTitle: "Meeting feedback — Acme Speakers",
+		pendingTitle: "Meeting feedback — Club",
 	},
 	{
 		file: "guest-book",
@@ -338,6 +361,8 @@ const CASES: Case[] = [
 		suffix: "/guest-book",
 		robots: NOINDEXED,
 		titleHas: "guest book",
+		docTitle: "Sign in — Acme Speakers",
+		pendingTitle: "Sign in — Club",
 	},
 ].map((c) => ({ ...c, file: `club.$clubId_.meeting.$meetingId.${c.file}` }));
 const SHELL: Case[] = [
@@ -347,6 +372,8 @@ const SHELL: Case[] = [
 		suffix: "/agenda/edit",
 		robots: undefined,
 		titleHas: "agenda editor",
+		docTitle: "Edit agenda — Standard",
+		pendingTitle: "Edit agenda",
 	},
 	{
 		file: "me",
@@ -354,6 +381,8 @@ const SHELL: Case[] = [
 		suffix: "/me",
 		robots: undefined,
 		titleHas: "meeting page",
+		docTitle: "Your meeting",
+		pendingTitle: "Your meeting",
 	},
 	{
 		file: "me_.script",
@@ -361,6 +390,8 @@ const SHELL: Case[] = [
 		suffix: "/me/script",
 		robots: undefined,
 		titleHas: "script",
+		docTitle: "Toastmaster's script",
+		pendingTitle: "Toastmaster's script",
 	},
 	{
 		file: "me_.theme",
@@ -368,6 +399,8 @@ const SHELL: Case[] = [
 		suffix: "/me/theme",
 		robots: undefined,
 		titleHas: "theme page",
+		docTitle: "Set the meeting theme",
+		pendingTitle: "Set the meeting theme",
 	},
 	{
 		file: "me_.timer",
@@ -375,6 +408,8 @@ const SHELL: Case[] = [
 		suffix: "/me/timer",
 		robots: undefined,
 		titleHas: "timer page",
+		docTitle: "Time the meeting",
+		pendingTitle: "Time the meeting",
 	},
 	{
 		file: "me_.topics",
@@ -382,6 +417,8 @@ const SHELL: Case[] = [
 		suffix: "/me/topics",
 		robots: undefined,
 		titleHas: "Table Topics page",
+		docTitle: "Set your Table Topics",
+		pendingTitle: "Set your Table Topics",
 	},
 	{
 		file: "me_.word",
@@ -389,6 +426,8 @@ const SHELL: Case[] = [
 		suffix: "/me/word",
 		robots: undefined,
 		titleHas: "Word of the Day page",
+		docTitle: "Set the Word of the Day",
+		pendingTitle: "Set the Word of the Day",
 	},
 ].map((c) => ({ ...c, file: `club.$clubId.meeting.$meetingId_.${c.file}` }));
 
@@ -406,7 +445,7 @@ const loaderDataFor = (page: string | null, cancelled = false) => ({
 	meeting: { scheduledAt: "2026-12-17T19:00:00.000Z", urlKey: KEY },
 	timezone: "UTC",
 	templateName: "Standard",
-	og: { clubUuid: CLUB_UUID, info: infoFor(page, cancelled) },
+	og: { clubUuid: CLUB_UUID, page, info: infoFor(page, cancelled) },
 });
 const argsFor = (page: string | null, cancelled = false) => ({
 	loaderData: loaderDataFor(page, cancelled),
@@ -449,6 +488,29 @@ describe.each([...CASES, ...SHELL])("meeting sub-page card: $file", (c) => {
 		);
 		expect(prop(m, "robots")).toBe(c.robots);
 		expect(count(m, "robots")).toBe(c.robots ? 1 : 0);
+		// The route's own <title> is what it was before the card (a PDF filename,
+		// a tab title), not the og:title.
+		expect(m.filter((t) => "title" in t)).toEqual([{ title: c.docTitle }]);
+	});
+
+	// protects=each route's <title> is the one it had on main, with data and
+	// while pending, and a failed share lookup does not change it (the date in
+	// the agenda's title comes from its own loader); fails_when=a title is
+	// replaced by the share copy or loses its date; no_claim=fixture data.
+	it("keeps its <title> pending and when the share lookup failed", async () => {
+		const a = argsFor(c.page);
+		const pending = metaOf(await load(), { ...a, loaderData: undefined });
+		expect(pending.filter((t) => "title" in t)).toEqual([
+			{ title: c.pendingTitle },
+		]);
+		const failed = metaOf(await load(), {
+			...a,
+			loaderData: {
+				...a.loaderData,
+				og: { clubUuid: CLUB_UUID, page: c.page, info: null },
+			},
+		});
+		expect(failed.filter((t) => "title" in t)).toEqual([{ title: c.docTitle }]);
 	});
 
 	// protects=a failed lookup still gives a card image (no ?v=) and a
@@ -458,7 +520,10 @@ describe.each([...CASES, ...SHELL])("meeting sub-page card: $file", (c) => {
 		const a = argsFor(c.page);
 		const m = metaOf(await load(), {
 			...a,
-			loaderData: { ...a.loaderData, og: { clubUuid: CLUB_UUID, info: null } },
+			loaderData: {
+				...a.loaderData,
+				og: { clubUuid: CLUB_UUID, page: c.page, info: null },
+			},
 		});
 		expect(prop(m, "og:image")).toBe(
 			`https://gavelup.app/api/og/meeting/${CLUB_UUID}/${KEY}.png${c.page ? `?page=${c.page}` : ""}`,
@@ -491,5 +556,29 @@ describe("meeting sub-page card: privacy and cancellation", () => {
 			},
 		});
 		expect(JSON.stringify(m)).not.toContain("Zelda");
+	});
+});
+
+// The head tests feed fixtures, so they cannot see a loader. The page key is
+// written ONCE per route, in the loader's `loadMeetingOgShare` call, and the
+// head reads it back from the loader data (`og.page`): the `?page=` and the
+// page hashed into `?v=` cannot drift. This guard pins that one literal.
+describe.each([
+	...CASES,
+	...SHELL,
+])("meeting sub-page loader page key: $file", (c) => {
+	// protects=the route's loader asks for the card of the page it shares (the
+	// table's key, or none where the table says absent), through one
+	// loadMeetingOgShare call, and its head passes no page of its own;
+	// fails_when=the loader names another page, a second page literal
+	// reappears in the head, or the call is dropped; no_claim=a source read, not
+	// a run of the loader: it does not show the endpoint hashes that page.
+	it("calls loadMeetingOgShare once with the table's page", () => {
+		const src = readSource(`src/routes/${c.file}.tsx`);
+		const calls = src.match(/loadMeetingOgShare\(\{[\s\S]*?\}\)/g) ?? [];
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toContain(`page: ${JSON.stringify(c.page)},`);
+		const head = src.slice(src.indexOf("meetingPageShare({"));
+		expect(head).not.toMatch(/\bpage:/);
 	});
 });

@@ -46,8 +46,7 @@ describe("meetingPageShare", () => {
 		const m = meetingPageShare({
 			clubName: "Acme",
 			meetingKey: "k",
-			og: { clubUuid: U, info: null },
-			page: "agenda",
+			og: { clubUuid: U, page: "agenda", info: null },
 			noun: "agenda",
 			path: "/club/acme/meeting/k/agenda",
 		});
@@ -66,7 +65,6 @@ describe("meetingPageShare", () => {
 			clubName: "Acme",
 			meetingKey: "k",
 			og: undefined,
-			page: null,
 			noun: "flyer",
 			path: "/p",
 		});

@@ -18,6 +18,11 @@ import { authClient } from "#/lib/auth-client";
 import { resolveClubOrRedirect } from "#/lib/club-route";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { readStoredMember } from "#/lib/member-identity";
+import { meetingPageShare } from "#/lib/og-image-url";
+import { NOINDEX } from "#/lib/share-meta";
+import { getPublicMeetingByKey } from "#/server/meetings";
+import { loadMeetingOgShare } from "#/server/og-card";
+
 // Escapes the `/club/$clubId` shell (trailing `_`) so it never hits the
 // pick-your-name member gate and never loads the shell's payload — this is the
 // PUBLIC, no-auth ballot (#510), reached by scanning a QR in the room. Lean on
@@ -32,18 +37,15 @@ import { readStoredMember } from "#/lib/member-identity";
 // `gavelup:voter:<meetingId>` is LEGACY and read-only: only the removed picker
 // ever wrote it. It is still read so a phone that joined before #982 keeps its
 // identity for that meeting, and "not you?" clears it; nothing writes it now.
-import { meetingPageShare } from "#/lib/og-image-url";
-import { NOINDEX } from "#/lib/share-meta";
-import { getPublicMeetingByKey } from "#/server/meetings";
-import { getMeetingShareInfo } from "#/server/og-card";
-
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: club.id, key: params.meetingId, page: "vote" },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "vote",
+		});
 		// An unknown meeting key is a 404, not a 500: `getPublicMeetingByKey`
 		// signals it by throwing, and without this the visitor gets the error
 		// boundary. Same translation `present` and `word` already do — and it
@@ -61,7 +63,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 			clubId: club.id,
 			clubName: club.name,
 			clubNumber: club.clubNumber,
-			og: { clubUuid: club.id, info: await ogShare },
+			og: await ogShare,
 			meetingId: detail.meeting.id,
 			// #770 — off means no ballot, just the notice.
 			digitalVoting: detail.digitalVoting,
@@ -86,7 +88,6 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 				clubName: club,
 				meetingKey: params.meetingId,
 				og: loaderData?.og,
-				page: "vote",
 				noun: "ballot",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/vote`,
 				documentTitle: `Vote — ${club}`,

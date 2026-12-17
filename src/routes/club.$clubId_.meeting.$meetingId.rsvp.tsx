@@ -44,6 +44,19 @@ import { rsvpPageUrl } from "#/lib/lineup-blast";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { isMeetingOver } from "#/lib/meeting-lifecycle";
 import { type StoredMember, useCurrentMember } from "#/lib/member-identity";
+import { meetingPageShare } from "#/lib/og-image-url";
+import { normalizePresentationUrl } from "#/lib/presentation-url";
+import { promoDate, promoMeetingPath, promoTime } from "#/lib/promo-template";
+import { NOINDEX } from "#/lib/share-meta";
+import { setPlannedAttendance } from "#/server/attendance-plan";
+import type { submitGuestRsvp } from "#/server/guest-rsvp";
+import { getPublicMeetingByKey } from "#/server/meetings";
+import { loadMeetingOgShare } from "#/server/og-card";
+import {
+	getPublicPersonalMeetingView,
+	type PersonalMeetingView,
+} from "#/server/personal-meeting";
+
 // Escapes the `/club/$clubId` shell (trailing `_`), like the ballot and the
 // feedback page: this is the page the lineup blast's "Coming Thursday? Tap here"
 // link opens, from a group chat, usually signed out (#1442). No pick-your-name
@@ -56,26 +69,15 @@ import { type StoredMember, useCurrentMember } from "#/lib/member-identity";
 //    the server enforces), a changed one is refused with a sign-in prompt, and
 //    "Can't make it" while holding a role writes NOTHING and points at the
 //    meeting page, because freeing a role is destructive and needs a session.
-import { meetingPageShare } from "#/lib/og-image-url";
-import { normalizePresentationUrl } from "#/lib/presentation-url";
-import { promoDate, promoMeetingPath, promoTime } from "#/lib/promo-template";
-import { NOINDEX } from "#/lib/share-meta";
-import { setPlannedAttendance } from "#/server/attendance-plan";
-import type { submitGuestRsvp } from "#/server/guest-rsvp";
-import { getPublicMeetingByKey } from "#/server/meetings";
-import { getMeetingShareInfo } from "#/server/og-card";
-import {
-	getPublicPersonalMeetingView,
-	type PersonalMeetingView,
-} from "#/server/personal-meeting";
-
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: club.id, key: params.meetingId, page: "rsvp" },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "rsvp",
+		});
 		const detail = await getPublicMeetingByKey({
 			data: { clubId: club.id, key: params.meetingId },
 		}).catch((err) => {
@@ -86,7 +88,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 		return {
 			clubId: club.id,
 			clubName: club.name,
-			og: { clubUuid: club.id, info: await ogShare },
+			og: await ogShare,
 			timezone: detail.timezone,
 			meeting: {
 				id: detail.meeting.id,
@@ -109,7 +111,6 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 				clubName: club,
 				meetingKey: params.meetingId,
 				og: loaderData?.og,
-				page: "rsvp",
 				noun: "RSVP",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/rsvp`,
 				documentTitle: `Are you coming? — ${club}`,

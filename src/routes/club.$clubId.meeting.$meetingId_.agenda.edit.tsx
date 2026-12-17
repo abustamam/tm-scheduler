@@ -43,7 +43,7 @@ import {
 	updateAgendaRowFn,
 } from "#/server/meeting-agenda-edit";
 import { resolveMeetingKeyForUser } from "#/server/meeting-key";
-import { getMeetingShareInfo } from "#/server/og-card";
+import { loadMeetingOgShare } from "#/server/og-card";
 
 export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/agenda/edit",
@@ -80,9 +80,11 @@ export const Route = createFileRoute(
 		// Club-scoped by the shell's resolved uuid, so a uuid from another club
 		// is not-found here rather than an editor for someone else's meeting.
 		// The preview card's facts: a failure drops the date and `?v=`, never the page.
-		const ogShare = getMeetingShareInfo({
-			data: { clubId: context.clubUuid, key: params.meetingId },
-		}).catch(() => null);
+		const ogShare = loadMeetingOgShare({
+			clubUuid: context.clubUuid,
+			key: params.meetingId,
+			page: null,
+		});
 		const { meetingId } = await resolveMeetingKeyForUser({
 			data: { clubId: context.clubUuid, key: params.meetingId },
 		}).catch((err) => {
@@ -106,7 +108,7 @@ export const Route = createFileRoute(
 		return {
 			...draft,
 			meetingId,
-			og: { clubUuid: context.clubUuid, info: await ogShare },
+			og: await ogShare,
 		};
 	},
 	component: AgendaEditorRoute,
@@ -116,7 +118,6 @@ export const Route = createFileRoute(
 			clubName: match.context.clubName,
 			meetingKey: params.meetingId,
 			og: loaderData?.og,
-			page: null,
 			noun: "agenda editor",
 			path: `/club/${params.clubId}/meeting/${params.meetingId}/agenda/edit`,
 			documentTitle: loaderData
