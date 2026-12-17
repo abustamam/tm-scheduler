@@ -30,6 +30,7 @@ const {
 	respondOgCard,
 	loadPublicClubCardInput,
 	loadPublicMeetingCardInput,
+	OG_PAGE_LABELS,
 	ogCardVersion,
 	renderOgCard,
 } = await import("#/server/og-card-logic");
@@ -50,6 +51,7 @@ const meetingInput: MeetingCardInput = {
 	location: "Room 12",
 	online: false,
 	status: "scheduled",
+	page: null,
 };
 const clubInput: ClubCardInput = {
 	kind: "club",
@@ -96,6 +98,7 @@ describe("ogCardVersion", () => {
 			{ location: "Room 13" },
 			{ online: true },
 			{ status: "cancelled" },
+			{ page: "agenda" },
 		];
 		for (const change of changes) {
 			expect(ogCardVersion({ ...meetingInput, ...change })).not.toBe(base);
@@ -128,6 +131,7 @@ describe("privacy allow-list", () => {
 			"logoVersion",
 			"meetingId",
 			"online",
+			"page",
 			"scheduledAt",
 			"status",
 			"theme",
@@ -207,6 +211,20 @@ describe.skipIf(!hasTestDb)("input builders", () => {
 		expect(Object.keys(input ?? {}).sort()).toEqual(
 			[...MEETING_CARD_KEYS].sort(),
 		);
+	});
+
+	// protects=an unknown or absent page is "no label", never an error, and a
+	// known one is kept; fails_when=bogus or prototype keys pass the allowlist;
+	// no_claim=says nothing about the rendered chip.
+	it("meeting: page is allowlisted, anything else is null", async () => {
+		const at = (page?: string | null) =>
+			loadPublicMeetingCardInput(seed.clubId, seed.meetingId, page);
+		expect((await at("agenda"))?.page).toBe("agenda");
+		expect((await at("guest-book"))?.page).toBe("guest-book");
+		for (const bad of ["bogus", "", "toString", "__proto__", "AGENDA", null]) {
+			expect((await at(bad))?.page).toBeNull();
+		}
+		expect((await at())?.page).toBeNull();
 	});
 
 	// protects=a cancelled meeting's card can say so; fails_when=status lost.
@@ -309,6 +327,32 @@ describe("renderOgCard", () => {
 		).toEqual({ w: 1200, h: 630 });
 	});
 
+	// protects=the longest label with a 3-line theme stays on a 1200x630 canvas
+	// and the chip is actually drawn; fails_when=the chip is dropped (identical
+	// bytes to the unlabelled card) or satori throws or the canvas grows;
+	// no_claim=the canvas is fixed, so this cannot see overflow: satori's
+	// lineClamp does not clamp a theme past 3 lines (existing, same without a
+	// chip). Checked by eye at a 4-line theme: chip, theme, date, place and word
+	// all inside 630px.
+	it("renders 'Printable agenda' over a 3-line theme at 1200x630", async () => {
+		const theme = "A very long theme that needs three whole lines ".repeat(4);
+		const plain = await renderOgCard({ ...meetingInput, theme });
+		const labelled = await renderOgCard({
+			...meetingInput,
+			theme,
+			page: "print",
+		});
+		expect(OG_PAGE_LABELS.print).toBe("Printable agenda");
+		expect(pngSize(labelled)).toEqual({ w: 1200, h: 630 });
+		expect(labelled.equals(plain)).toBe(false);
+	});
+
+	// protects=the renderer revision moved with the chip (cached cards refresh);
+	// fails_when=the layout changes without a bump.
+	it("is at renderer revision 2", () => {
+		expect(OG_RENDERER_REVISION).toBe(2);
+	});
+
 	// protects=the cancelled card renders and differs from the live one;
 	// fails_when=the stamp is not drawn; no_claim=not that it reads "Cancelled".
 	it("renders a cancelled card that differs from the live card", async () => {
@@ -319,6 +363,24 @@ describe("renderOgCard", () => {
 		});
 		expect(pngSize(cancelled)).toEqual({ w: 1200, h: 630 });
 		expect(cancelled.equals(live)).toBe(false);
+	});
+});
+
+describe("OG_PAGE_LABELS", () => {
+	// protects=the label text is a fixed constant per key (never user input);
+	// fails_when=a key or text drifts from the issue's table;
+	// no_claim=does not show routes use the keys.
+	it("is the fixed allowlist", () => {
+		expect(OG_PAGE_LABELS).toEqual({
+			agenda: "Agenda",
+			print: "Printable agenda",
+			present: "Slides",
+			word: "Word of the Day",
+			rsvp: "RSVP",
+			vote: "Vote",
+			feedback: "Feedback",
+			"guest-book": "Guest book",
+		});
 	});
 });
 

@@ -38,6 +38,11 @@ export interface MeetingCardView {
 	where: string | null;
 	word: string | null;
 	cancelled: boolean;
+	/**
+	 * The page label chip ("Agenda"), or null for none. One of the fixed
+	 * `OG_PAGE_LABELS` constants, never user input (#1889).
+	 */
+	pageLabel?: string | null;
 }
 
 export interface ClubCardView {
@@ -135,6 +140,31 @@ function Line({
 	);
 }
 
+function PageChip({ label }: { label: string }) {
+	return (
+		<div style={{ display: "flex", marginBottom: 6 }}>
+			<div
+				style={{
+					display: "flex",
+					padding: "6px 18px",
+					borderRadius: 999,
+					backgroundColor: SAND,
+					color: FOREST,
+					fontFamily: SANS,
+					fontWeight: 700,
+					fontSize: 24,
+					lineHeight: 1.2,
+					letterSpacing: 3,
+					textTransform: "uppercase",
+					whiteSpace: "nowrap",
+				}}
+			>
+				{label}
+			</div>
+		</div>
+	);
+}
+
 export function MeetingCard({ view }: { view: MeetingCardView }) {
 	return (
 		<div style={FRAME}>
@@ -149,6 +179,7 @@ export function MeetingCard({ view }: { view: MeetingCardView }) {
 					padding: "40px 50px",
 				}}
 			>
+				{view.pageLabel ? <PageChip label={view.pageLabel} /> : null}
 				{view.theme ? (
 					<>
 						<Line

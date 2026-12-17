@@ -66,6 +66,9 @@ import { getPublicMeetingByKey } from "#/server/meetings";
 export const LAYOUTS: { id: AgendaLayout; label: string }[] =
 	AGENDA_LAYOUTS.map((id) => ({ id, label: AGENDA_LAYOUT_LABELS[id] }));
 
+import { meetingPageShare } from "#/lib/og-image-url";
+import { getMeetingShareInfo } from "#/server/og-card";
+
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/print")(
 	{
 		validateSearch: (
@@ -134,6 +137,10 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/print")(
 			// boundary instead of the router's not-found page. Same translation the
 			// canonical meeting route does. The logo lookup is independent of the
 			// meeting fetch — both need only `club.id` — so they run in parallel.
+			// The preview card's facts: a failure drops the date and `?v=`, never the page.
+			const ogShare = getMeetingShareInfo({
+				data: { clubId: club.id, key: params.meetingId, page: "print" },
+			}).catch(() => null);
 			const [data, logoMeta] = await Promise.all([
 				getPublicMeetingByKey({
 					data: { clubId: club.id, key: params.meetingId },
@@ -161,6 +168,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/print")(
 				// paper, rather than printed as if it were happening. A boolean
 				// beside the projection, so the allowlist above stays as it is.
 				cancelled: data.meeting.status === "cancelled",
+				og: { clubUuid: club.id, info: await ogShare },
 				// So the toolbar can mark the club's default tab (#1069).
 				defaultPrintLayout: club.defaultPrintLayout,
 				// The layout this payload was RENDERED for. Read only when the URL
@@ -174,19 +182,23 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/print")(
 		// The <title> becomes the browser's default "Save as PDF" filename, so we
 		// name it after the club + meeting date (e.g. Downtown-Toastmasters-meeting-
 		// 2026-07-22.pdf). loaderData is absent during the pending state → fallback.
-		head: ({ loaderData }) => ({
-			meta: [
-				{
-					title: loaderData
-						? meetingPdfBasename(
-								loaderData.clubName,
-								loaderData.meeting.scheduledAt,
-								loaderData.timezone,
-							)
-						: "Agenda — GavelUp",
-				},
-				{ name: "robots", content: "noindex, nofollow" },
-			],
+		head: ({ loaderData, params }) => ({
+			meta: meetingPageShare({
+				clubName: loaderData?.clubName ?? "Club",
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				page: "print",
+				noun: "printable agenda",
+				path: `/club/${params.clubId}/meeting/${params.meetingId}/print`,
+				documentTitle: loaderData
+					? meetingPdfBasename(
+							loaderData.clubName,
+							loaderData.meeting.scheduledAt,
+							loaderData.timezone,
+						)
+					: "Agenda — GavelUp",
+				robots: [{ name: "robots", content: "noindex, nofollow" }],
+			}),
 		}),
 	},
 );

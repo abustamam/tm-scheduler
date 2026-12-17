@@ -19,11 +19,17 @@ import {
 } from "#/lib/feedback-window";
 import { formatMeetingDate } from "#/lib/format";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+// Escapes the `/club/$clubId` shell (trailing `_`), like the ballot: this is the
+// PUBLIC, no-auth page where anyone in the room leaves an anonymous note about a
+// role someone served (#981 / #984). Linked from the meeting page and the
+// in-room strip while the window is open. `noindex`: it lists names.
+import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	GENERAL_FEEDBACK_LABEL,
 	TABLE_TOPICS_SPEAKER_LABEL,
 } from "#/lib/role-feedback-input";
-import { NOINDEX, shareMeta } from "#/lib/share-meta";
+import { NOINDEX } from "#/lib/share-meta";
+import { getMeetingShareInfo } from "#/server/og-card";
 import {
 	type FeedbackRoleChoice,
 	type FeedbackTargetsPublic,
@@ -32,15 +38,15 @@ import {
 	type PublicFeedbackTarget,
 } from "#/server/role-feedback";
 
-// Escapes the `/club/$clubId` shell (trailing `_`), like the ballot: this is the
-// PUBLIC, no-auth page where anyone in the room leaves an anonymous note about a
-// role someone served (#981 / #984). Linked from the meeting page and the
-// in-room strip while the window is open. `noindex`: it lists names.
 export const Route = createFileRoute(
 	"/club/$clubId_/meeting/$meetingId/feedback",
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = getMeetingShareInfo({
+			data: { clubId: club.id, key: params.meetingId, page: "feedback" },
+		}).catch(() => null);
 		// null for an archived club or an unknown key — the same not-found to a
 		// visitor. The reader answers null rather than throwing, but a "Meeting
 		// not found." is translated too, like every sibling sub-route (#877).
@@ -57,6 +63,7 @@ export const Route = createFileRoute(
 		if ("status" in data) {
 			return {
 				cancelled: true as const,
+				og: { clubUuid: club.id, info: await ogShare },
 				clubName: club.name,
 				clubNumber: club.clubNumber,
 				meetingId: data.meetingId,
@@ -66,6 +73,7 @@ export const Route = createFileRoute(
 		// wrong, and must not choose between "not yet" and "closed".
 		const state = data.window.state;
 		return {
+			og: { clubUuid: club.id, info: await ogShare },
 			clubName: club.name,
 			clubNumber: club.clubNumber,
 			meeting: data.meeting,
@@ -80,11 +88,15 @@ export const Route = createFileRoute(
 	head: ({ loaderData, params }) => {
 		const club = loaderData?.clubName ?? "Club";
 		return {
-			meta: shareMeta({
-				title: `Meeting feedback — ${club}`,
-				description: `Share feedback on the ${club} meeting.`,
+			meta: meetingPageShare({
+				clubName: club,
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				page: "feedback",
+				noun: "feedback page",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/feedback`,
-				extra: [NOINDEX],
+				documentTitle: `Meeting feedback — ${club}`,
+				robots: [NOINDEX],
 			}),
 		};
 	},

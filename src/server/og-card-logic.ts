@@ -27,6 +27,11 @@ import type { meetingStatusEnum } from "#/db/schema";
 import { clubs } from "#/db/schema";
 import { APP_LOCALE } from "#/lib/format";
 import {
+	OG_PAGE_LABELS,
+	type OgPageKey,
+	ogPageKeyOf,
+} from "#/lib/og-image-url";
+import {
 	loadClubLogoForServing,
 	loadClubLogoMeta,
 } from "#/server/club-logo-logic";
@@ -45,7 +50,9 @@ import manropeRegular from "../assets/og-fonts/Manrope-Regular.woff?inline";
  * of the hash, so every ETag and `?v=` changes and a cached old-looking card is
  * not served for the new code.
  */
-export const OG_RENDERER_REVISION = 1;
+export const OG_RENDERER_REVISION = 2;
+
+export { OG_PAGE_LABELS, type OgPageKey };
 
 export const MEETING_CARD_KEYS = [
 	"kind",
@@ -60,6 +67,7 @@ export const MEETING_CARD_KEYS = [
 	"location",
 	"online",
 	"status",
+	"page",
 ] as const;
 
 export const CLUB_CARD_KEYS = [
@@ -88,6 +96,8 @@ export interface MeetingCardInput {
 	location: string | null;
 	online: boolean;
 	status: MeetingStatus;
+	/** The sub-page the link opens; null draws no label chip (#1889). */
+	page: OgPageKey | null;
 }
 
 export interface ClubCardInput {
@@ -135,6 +145,7 @@ async function logoVersionOf(clubId: string): Promise<string | null> {
 export async function loadPublicMeetingCardInput(
 	clubId: string,
 	key: string,
+	page?: string | null,
 ): Promise<MeetingCardInput | null> {
 	if (!UUID_RE.test(clubId)) return null;
 	// `loadPublicFlyer` is the archive-gated public seam.
@@ -154,6 +165,7 @@ export async function loadPublicMeetingCardInput(
 		location: blankToNull(m.location),
 		online: m.online,
 		status: m.status,
+		page: ogPageKeyOf(page),
 	};
 }
 
@@ -282,6 +294,7 @@ export async function renderOgCardVersioned(
 						where,
 						word: drawn.word,
 						cancelled: drawn.status === "cancelled",
+						pageLabel: drawn.page ? OG_PAGE_LABELS[drawn.page] : null,
 					},
 				}),
 			),

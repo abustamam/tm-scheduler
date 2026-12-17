@@ -17,11 +17,12 @@ import { MeetingNotFound } from "#/components/meeting-not-found";
 import { PublicFooter } from "#/components/public-footer";
 import { clubLogoUrl } from "#/lib/club-logo-url";
 import { resolveClubOrRedirect } from "#/lib/club-route";
-import { APP_LOCALE } from "#/lib/format";
 import { inRoomMeetingPayload } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
+import { getMeetingShareInfo } from "#/server/og-card";
 import { getPublicClubRoles } from "#/server/role-definitions";
 
 export const Route = createFileRoute(
@@ -29,6 +30,10 @@ export const Route = createFileRoute(
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = getMeetingShareInfo({
+			data: { clubId: club.id, key: params.meetingId, page: "agenda" },
+		}).catch(() => null);
 		// Parallel, and the logo and the role descriptions are non-fatal: neither
 		// is worth costing anyone the agenda. An unknown meeting key is a 404, not
 		// a 500.
@@ -56,30 +61,22 @@ export const Route = createFileRoute(
 			logoUrl: clubLogoUrl(club.id, logoMeta?.updatedAt),
 			cancelled: data.meeting.status === "cancelled",
 			roleDescriptions,
+			og: { clubUuid: club.id, info: await ogShare },
 		};
 	},
 	component: DigitalAgenda,
 	notFoundComponent: AgendaNotFound,
-	head: ({ loaderData }) => {
-		const date = loaderData
-			? new Intl.DateTimeFormat(APP_LOCALE, {
-					month: "short",
-					day: "numeric",
-					year: "numeric",
-					timeZone: loaderData.timezone,
-				}).format(new Date(loaderData.meeting.scheduledAt))
-			: null;
-		return {
-			meta: [
-				{
-					title: loaderData
-						? `${loaderData.clubName} agenda · ${date}`
-						: "Agenda — GavelUp",
-				},
-				{ name: "robots", content: "noindex, nofollow" },
-			],
-		};
-	},
+	head: ({ loaderData, params }) => ({
+		meta: meetingPageShare({
+			clubName: loaderData?.clubName ?? "Club",
+			meetingKey: params.meetingId,
+			og: loaderData?.og,
+			page: "agenda",
+			noun: "agenda",
+			path: `/club/${params.clubId}/meeting/${params.meetingId}/agenda`,
+			robots: [{ name: "robots", content: "noindex, nofollow" }],
+		}),
+	}),
 });
 
 function DigitalAgenda() {
