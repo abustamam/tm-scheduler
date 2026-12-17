@@ -26,6 +26,8 @@ import {
 	buildRoleSheetPages,
 	CANONICAL_SHEET_ROLE_NAMES,
 	capFill,
+	GE_CLOSING_LINE,
+	GE_CLOSING_OUTLINE,
 	RENDER_CAPS,
 	type RoleSheetFill,
 	type RoleSheetKey,
@@ -1084,8 +1086,8 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 		expect(front).not.toContain("Meeting flow & timing");
 		expect(front).not.toContain("Evaluators (evaluate the evaluators)");
 		expect(front).not.toContain("Environment & Sergeant at Arms");
-		expect(front).toContain("Overall commendations");
-		expect(front).toContain("Overall recommendations");
+		expect(front).not.toContain("Overall commendations");
+		expect(front).not.toContain("Overall recommendations");
 	});
 
 	// protects=buildRoleSheetPages refuses a layout whose page count differs from
@@ -1117,6 +1119,88 @@ describe("General Evaluator back-page checklist (#1883)", () => {
 			"sheet-ge-0",
 			"sheet-ge-1",
 		]);
+	});
+});
+
+describe("General Evaluator closing-evaluation outline (#1884)", () => {
+	const front = (f?: RoleSheetFill) =>
+		textOf(buildRoleSheetPages("general-evaluator", f, "t")[0]);
+	const ownFill: RoleSheetFill = { ...fill, roleNames: RENAMED };
+
+	// protects=page 1 prints the heading, the five numbered prompts and the
+	// closing line, in that order, and the two old blocks are gone;
+	// fails_when=a prompt or the closing line is dropped, reordered or reworded,
+	// or an old heading survives; no_claim=layout (overlap, clipping), which the
+	// two-page FILLS test and a rendered look cover.
+	it("page 1 prints the outline in order and drops the old blocks", () => {
+		const nodes = front();
+		const text = nodes.join(" | ");
+		const outline = GE_CLOSING_OUTLINE();
+		expect(outline).toHaveLength(5);
+		const wanted = [
+			"Your closing evaluation",
+			"About 2\u20133 minutes, or the time on your agenda.",
+			...outline.map((p, i) => `${i + 1}. ${p.prompt}`),
+			`\u201c${GE_CLOSING_LINE()}\u201d`,
+		];
+		let at = -1;
+		for (const w of wanted) {
+			const idx = nodes.indexOf(w);
+			expect(idx, `${w} missing from page 1`).toBeGreaterThan(at);
+			at = idx;
+		}
+		expect(text).not.toContain("Overall commendations");
+		expect(text).not.toContain("Overall recommendations");
+	});
+
+	// protects=the prompt wording and writing-line counts the issue fixed;
+	// fails_when=a prompt is reworded or a lines count changes; no_claim=that
+	// the lines are drawn (the render tests cover that).
+	it("holds the agreed prompts and line counts", () => {
+		expect(GE_CLOSING_OUTLINE()).toEqual([
+			{ prompt: "Overall, today's meeting was ______.", lines: 1 },
+			{
+				prompt: "A strength: ______ (who or what). It worked because ______.",
+				lines: 2,
+			},
+			{ prompt: "Another strength: ______. It helped by ______.", lines: 2 },
+			{
+				prompt:
+					"One thing to change: ______. Next time, let's ______, so that ______.",
+				lines: 3,
+			},
+			{ prompt: "To our speech Evaluators: ______.", lines: 2 },
+		]);
+	});
+
+	// protects=prompt 5 and the closing line print the club's names (#520);
+	// fails_when=either keeps the canonical name after a rename, or the builder
+	// does not pass fill.roleNames through; no_claim=other role names, covered
+	// by the rename suite.
+	it("prints the club's own evaluator and Toastmaster names", () => {
+		const nodes = front(ownFill);
+		expect(nodes).toContain("5. To our speech Coachs: ______.");
+		expect(nodes).toContain(
+			"\u201cWe're not aiming for a perfect meeting \u2014 just a better one each time. Back to you, Host.\u201d",
+		);
+	});
+
+	// protects=with no fill the canonical names print; fails_when=a renamed
+	// default or an undefined leaks in; no_claim=none beyond protects.
+	it("prints the canonical names with no fill", () => {
+		const text = front().join(" | ");
+		expect(text).toContain("5. To our speech Evaluators: ______.");
+		expect(text).toContain("Back to you, Toastmaster.");
+	});
+
+	// protects=the 4th cue is gone and the other three remain; fails_when=the
+	// cue returns or another is removed; no_claim=cue wording (other tests).
+	it("the GE script has exactly 3 cues", () => {
+		const cues = sheetScripts()["general-evaluator"];
+		expect(cues).toHaveLength(3);
+		expect(cues.map((c) => c.say).join(" ")).not.toContain(
+			"Here is how the meeting ran overall",
+		);
 	});
 });
 

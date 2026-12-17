@@ -1146,6 +1146,38 @@ export function generalEvaluatorChecklist(
 	];
 }
 
+/**
+ * The General Evaluator's closing-evaluation outline (#1884): five prompts to
+ * say, with blanks to fill in by hand, and the writing lines under each. Role
+ * names use the club's own (#520). Exported so tests read the strings the
+ * layout prints.
+ */
+export function GE_CLOSING_OUTLINE(
+	n: SheetRoleNames = CANONICAL_SHEET_ROLE_NAMES,
+): { prompt: string; lines: number }[] {
+	return [
+		{ prompt: "Overall, today's meeting was ______.", lines: 1 },
+		{
+			prompt: "A strength: ______ (who or what). It worked because ______.",
+			lines: 2,
+		},
+		{ prompt: "Another strength: ______. It helped by ______.", lines: 2 },
+		{
+			prompt:
+				"One thing to change: ______. Next time, let's ______, so that ______.",
+			lines: 3,
+		},
+		{ prompt: `To our speech ${n.evaluator}s: ______.`, lines: 2 },
+	];
+}
+
+/** The line that closes the evaluation and hands back (#1884). */
+export function GE_CLOSING_LINE(
+	n: SheetRoleNames = CANONICAL_SHEET_ROLE_NAMES,
+): string {
+	return `We're not aiming for a perfect meeting \u2014 just a better one each time. Back to you, ${n.toastmaster_of_the_day}.`;
+}
+
 function generalEvaluator(fill?: RoleSheetFill): ReactNode {
 	const groups = generalEvaluatorChecklist(fill?.roleNames).map((g, gi) =>
 		h(
@@ -1161,10 +1193,29 @@ function generalEvaluator(fill?: RoleSheetFill): ReactNode {
 		[
 			[
 				...script(sheetScripts(fill?.roleNames)["general-evaluator"]),
-				h(Text, { key: "e", style: s.sectionTitle }, "Overall commendations"),
-				h(View, { key: "e-lines" }, ...lines(3)),
-				h(Text, { key: "f", style: s.sectionTitle }, "Overall recommendations"),
-				h(View, { key: "f-lines" }, ...lines(3)),
+				h(
+					Text,
+					{ key: "ce", style: s.sectionTitle },
+					"Your closing evaluation",
+				),
+				h(
+					Text,
+					{ key: "ce-sub", style: s.note },
+					"About 2\u20133 minutes, or the time on your agenda.",
+				),
+				...GE_CLOSING_OUTLINE(fill?.roleNames).map((p, i) =>
+					h(
+						View,
+						{ key: `ce${i}`, wrap: false },
+						h(Text, { style: s.cueWhen }, `${i + 1}. ${p.prompt}`),
+						...lines(p.lines),
+					),
+				),
+				h(
+					Text,
+					{ key: "ce-close", style: s.cueSay },
+					`\u201c${GE_CLOSING_LINE(fill?.roleNames)}\u201d`,
+				),
 			],
 			[
 				h(Text, { key: "wt", style: s.sectionTitle }, "What to watch for"),
@@ -1395,10 +1446,6 @@ export function sheetScripts(
 			{
 				when: "When you call for the functionary reports",
 				say: "Now the reports from our functionaries.",
-			},
-			{
-				when: "When you give the overall evaluation",
-				say: "Here is how the meeting ran overall — what worked, and one thing we can each take into next time.",
 			},
 		],
 	};
