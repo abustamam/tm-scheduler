@@ -18,7 +18,9 @@ import {
 } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { meetingFeedbackUrlFor } from "#/lib/meeting-hub";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { signupUrlFor } from "#/lib/next-meeting-summary";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
 
@@ -27,6 +29,12 @@ export const Route = createFileRoute(
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "present",
+		});
 		// An unknown meeting key is a 404, not a 500: `getPublicMeetingByKey`
 		// signals it by throwing, and without this the visitor gets the error
 		// boundary instead of the router's not-found page. Same translation the
@@ -56,15 +64,21 @@ export const Route = createFileRoute(
 			logoUrl: clubLogoUrl(club.id, logoMeta?.updatedAt),
 			// #1057: a cancelled meeting's deck is marked across every slide.
 			cancelled: data.meeting.status === "cancelled",
+			og: await ogShare,
 		};
 	},
 	component: PresentPage,
 	notFoundComponent: PresentNotFound,
-	head: ({ loaderData }) => ({
-		meta: [
-			{ title: `Present · ${loaderData?.clubName ?? "GavelUp"}` },
-			{ name: "robots", content: "noindex, nofollow" },
-		],
+	head: ({ loaderData, params }) => ({
+		meta: meetingPageShare({
+			clubName: loaderData?.clubName ?? "Club",
+			meetingKey: params.meetingId,
+			og: loaderData?.og,
+			noun: "slides",
+			path: `/club/${params.clubId}/meeting/${params.meetingId}/present`,
+			title: `Present · ${loaderData?.clubName ?? "GavelUp"}`,
+			robots: [{ name: "robots", content: "noindex, nofollow" }],
+		}),
 	}),
 });
 

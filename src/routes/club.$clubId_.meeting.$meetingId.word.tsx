@@ -45,6 +45,8 @@ import { resolveClubOrRedirect } from "#/lib/club-route";
 import { APP_LOCALE } from "#/lib/format";
 import { inRoomMeetingPayload } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { meetingPdfBasename } from "#/lib/pdf-filename";
 import { hasWordOfTheDay } from "#/lib/word-poster";
 import { getClubLogoMeta } from "#/server/club-logo";
@@ -53,6 +55,12 @@ import { getPublicMeetingByKey } from "#/server/meetings";
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "word",
+		});
 		// An unknown meeting key is a 404, not a 500: `getPublicMeetingByKey`
 		// signals it by throwing, and without this the visitor gets the error
 		// boundary instead of the router's not-found page. Same translation the
@@ -77,6 +85,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 			logoUrl: clubLogoUrl(club.id, logoMeta?.updatedAt),
 			// #1057: a cancelled meeting's poster is marked, on screen and paper.
 			cancelled: data.meeting.status === "cancelled",
+			og: await ogShare,
 		};
 	},
 	component: WordPoster,
@@ -84,20 +93,23 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/word")({
 	// The <title> becomes the browser's default "Save as PDF" filename. The
 	// "word-of-the-day" artifact keeps the saved file from being mistaken for an
 	// agenda. loaderData is absent during the pending state → fallback.
-	head: ({ loaderData }) => ({
-		meta: [
-			{
-				title: loaderData
-					? meetingPdfBasename(
-							loaderData.clubName,
-							loaderData.meeting.scheduledAt,
-							loaderData.timezone,
-							"word-of-the-day",
-						)
-					: "Word of the Day — GavelUp",
-			},
-			{ name: "robots", content: "noindex, nofollow" },
-		],
+	head: ({ loaderData, params }) => ({
+		meta: meetingPageShare({
+			clubName: loaderData?.clubName ?? "Club",
+			meetingKey: params.meetingId,
+			og: loaderData?.og,
+			noun: "Word of the Day",
+			path: `/club/${params.clubId}/meeting/${params.meetingId}/word`,
+			title: loaderData
+				? meetingPdfBasename(
+						loaderData.clubName,
+						loaderData.meeting.scheduledAt,
+						loaderData.timezone,
+						"word-of-the-day",
+					)
+				: "Word of the Day — GavelUp",
+			robots: [{ name: "robots", content: "noindex, nofollow" }],
+		}),
 	}),
 });
 

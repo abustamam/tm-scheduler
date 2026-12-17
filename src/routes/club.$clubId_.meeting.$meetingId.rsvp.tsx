@@ -43,10 +43,12 @@ import { utcToZonedWallTime } from "#/lib/datetime";
 import { rsvpPageUrl } from "#/lib/lineup-blast";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import { isMeetingOver } from "#/lib/meeting-lifecycle";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { type StoredMember, useCurrentMember } from "#/lib/member-identity";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { normalizePresentationUrl } from "#/lib/presentation-url";
 import { promoDate, promoMeetingPath, promoTime } from "#/lib/promo-template";
-import { NOINDEX, shareMeta } from "#/lib/share-meta";
+import { NOINDEX } from "#/lib/share-meta";
 import { setPlannedAttendance } from "#/server/attendance-plan";
 import type { submitGuestRsvp } from "#/server/guest-rsvp";
 import { getPublicMeetingByKey } from "#/server/meetings";
@@ -70,6 +72,12 @@ import {
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "rsvp",
+		});
 		const detail = await getPublicMeetingByKey({
 			data: { clubId: club.id, key: params.meetingId },
 		}).catch((err) => {
@@ -80,6 +88,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 		return {
 			clubId: club.id,
 			clubName: club.name,
+			og: await ogShare,
 			timezone: detail.timezone,
 			meeting: {
 				id: detail.meeting.id,
@@ -95,13 +104,17 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/rsvp")({
 	},
 	component: RsvpPage,
 	notFoundComponent: RsvpNotFound,
-	head: ({ loaderData }) => {
+	head: ({ loaderData, params }) => {
 		const club = loaderData?.clubName ?? "Club";
 		return {
-			meta: shareMeta({
+			meta: meetingPageShare({
+				clubName: club,
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				noun: "RSVP",
+				path: `/club/${params.clubId}/meeting/${params.meetingId}/rsvp`,
 				title: `Are you coming? — ${club}`,
-				description: `Tell ${club} whether you're coming to the meeting.`,
-				extra: [NOINDEX],
+				robots: [NOINDEX],
 			}),
 		};
 	},

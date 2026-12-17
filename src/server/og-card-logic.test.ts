@@ -6,7 +6,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
+import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { INK, MINT, SAND } from "#/components/agenda/print-theme";
 import { clubLogos, clubs, meetings } from "#/db/schema";
 import {
 	cleanup,
@@ -30,6 +32,7 @@ const {
 	respondOgCard,
 	loadPublicClubCardInput,
 	loadPublicMeetingCardInput,
+	OG_PAGE_LABELS,
 	ogCardVersion,
 	renderOgCard,
 } = await import("#/server/og-card-logic");
@@ -50,6 +53,7 @@ const meetingInput: MeetingCardInput = {
 	location: "Room 12",
 	online: false,
 	status: "scheduled",
+	page: null,
 };
 const clubInput: ClubCardInput = {
 	kind: "club",
@@ -96,6 +100,7 @@ describe("ogCardVersion", () => {
 			{ location: "Room 13" },
 			{ online: true },
 			{ status: "cancelled" },
+			{ page: "agenda" },
 		];
 		for (const change of changes) {
 			expect(ogCardVersion({ ...meetingInput, ...change })).not.toBe(base);
@@ -128,6 +133,7 @@ describe("privacy allow-list", () => {
 			"logoVersion",
 			"meetingId",
 			"online",
+			"page",
 			"scheduledAt",
 			"status",
 			"theme",
@@ -207,6 +213,20 @@ describe.skipIf(!hasTestDb)("input builders", () => {
 		expect(Object.keys(input ?? {}).sort()).toEqual(
 			[...MEETING_CARD_KEYS].sort(),
 		);
+	});
+
+	// protects=an unknown or absent page is "no label", never an error, and a
+	// known one is kept; fails_when=bogus or prototype keys pass the allowlist;
+	// no_claim=says nothing about the rendered chip.
+	it("meeting: page is allowlisted, anything else is null", async () => {
+		const at = (page?: string | null) =>
+			loadPublicMeetingCardInput(seed.clubId, seed.meetingId, page);
+		expect((await at("agenda"))?.page).toBe("agenda");
+		expect((await at("guest-book"))?.page).toBe("guest-book");
+		for (const bad of ["bogus", "", "toString", "__proto__", "AGENDA", null]) {
+			expect((await at(bad))?.page).toBeNull();
+		}
+		expect((await at())?.page).toBeNull();
 	});
 
 	// protects=a cancelled meeting's card can say so; fails_when=status lost.
@@ -309,6 +329,132 @@ describe("renderOgCard", () => {
 		).toEqual({ w: 1200, h: 630 });
 	});
 
+	// protects=the longest label ("Printable agenda") over a 3-line theme is
+	// drawn as a pill above the headline and nothing of the card (chip, theme,
+	// date, place, word) reaches the outer margin of the content column: the
+	// right 50px and the top and bottom 40px stay background;
+	// fails_when=the chip is dropped, sits below the headline, is wider than the
+	// column, or the content grows past the margin (a huge chip font, a longer
+	// stack); no_claim=measures the rendered pixels of one fixture (this theme,
+	// "Room 12", no logo): not longer text, which the cross-field fixtures below
+	// cover.
+	it("renders 'Printable agenda' over a 3-line theme inside the margin", async () => {
+		const theme = "Finding your voice together ".repeat(2).trim();
+		const png = PNG.sync.read(
+			await renderOgCard({ ...meetingInput, theme, page: "print" }),
+		);
+		expect(OG_PAGE_LABELS.print).toBe("Printable agenda");
+		expect({ w: png.width, h: png.height }).toEqual({ w: 1200, h: 630 });
+		const px = (x: number, y: number): [number, number, number] => {
+			const i = (y * png.width + x) * 4;
+			return [png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0];
+		};
+		const near = (c: [number, number, number], hex: string, tol: number) => {
+			const want = [1, 3, 5].map((o) =>
+				Number.parseInt(hex.slice(o, o + 2), 16),
+			);
+			return c.every((v, k) => Math.abs(v - (want[k] ?? 0)) <= tol);
+		};
+		// The content column starts after the 400px brand panel (its edge is
+		// anti-aliased, so start 30px in).
+		const COLUMN_X = 430;
+		const off: Array<[number, number]> = [];
+		let sandTop = -1;
+		let sandRight = -1;
+		let inkTop = -1;
+		for (let y = 0; y < png.height; y++) {
+			for (let x = COLUMN_X; x < png.width; x++) {
+				const c = px(x, y);
+				if (!near(c, MINT, 3)) off.push([x, y]);
+				if (near(c, SAND, 2)) {
+					if (sandTop < 0) sandTop = y;
+					if (x > sandRight) sandRight = x;
+				}
+				if (inkTop < 0 && near(c, INK, 40)) inkTop = y;
+			}
+		}
+		const inBand = off.filter(([x, y]) => x >= 1150 || y < 40 || y >= 590);
+		expect(inBand).toEqual([]);
+		// Something is drawn, the pill is above the headline, and inside 1150.
+		expect(off.length).toBeGreaterThan(1000);
+		expect(sandTop).toBeGreaterThan(40);
+		expect(sandTop).toBeLessThan(inkTop);
+		expect(sandRight).toBeLessThan(1150);
+	});
+
+	// The cross-field fixtures (CODING_STANDARDS "A fixture that spans ONE axis"):
+	// every unbounded field long at once, at its cap, with and without the chip.
+	// `where` and `theme` cap at MEETING_LIMITS (200), the word at WOD_LIMITS (60).
+	const rep = (s: string, n: number) =>
+		s.repeat(Math.ceil(n / s.length)).slice(0, n);
+	const contentColumn = async (input: MeetingCardInput) => {
+		const png = PNG.sync.read(await renderOgCard(input));
+		const bg = [1, 3, 5].map((o) => Number.parseInt(MINT.slice(o, o + 2), 16));
+		let top = Number.POSITIVE_INFINITY;
+		let bottom = -1;
+		let right = -1;
+		for (let y = 0; y < png.height; y++) {
+			for (let x = 430; x < png.width; x++) {
+				const i = (y * png.width + x) * 4;
+				const c = [
+					png.data[i] ?? 0,
+					png.data[i + 1] ?? 0,
+					png.data[i + 2] ?? 0,
+				];
+				if (c.every((v, k) => Math.abs(v - (bg[k] ?? 0)) <= 3)) continue;
+				top = Math.min(top, y);
+				bottom = Math.max(bottom, y);
+				right = Math.max(right, x);
+			}
+		}
+		return { top, bottom, right };
+	};
+	const hostile: Record<string, Partial<MeetingCardInput>> = {
+		"theme and venue at their caps (words)": {
+			theme: rep("Finding your voice together ", 200).trim(),
+			location: rep("Community Hall room ", 200).trim(),
+			word: rep("W", 60),
+		},
+		"the 96-character theme and 62-character venue Codex rendered": {
+			theme: rep("Finding your voice together ", 96).trim(),
+			location: rep("Community Hall room ", 62).trim(),
+		},
+		"theme and venue at their caps, no break points": {
+			theme: "W".repeat(200),
+			location: "W".repeat(200),
+			word: "W".repeat(60),
+		},
+	};
+	for (const [name, over] of Object.entries(hostile)) {
+		for (const page of [null, "print"] as const) {
+			// protects=the stack of chip, theme, date, venue and Word of the Day stays
+			// inside the content column's margin (right 50px, top and bottom 40px) for
+			// the widest valid text, with and without the chip, and the Word of the Day
+			// (the lowest element) is still drawn, so a fix that drops it fails;
+			// fails_when=lineClamp stops clamping (the Line goes back to a flex box),
+			// a clamp is raised so the stack grows, or the word is dropped;
+			// no_claim=ASCII glyphs only (emoji and CJK draw as the missing-glyph box),
+			// no logo (the brand panel is a separate 400px column), and the cancelled
+			// stamp is a deliberate centred overlay, not measured here.
+			it(`keeps ${name} inside the margin ${page ? "with the chip" : "with no chip"}`, async () => {
+				const input = { ...meetingInput, word: "resilient", ...over, page };
+				const withWord = await contentColumn(input);
+				const noWord = await contentColumn({ ...input, word: null });
+				expect(withWord.top).toBeGreaterThanOrEqual(40);
+				expect(withWord.bottom).toBeLessThan(590);
+				expect(withWord.right).toBeLessThan(1150);
+				// The word is drawn: it extends the ink below the card without it.
+				expect(withWord.bottom).toBeGreaterThan(noWord.bottom + 10);
+			});
+		}
+	}
+
+	// protects=the renderer revision moved with the chip (cached cards refresh);
+	// fails_when=the layout changes without a bump.
+	it("is at renderer revision 2", () => {
+		expect(OG_RENDERER_REVISION).toBe(2);
+	});
+
 	// protects=the cancelled card renders and differs from the live one;
 	// fails_when=the stamp is not drawn; no_claim=not that it reads "Cancelled".
 	it("renders a cancelled card that differs from the live card", async () => {
@@ -319,6 +465,24 @@ describe("renderOgCard", () => {
 		});
 		expect(pngSize(cancelled)).toEqual({ w: 1200, h: 630 });
 		expect(cancelled.equals(live)).toBe(false);
+	});
+});
+
+describe("OG_PAGE_LABELS", () => {
+	// protects=the label text is a fixed constant per key (never user input);
+	// fails_when=a key or text drifts from the issue's table;
+	// no_claim=does not show routes use the keys.
+	it("is the fixed allowlist", () => {
+		expect(OG_PAGE_LABELS).toEqual({
+			agenda: "Agenda",
+			print: "Printable agenda",
+			present: "Slides",
+			word: "Word of the Day",
+			rsvp: "RSVP",
+			vote: "Vote",
+			feedback: "Feedback",
+			"guest-book": "Guest book",
+		});
 	});
 });
 

@@ -19,11 +19,13 @@ import {
 } from "#/lib/feedback-window";
 import { formatMeetingDate } from "#/lib/format";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
+import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	GENERAL_FEEDBACK_LABEL,
 	TABLE_TOPICS_SPEAKER_LABEL,
 } from "#/lib/role-feedback-input";
-import { NOINDEX, shareMeta } from "#/lib/share-meta";
+import { NOINDEX } from "#/lib/share-meta";
 import {
 	type FeedbackRoleChoice,
 	type FeedbackTargetsPublic,
@@ -41,6 +43,12 @@ export const Route = createFileRoute(
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "feedback",
+		});
 		// null for an archived club or an unknown key — the same not-found to a
 		// visitor. The reader answers null rather than throwing, but a "Meeting
 		// not found." is translated too, like every sibling sub-route (#877).
@@ -57,6 +65,7 @@ export const Route = createFileRoute(
 		if ("status" in data) {
 			return {
 				cancelled: true as const,
+				og: await ogShare,
 				clubName: club.name,
 				clubNumber: club.clubNumber,
 				meetingId: data.meetingId,
@@ -66,6 +75,7 @@ export const Route = createFileRoute(
 		// wrong, and must not choose between "not yet" and "closed".
 		const state = data.window.state;
 		return {
+			og: await ogShare,
 			clubName: club.name,
 			clubNumber: club.clubNumber,
 			meeting: data.meeting,
@@ -80,11 +90,14 @@ export const Route = createFileRoute(
 	head: ({ loaderData, params }) => {
 		const club = loaderData?.clubName ?? "Club";
 		return {
-			meta: shareMeta({
-				title: `Meeting feedback — ${club}`,
-				description: `Share feedback on the ${club} meeting.`,
+			meta: meetingPageShare({
+				clubName: club,
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				noun: "feedback page",
 				path: `/club/${params.clubId}/meeting/${params.meetingId}/feedback`,
-				extra: [NOINDEX],
+				title: `Meeting feedback — ${club}`,
+				robots: [NOINDEX],
 			}),
 		};
 	},

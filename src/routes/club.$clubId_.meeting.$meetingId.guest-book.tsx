@@ -22,8 +22,10 @@ import {
 	meetingGuestBookPhase,
 } from "#/lib/guest-book-window";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { promoDate, promoTime } from "#/lib/promo-template";
-import { NOINDEX, shareMeta } from "#/lib/share-meta";
+import { NOINDEX } from "#/lib/share-meta";
 import {
 	getMeetingGuestBook,
 	submitMeetingGuestBook,
@@ -38,23 +40,37 @@ export const Route = createFileRoute(
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "guest-book",
+		});
 		const book = await getMeetingGuestBook({
 			data: { clubId: club.id, key: params.meetingId },
 		}).catch((err) => {
 			if (isMeetingNotFoundError(err)) throw notFound();
 			throw err;
 		});
-		return { clubId: club.id, ...book };
+		return {
+			clubId: club.id,
+			...book,
+			og: await ogShare,
+		};
 	},
 	component: MeetingGuestBook,
 	notFoundComponent: GuestBookNotFound,
-	head: ({ loaderData }) => {
+	head: ({ loaderData, params }) => {
 		const club = loaderData?.clubName ?? "Club";
 		return {
-			meta: shareMeta({
+			meta: meetingPageShare({
+				clubName: club,
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				noun: "guest book",
+				path: `/club/${params.clubId}/meeting/${params.meetingId}/guest-book`,
 				title: `Sign in — ${club}`,
-				description: `Sign in as a guest at ${club}.`,
-				extra: [NOINDEX],
+				robots: [NOINDEX],
 			}),
 		};
 	},

@@ -8,7 +8,8 @@ import {
 /**
  * GET /api/og/meeting/$clubId/$meetingKey.png (#1411): the 1200x630 link
  * preview of one meeting. Public, no session. 404 for an unknown or archived
- * club and for a key naming no meeting. `?v=` is ignored (see `respondOgCard`).
+ * club and for a key naming no meeting. `?v=` is ignored (see `respondOgCard`); `?page=` is
+ * read against an allowlist (an unknown value draws no label).
  */
 export const Route = createFileRoute("/api/og/meeting/$clubId/$meetingKey.png")(
 	{
@@ -29,7 +30,11 @@ export const Route = createFileRoute("/api/og/meeting/$clubId/$meetingKey.png")(
 						} catch {
 							return null;
 						}
-						return loadPublicMeetingCardInput(m[1], key);
+						return loadPublicMeetingCardInput(
+							m[1],
+							key,
+							new URL(request.url).searchParams.get("page"),
+						);
 					}, request),
 			},
 		},

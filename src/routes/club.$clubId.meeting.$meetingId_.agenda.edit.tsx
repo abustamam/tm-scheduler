@@ -31,6 +31,8 @@ import { AgendaEditor } from "#/components/agenda/agenda-editor";
 import { BackLink } from "#/components/back-link";
 import { MeetingNotFound } from "#/components/meeting-not-found";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
+import { meetingPageShare } from "#/lib/og-image-url";
 import {
 	addAgendaRoleFn,
 	addAgendaRowFn,
@@ -77,6 +79,12 @@ export const Route = createFileRoute(
 	loader: async ({ params, context }) => {
 		// Club-scoped by the shell's resolved uuid, so a uuid from another club
 		// is not-found here rather than an editor for someone else's meeting.
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: context.clubUuid,
+			key: params.meetingId,
+			page: null,
+		});
 		const { meetingId } = await resolveMeetingKeyForUser({
 			data: { clubId: context.clubUuid, key: params.meetingId },
 		}).catch((err) => {
@@ -97,18 +105,25 @@ export const Route = createFileRoute(
 		}
 		// The resolved uuid rides on the draft, so the component's writes use it
 		// and `router.invalidate()` refreshes it with everything else.
-		return { ...draft, meetingId };
+		return {
+			...draft,
+			meetingId,
+			og: await ogShare,
+		};
 	},
 	component: AgendaEditorRoute,
 	notFoundComponent: AgendaNotFound,
-	head: ({ loaderData }) => ({
-		meta: [
-			{
-				title: loaderData
-					? `Edit agenda — ${loaderData.templateName}`
-					: "Edit agenda",
-			},
-		],
+	head: ({ loaderData, match, params }) => ({
+		meta: meetingPageShare({
+			clubName: match.context.clubName,
+			meetingKey: params.meetingId,
+			og: loaderData?.og,
+			noun: "agenda editor",
+			path: `/club/${params.clubId}/meeting/${params.meetingId}/agenda/edit`,
+			title: loaderData
+				? `Edit agenda — ${loaderData.templateName}`
+				: "Edit agenda",
+		}),
 	}),
 });
 
