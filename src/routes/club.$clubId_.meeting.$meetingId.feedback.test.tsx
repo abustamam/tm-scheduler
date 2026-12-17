@@ -144,6 +144,7 @@ describe("feedback route loader (#984)", () => {
 			clubName: "Downtown Toastmasters",
 			clubNumber: "123456",
 			meetingId: MEETING_ID,
+			og: { clubUuid: CLUB_ID, page: "feedback", info: null },
 		});
 		expect(getFeedbackTargetsPublic).toHaveBeenCalledTimes(1);
 	});
