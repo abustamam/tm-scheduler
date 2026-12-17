@@ -7,9 +7,17 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { eq } from "drizzle-orm";
 import { db } from "#/db";
 import { clubLogos, clubs, meetings, roleDefinitions } from "#/db/schema";
+import { slotAssigneeDisplay } from "#/lib/agenda";
+import {
+	type AgendaSlot,
+	matchesRole,
+	pairedEvaluatorNames,
+	reportingFunctionarySlots,
+} from "#/lib/agenda-runsheet";
 import { formatShortDate } from "#/lib/format";
 import { isDecodeSafe } from "#/server/club-logo-logic";
 import { isReadableClub } from "#/server/club-readable-logic";
+import { loadMeetingSlots } from "#/server/meeting-slots-logic";
 import {
 	loadMinutesProgram,
 	type MinutesProgramRow,
@@ -44,6 +52,37 @@ export function speakerLabels(
 				? `${p.assigneeName} — "${p.speechTitle}"`
 				: (p.assigneeName as string),
 		);
+}
+
+/**
+ * Who evaluates whom, and who reports, for the General Evaluator's sheet
+ * (#1885). Pure over `AgendaSlot[]`, the shape the printed agenda reads.
+ *
+ * Evaluations: one row per speech slot (a speaker or contestant, not an
+ * evaluator) in the order the slots arrive, which is agenda order; the order of
+ * the EVALUATOR slots plays no part. Reports: `reportingFunctionarySlots`, the
+ * one definition of who reports (#371), keeping only slots with a holder.
+ */
+export function buildEvaluationOrder(
+	slots: AgendaSlot[],
+): NonNullable<RoleSheetFill["evaluationOrder"]> {
+	const isSpeech = (s: AgendaSlot) =>
+		s.isSpeakerRole &&
+		s.evaluatesSlotId == null &&
+		!matchesRole(s, "evaluator", "Evaluator");
+	return {
+		evaluations: slots.filter(isSpeech).map((s) => {
+			const names = pairedEvaluatorNames(s.id, slots);
+			return {
+				evaluator: names.length > 0 ? names.join(" and ") : null,
+				speaker: slotAssigneeDisplay(s),
+			};
+		}),
+		reports: reportingFunctionarySlots(slots).flatMap((s) => {
+			const holder = slotAssigneeDisplay(s);
+			return holder == null ? [] : [{ role: s.roleName, holder }];
+		}),
+	};
 }
 
 /** A rendered role sheet plus the club/date labels used for its filename. */
@@ -157,12 +196,12 @@ async function loadSheetRoleNames(meetingId: string): Promise<SheetRoleNames> {
 export async function loadRoleSheetFill(
 	meetingId: string,
 ): Promise<RoleSheetFill & { clubName: string }> {
-	// All FOUR reads key off `meetingId` alone and none feeds another, so they go
+	// All FIVE reads key off `meetingId` alone and none feeds another, so they go
 	// out together: this route renders a PDF on every request (`no-store`), and
 	// sequential round-trips multiply the latency floor for no reason. The role
 	// names (#520) joined through the meeting specifically so they could stay in
 	// here rather than becoming a fourth hop behind a resolved `clubId`.
-	const [[row], program, logoDataUri, roleNames] = await Promise.all([
+	const [[row], program, logoDataUri, roleNames, slots] = await Promise.all([
 		db
 			.select({
 				clubName: clubs.name,
@@ -187,6 +226,9 @@ export async function loadRoleSheetFill(
 		// it. Every route loader that reads the logo has the same guard.
 		loadRoleSheetLogo(meetingId).catch(() => null),
 		loadSheetRoleNames(meetingId),
+		// The ONE slot loader the printed agenda reads, so the evaluation order
+		// and the report list agree with the agenda in the GE's other hand (#1885).
+		loadMeetingSlots(meetingId),
 	]);
 	if (!row) throw new Error(`meeting ${meetingId} not found`);
 
@@ -205,6 +247,7 @@ export async function loadRoleSheetFill(
 		wod,
 		logoDataUri,
 		roleNames,
+		evaluationOrder: buildEvaluationOrder(slots),
 		// #443. Selected here rather than resolved in the layout because the
 		// layout is shared with `scripts/build-role-sheets.ts`, which has no club
 		// and no database — "no club to ask" is a real state on this surface, and

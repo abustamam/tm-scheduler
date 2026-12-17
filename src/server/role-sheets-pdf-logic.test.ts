@@ -20,6 +20,8 @@ const stored = vi.hoisted(() => ({
 	program: [] as unknown[],
 	/** `role_definitions` rows for the club's script role names (#520). */
 	roleDefs: [] as { key: string | null; name: string }[],
+	/** The meeting's slots as `loadMeetingSlots` returns them (#1885). */
+	slots: [] as unknown[],
 }));
 
 // role-sheets-pdf-logic imports #/db (via minutes-logic) at the top level; mock
@@ -69,8 +71,14 @@ vi.mock("#/server/minutes-logic", () => ({
 	loadMinutesProgram: () => Promise.resolve(stored.program),
 }));
 
+vi.mock("#/server/meeting-slots-logic", () => ({
+	loadMeetingSlots: () => Promise.resolve(stored.slots),
+}));
+
+import type { AgendaSlot } from "#/lib/agenda-runsheet";
 import type { MinutesProgramRow } from "./minutes-logic";
 import {
+	buildEvaluationOrder,
 	loadRoleSheetFill,
 	renderRoleSheetPdf,
 	speakerLabels,
@@ -119,6 +127,129 @@ describe("speakerLabels (#311)", () => {
 		expect(
 			speakerLabels([row({ category: "evaluator", assigneeName: "Ed" })]),
 		).toEqual([]);
+	});
+});
+
+/** A bare `AgendaSlot`; every test names only what it varies. */
+function agendaSlot(over: Partial<AgendaSlot> & { id: string }): AgendaSlot {
+	return {
+		roleName: "Speaker",
+		roleKey: null,
+		category: "speaker",
+		isSpeakerRole: true,
+		slotIndex: 1,
+		speechTitle: null,
+		projectLevel: null,
+		minMinutes: null,
+		maxMinutes: null,
+		assigneeName: null,
+		evaluatesSlotId: null,
+		evaluates: null,
+		...over,
+	};
+}
+const speech = (id: string, name: string | null, slotIndex = 1) =>
+	agendaSlot({ id, assigneeName: name, slotIndex });
+const evaluator = (
+	id: string,
+	name: string | null,
+	evaluates: string,
+	slotIndex: number,
+) =>
+	agendaSlot({
+		id,
+		roleName: "Evaluator",
+		roleKey: "evaluator",
+		category: "evaluator",
+		assigneeName: name,
+		evaluatesSlotId: evaluates,
+		slotIndex,
+	});
+const functionary = (
+	id: string,
+	roleName: string,
+	name: string | null,
+	roleKey: string | null = null,
+) =>
+	agendaSlot({
+		id,
+		roleName,
+		roleKey,
+		category: "functionary",
+		isSpeakerRole: false,
+		assigneeName: name,
+	});
+
+describe("buildEvaluationOrder (#1885)", () => {
+	// protects=the pairing prints in SPEECH order; fails_when=rows follow the
+	// evaluator slots' order instead (B's slot comes first below, yet speaker 1
+	// is listed first), or a speech with no evaluator is dropped or mis-paired;
+	// no_claim=the database read that produces the slots (integration test).
+	it("lists speeches in speech order, with a blank evaluator for an unpaired speech", () => {
+		const slots = [
+			speech("s1", "Sam", 1),
+			speech("s2", "Sue", 2),
+			speech("s3", "Seth", 3),
+			evaluator("e1", "Avery", "s2", 1),
+			evaluator("e2", "Blake", "s1", 2),
+		];
+		expect(buildEvaluationOrder(slots).evaluations).toEqual([
+			{ evaluator: "Blake", speaker: "Sam" },
+			{ evaluator: "Avery", speaker: "Sue" },
+			{ evaluator: null, speaker: "Seth" },
+		]);
+	});
+
+	// protects=two evaluators on one speech both print, in slot order, joined by
+	// " and "; fails_when=only the first prints or the join differs; no_claim=
+	// three evaluators.
+	it("joins two paired evaluators with ' and '", () => {
+		const slots = [
+			speech("s1", "Sam"),
+			evaluator("e2", "Blake", "s1", 2),
+			evaluator("e1", "Avery", "s1", 1),
+		];
+		expect(buildEvaluationOrder(slots).evaluations).toEqual([
+			{ evaluator: "Avery and Blake", speaker: "Sam" },
+		]);
+	});
+
+	// protects=an open speech slot still gets a row, with a null speaker;
+	// fails_when=open speeches are dropped (the numbering would no longer match
+	// the agenda); no_claim=none beyond protects.
+	it("keeps an open speech as a row with no speaker", () => {
+		const slots = [speech("s1", null), evaluator("e1", "Avery", "s1", 1)];
+		expect(buildEvaluationOrder(slots).evaluations).toEqual([
+			{ evaluator: "Avery", speaker: null },
+		]);
+	});
+
+	// protects=an Evaluator slot is never itself listed as a speech even though
+	// its role is a speaker-style role; fails_when=an unpaired-looking evaluator
+	// appears as a row; no_claim=contestant roles.
+	it("does not list evaluator slots as speeches", () => {
+		const slots = [
+			speech("s1", "Sam"),
+			{ ...evaluator("e1", "Avery", "s1", 1), isSpeakerRole: true },
+		];
+		expect(buildEvaluationOrder(slots).evaluations).toHaveLength(1);
+	});
+
+	// protects=reports are the reporting functionaries holding a slot, in agenda
+	// order, under the club's role names; fails_when=the Vote Counter (by key,
+	// under a renamed role) appears, an unassigned Grammarian appears, or a name
+	// is replaced by ours; no_claim=non-functionary roles (never reported).
+	it("reports only reporting functionaries with a holder, in agenda order", () => {
+		const slots = [
+			functionary("f1", "Timekeeper", "Tia", "timer"),
+			functionary("f2", "Wordsmith", null, "grammarian"),
+			functionary("f3", "Teller", "Vic", "vote_counter"),
+			functionary("f4", "Ah-Counter", "Al", "ah_counter"),
+		];
+		expect(buildEvaluationOrder(slots).reports).toEqual([
+			{ role: "Timekeeper", holder: "Tia" },
+			{ role: "Ah-Counter", holder: "Al" },
+		]);
 	});
 });
 

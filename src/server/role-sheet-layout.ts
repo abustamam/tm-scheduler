@@ -105,6 +105,18 @@ export interface RoleSheetFill {
 	 * thing, so they keep the fill.
 	 */
 	speakers: string[];
+	/**
+	 * Who evaluates whom, and who reports (#1885). Printed on the General
+	 * Evaluator's sheet only. Absent ⇒ the blank template. The sheet is static:
+	 * always GE_ORDER_ROWS evaluation rows and GE_ORDER_ROWS report rows, and
+	 * anything past GE_ORDER_ROWS is not printed.
+	 */
+	evaluationOrder?: {
+		/** One row per assigned or open speech slot, in speech order. */
+		evaluations: { evaluator: string | null; speaker: string | null }[];
+		/** Reporting functionaries holding a slot, in agenda order. */
+		reports: { role: string; holder: string }[];
+	};
 	/** The meeting's Word of the Day, pre-filled on the Grammarian's sheet. */
 	wod?: { word: string; note?: string };
 	/**
@@ -246,6 +258,15 @@ const s = StyleSheet.create({
 	},
 	/** The words to read aloud. Italic is the signal that this IS the speech. */
 	cueSay: { fontSize: 9, fontFamily: "Helvetica-Oblique", marginTop: 0.5 },
+	/** One line of the GE's evaluation order or report list (#1885). */
+	orderRow: {
+		fontSize: 8.5,
+		lineHeight: 1.15,
+		marginTop: 0,
+		paddingLeft: 8,
+		maxLines: 1,
+		textOverflow: "ellipsis" as const,
+	},
 	/** The one-line heading on a continuation page (#1883). */
 	contTitle: {
 		fontSize: 14,
@@ -401,7 +422,11 @@ export interface ScriptCue {
  * the holder's hand never give one person two different instructions — the
  * cross-surface agreement #509 asked for and `role-sheet-layout.test.ts` pins.
  */
-function script(cues: ScriptCue[]): ReactNode[] {
+function script(
+	cues: ScriptCue[],
+	/** Nodes printed under the cue at that index (#1885). */
+	after: Record<number, ReactNode[]> = {},
+): ReactNode[] {
 	return [
 		h(Text, { key: "script-t", style: s.sectionTitle }, "What to say"),
 		h(
@@ -410,6 +435,7 @@ function script(cues: ScriptCue[]): ReactNode[] {
 			...cues.flatMap((c, i) => [
 				h(Text, { key: `w${i}`, style: s.cueWhen }, c.when),
 				h(Text, { key: `s${i}`, style: s.cueSay }, `“${c.say}”`),
+				...(after[i] ?? []),
 			]),
 		),
 	];
@@ -1178,6 +1204,33 @@ export function GE_CLOSING_LINE(
 	return `We're not aiming for a perfect meeting \u2014 just a better one each time. Back to you, ${n.toastmaster_of_the_day}.`;
 }
 
+/** The GE sheet's fixed row count, for evaluations and for reports (#1885). */
+export const GE_ORDER_ROWS = 4;
+const BLANK_RULE = "______";
+
+/**
+ * The lines printed under the GE's cues 2 and 3 (#1885): `1. B evaluates A`
+ * (a missing side is a blank rule), then `Role: holder` per reporting
+ * functionary; unused rows print blank, always GE_ORDER_ROWS of each. Exported so tests read the strings the layout prints.
+ */
+export function geOrderLines(order?: RoleSheetFill["evaluationOrder"]): {
+	evaluations: string[];
+	reports: string[];
+} {
+	const rows = (order?.evaluations ?? []).slice(0, GE_ORDER_ROWS);
+	const reports = (order?.reports ?? []).slice(0, GE_ORDER_ROWS);
+	return {
+		evaluations: Array.from({ length: GE_ORDER_ROWS }, (_, i) => {
+			const r = rows[i];
+			return `${i + 1}. ${r?.evaluator ?? BLANK_RULE} evaluates ${r?.speaker ?? BLANK_RULE}`;
+		}),
+		reports: Array.from({ length: GE_ORDER_ROWS }, (_, i) => {
+			const r = reports[i];
+			return r ? `${r.role}: ${r.holder}` : `${BLANK_RULE}: ${BLANK_RULE}`;
+		}),
+	};
+}
+
 function generalEvaluator(fill?: RoleSheetFill): ReactNode {
 	const groups = generalEvaluatorChecklist(fill?.roleNames).map((g, gi) =>
 		h(
@@ -1187,12 +1240,18 @@ function generalEvaluator(fill?: RoleSheetFill): ReactNode {
 			...g.items.map((item, i) => checkItem(item, `g${gi}-${i}`)),
 		),
 	);
+	const order = geOrderLines(fill?.evaluationOrder);
+	const orderRows = (rows: string[], key: string) =>
+		rows.map((r, i) => h(Text, { key: `${key}${i}`, style: s.orderRow }, r));
 	return sheetPages(
 		"General Evaluator notes",
 		"Evaluate the meeting as a whole and lead the evaluation team.",
 		[
 			[
-				...script(sheetScripts(fill?.roleNames)["general-evaluator"]),
+				...script(sheetScripts(fill?.roleNames)["general-evaluator"], {
+					1: orderRows(order.evaluations, "ev"),
+					2: orderRows(order.reports, "rp"),
+				}),
 				h(
 					Text,
 					{ key: "ce", style: s.sectionTitle },
@@ -1584,6 +1643,24 @@ export function capFill(fill: RoleSheetFill): RoleSheetFill {
 		speakers: fill.speakers
 			.slice(0, RENDER_CAPS.speakerRows)
 			.map((s) => cap(s, RENDER_CAPS.speakerLabel)),
+		evaluationOrder: fill.evaluationOrder && {
+			evaluations: fill.evaluationOrder.evaluations
+				.slice(0, GE_ORDER_ROWS)
+				.map((e) => ({
+					evaluator:
+						e.evaluator == null
+							? null
+							: cap(e.evaluator, RENDER_CAPS.speakerLabel),
+					speaker:
+						e.speaker == null ? null : cap(e.speaker, RENDER_CAPS.speakerLabel),
+				})),
+			reports: fill.evaluationOrder.reports
+				.slice(0, GE_ORDER_ROWS)
+				.map((r) => ({
+					role: cap(r.role, RENDER_CAPS.roleName),
+					holder: cap(r.holder, RENDER_CAPS.speakerLabel),
+				})),
+		},
 		wod: fill.wod && {
 			word: cap(fill.wod.word, RENDER_CAPS.word),
 			note:

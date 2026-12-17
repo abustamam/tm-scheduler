@@ -28,6 +28,8 @@ import {
 	capFill,
 	GE_CLOSING_LINE,
 	GE_CLOSING_OUTLINE,
+	GE_ORDER_ROWS,
+	geOrderLines,
 	RENDER_CAPS,
 	type RoleSheetFill,
 	type RoleSheetKey,
@@ -1204,6 +1206,167 @@ describe("General Evaluator closing-evaluation outline (#1884)", () => {
 	});
 });
 
+describe("General Evaluator evaluation order and reports (#1885)", () => {
+	const front = (f?: RoleSheetFill) =>
+		textOf(buildRoleSheetPages("general-evaluator", f, "t")[0]);
+	const withOrder = (
+		evaluationOrder: RoleSheetFill["evaluationOrder"],
+	): RoleSheetFill => ({ ...fill, evaluationOrder });
+
+	// protects=the filled pairing list sits under cue 2 and before cue 3, with a
+	// blank rule for a missing side, and the report list sits under cue 3 in
+	// order; fails_when=a row is dropped, a blank side prints "null", or a list
+	// lands under the wrong cue; no_claim=layout (the page-count test covers fit).
+	it("prints each pairing under cue 2 and each report under cue 3", () => {
+		const nodes = front(
+			withOrder({
+				evaluations: [
+					{ evaluator: "Blake", speaker: "Sam" },
+					{ evaluator: null, speaker: "Seth" },
+					{ evaluator: "Avery", speaker: null },
+				],
+				reports: [
+					{ role: "Timekeeper", holder: "Tia" },
+					{ role: "Wordsmith", holder: "Wes" },
+				],
+			}),
+		);
+		const wanted = [
+			"When you introduce the speech evaluators",
+			"1. Blake evaluates Sam",
+			"2. ______ evaluates Seth",
+			"3. Avery evaluates ______",
+			"When you call for the functionary reports",
+			"\u201cNow the reports from our functionaries.\u201d",
+			"Timekeeper: Tia",
+			"Wordsmith: Wes",
+		];
+		let at = -1;
+		for (const w of wanted) {
+			const idx = nodes.indexOf(w);
+			expect(idx, `${w} missing`).toBeGreaterThan(at);
+			at = idx;
+		}
+		expect(nodes.join(" | ")).not.toContain("null");
+	});
+
+	// protects=the committed blank prints 4 empty pairing rows and 4 empty
+	// report rows; fails_when=the blank has a different row count; no_claim=the
+	// PDF bytes (role-sheet-artifacts.test.ts).
+	it("the blank template prints 4 empty pairing rows and 4 empty report rows", () => {
+		const lines = geOrderLines(undefined);
+		expect(lines.evaluations).toEqual([
+			"1. ______ evaluates ______",
+			"2. ______ evaluates ______",
+			"3. ______ evaluates ______",
+			"4. ______ evaluates ______",
+		]);
+		expect(lines.reports).toEqual(Array(4).fill("______: ______"));
+		const nodes = front(undefined);
+		for (const l of [...lines.evaluations, ...lines.reports])
+			expect(nodes).toContain(l);
+	});
+
+	// protects=the sheet is static: a meeting with fewer than 4 of each still
+	// prints 4 rows, the unused ones blank; fails_when=the list shrinks to the
+	// filled rows; no_claim=none beyond protects.
+	it("pads unused rows with the blank form so the layout never changes", () => {
+		const lines = geOrderLines({
+			evaluations: [{ evaluator: "Blake", speaker: "Sam" }],
+			reports: [{ role: "Timekeeper", holder: "Tia" }],
+		});
+		expect(lines.evaluations).toEqual([
+			"1. Blake evaluates Sam",
+			"2. ______ evaluates ______",
+			"3. ______ evaluates ______",
+			"4. ______ evaluates ______",
+		]);
+		expect(lines.reports).toEqual([
+			"Timekeeper: Tia",
+			"______: ______",
+			"______: ______",
+			"______: ______",
+		]);
+	});
+
+	// protects=nothing past 4 prints and there is no "+N more" line; fails_when=
+	// a fifth row or an overflow note is printed; no_claim=none beyond protects.
+	it("prints only 4 of 6 pairings and 6 reports, with no overflow note", () => {
+		const lines = geOrderLines({
+			evaluations: Array.from({ length: 6 }, (_, i) => ({
+				evaluator: `E${i}`,
+				speaker: `S${i}`,
+			})),
+			reports: Array.from({ length: 6 }, (_, i) => ({
+				role: `R${i}`,
+				holder: `H${i}`,
+			})),
+		});
+		expect(lines.evaluations).toHaveLength(4);
+		expect(lines.evaluations[3]).toBe("4. E3 evaluates S3");
+		expect(lines.reports).toEqual(["R0: H0", "R1: H1", "R2: H2", "R3: H3"]);
+	});
+
+	// protects=the cap on rows and on every string; fails_when=a fifth row, an
+	// over-long name or an over-long role name reaches the renderer; no_claim=
+	// that the capped text fits a line (the page-count test below).
+	it("capFill bounds the rows and every string", () => {
+		const long = "x".repeat(1000);
+		const capped = capFill({
+			...fill,
+			evaluationOrder: {
+				evaluations: Array.from({ length: 20 }, () => ({
+					evaluator: long,
+					speaker: long,
+				})),
+				reports: Array.from({ length: 20 }, () => ({
+					role: long,
+					holder: long,
+				})),
+			},
+		}).evaluationOrder;
+		expect(capped?.evaluations).toHaveLength(GE_ORDER_ROWS);
+		expect(capped?.reports).toHaveLength(GE_ORDER_ROWS);
+		for (const e of capped?.evaluations ?? []) {
+			expect(e.evaluator?.length).toBeLessThanOrEqual(RENDER_CAPS.speakerLabel);
+			expect(e.speaker?.length).toBeLessThanOrEqual(RENDER_CAPS.speakerLabel);
+		}
+		for (const r of capped?.reports ?? []) {
+			expect(r.role.length).toBeLessThanOrEqual(RENDER_CAPS.roleName);
+			expect(r.holder.length).toBeLessThanOrEqual(RENDER_CAPS.speakerLabel);
+		}
+	});
+
+	// protects=the GE sheet stays exactly two pages at 4 pairings, 4 reports,
+	// every name at its cap, and a logo; fails_when=the lists push page 1 onto a
+	// third page or the back page onto one more; no_claim=that nothing is
+	// clipped by the one-line ellipsis (names at the cap are deliberately cut).
+	it("stays two pages with 4 pairings, 4 reports, capped names and a real PNG logo", async () => {
+		const name = (c: string) => c.repeat(RENDER_CAPS.speakerLabel);
+		const doc = buildRoleSheetDoc("general-evaluator", {
+			...fill,
+			club: "C".repeat(80),
+			logoDataUri:
+				"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+			evaluationOrder: {
+				evaluations: Array.from({ length: 4 }, () => ({
+					evaluator: name("E"),
+					speaker: name("S"),
+				})),
+				reports: Array.from({ length: 4 }, () => ({
+					role: "R".repeat(RENDER_CAPS.roleName),
+					holder: name("H"),
+				})),
+			},
+		});
+		const buf = await renderToBuffer(
+			doc as Parameters<typeof renderToBuffer>[0],
+		);
+		const m = buf.toString("latin1").match(/\/Count\s+(\d+)/);
+		expect(Number(m?.[1])).toBe(2);
+	});
+});
+
 // ---------------------------------------------------------------------------
 // The header's three meta fields (#509 review). Two separate decisions live in
 // `metaField`, and the page-count suite above sees only one of them.
@@ -1447,7 +1610,14 @@ describe("render caps bound what a public request can make us lay out (#519)", (
 		// `logoDataUri` is exempt on purpose: it is bounded upstream by
 		// `isDecodeSafe`/`MAX_LOGO_DIMENSION`, a pixel bound rather than a string
 		// one, and truncating base64 here would only corrupt a valid image.
-		const CAPPED = ["club", "date", "speakers", "wod", "roleNames"];
+		const CAPPED = [
+			"club",
+			"date",
+			"speakers",
+			"wod",
+			"roleNames",
+			"evaluationOrder",
+		];
 		// `tableTopicsLimits` is BOUNDED_ELSEWHERE and not capped, and the canary
 		// is what forced the classification (#443). It is two integers, never a
 		// string, and it reaches react-pdf only through `hasTableTopicsLimits` —
@@ -1467,6 +1637,8 @@ describe("render caps bound what a public request can make us lay out (#519)", (
 			// with a pinned one-page budget, rendered by react-pdf in this process.
 			roleNames: CANONICAL_SHEET_ROLE_NAMES,
 			tableTopicsLimits: { minSeconds: 60, maxSeconds: 150 },
+			// CAPPED (#1885): club-controlled names and role names.
+			evaluationOrder: { evaluations: [], reports: [] },
 		};
 		expect(Object.keys(capFill(every)).sort()).toEqual(
 			[...CAPPED, ...BOUNDED_ELSEWHERE].sort(),
