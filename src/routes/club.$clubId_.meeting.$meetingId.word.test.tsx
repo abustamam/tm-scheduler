@@ -278,7 +278,10 @@ describe("Word of the Day poster route — <title> for the saved PDF", () => {
 			Route.options.head as (ctx: any) => {
 				meta: Array<Record<string, string>>;
 			}
-		)({ loaderData });
+		)({
+			loaderData,
+			params: { clubId: "downtown", meetingId: "2026-07-31" },
+		});
 
 	it("titles the page with the word-of-the-day artifact, not an agenda", () => {
 		const meta = head(loaderData()).meta;

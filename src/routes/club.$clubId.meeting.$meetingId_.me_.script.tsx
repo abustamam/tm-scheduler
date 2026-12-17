@@ -30,6 +30,8 @@ import { buildTimeline } from "#/lib/agenda-timing";
 import { formatMeetingDate } from "#/lib/format";
 import { isMeetingCancelled } from "#/lib/meeting-cancellation-notice";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { personalMeetingHref } from "#/lib/role-duties";
 import {
 	buildToastmasterScript,
@@ -41,6 +43,12 @@ export const Route = createFileRoute(
 	"/club/$clubId/meeting/$meetingId_/me_/script",
 )({
 	loader: async ({ params, context }) => {
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: context.clubUuid,
+			key: params.meetingId,
+			page: null,
+		});
 		// PII boundary (#37), same fork as the meeting page — KEEP IT VERBATIM.
 		const load = context.shell ? getMeetingByKey : getPublicMeetingByKey;
 		const data = await load({
@@ -51,11 +59,20 @@ export const Route = createFileRoute(
 		});
 		// A meeting id belonging to a DIFFERENT club than the URL segment names.
 		if (data.meeting.clubId !== context.clubUuid) throw notFound();
-		return data;
+		return { ...data, og: await ogShare };
 	},
 	component: ToastmasterScriptRoute,
 	notFoundComponent: () => <ScriptNotFound />,
-	head: () => ({ meta: [{ title: "Toastmaster's script" }] }),
+	head: ({ loaderData, match, params }) => ({
+		meta: meetingPageShare({
+			clubName: match.context.clubName,
+			meetingKey: params.meetingId,
+			og: loaderData?.og,
+			noun: "Toastmaster's script",
+			path: `/club/${params.clubId}/meeting/${params.meetingId}/me/script`,
+			title: "Toastmaster's script",
+		}),
+	}),
 });
 
 function ToastmasterScriptRoute() {

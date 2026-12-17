@@ -259,6 +259,7 @@ describe.skipIf(!hasChrome)(
 					"#/server/meetings": "src/test/print-route-server-stubs.ts",
 					"#/server/club-logo": "src/test/print-route-server-stubs.ts",
 					"#/lib/club-route": "src/test/print-route-server-stubs.ts",
+					"#/lib/meeting-og-share": "src/test/print-route-server-stubs.ts",
 				},
 			);
 		}, 120_000);

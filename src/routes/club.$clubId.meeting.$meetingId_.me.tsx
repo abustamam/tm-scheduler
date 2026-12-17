@@ -92,7 +92,9 @@ import {
 import { MeetingNotFound } from "#/components/meeting-not-found";
 import { Button } from "#/components/ui/button";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { resolveAsSeed, useCurrentMember } from "#/lib/member-identity";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { getPublicMeetingByKey } from "#/server/meetings";
 import { getPublicPersonalMeetingView } from "#/server/personal-meeting";
 import { getPublicClubRoles } from "#/server/role-definitions";
@@ -105,6 +107,12 @@ export const Route = createFileRoute("/club/$clubId/meeting/$meetingId_/me")({
 		as: typeof search.as === "string" && search.as ? search.as : undefined,
 	}),
 	loader: async ({ params, context }) => {
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: context.clubUuid,
+			key: params.meetingId,
+			page: null,
+		});
 		// The PUBLIC reader, never the session fork: nothing it returns is kept,
 		// so there is no management view to regain and no reason to fetch PII.
 		// No `meeting.clubId` comparison afterwards, unlike the duty pages: the
@@ -122,7 +130,10 @@ export const Route = createFileRoute("/club/$clubId/meeting/$meetingId_/me")({
 			// each role then shows its duties and nothing under them.
 			getPublicClubRoles({ data: context.clubUuid }).catch(() => []),
 		]);
-		return { roleGuides };
+		return {
+			roleGuides,
+			og: await ogShare,
+		};
 	},
 	// An existence check, so once per meeting is enough. Without this the
 	// `?as=` strip below — a REPLACE navigation to the same match — would pay
@@ -130,7 +141,16 @@ export const Route = createFileRoute("/club/$clubId/meeting/$meetingId_/me")({
 	shouldReload: false,
 	component: PersonalMeetingRoute,
 	notFoundComponent: PersonalMeetingNotFound,
-	head: () => ({ meta: [{ title: "Your meeting" }] }),
+	head: ({ loaderData, match, params }) => ({
+		meta: meetingPageShare({
+			clubName: match.context.clubName,
+			meetingKey: params.meetingId,
+			og: loaderData?.og,
+			noun: "meeting page",
+			path: `/club/${params.clubId}/meeting/${params.meetingId}/me`,
+			title: "Your meeting",
+		}),
+	}),
 });
 
 function PersonalMeetingNotFound() {

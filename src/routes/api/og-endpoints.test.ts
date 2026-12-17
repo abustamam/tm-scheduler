@@ -87,6 +87,55 @@ describe.skipIf(!hasTestDb)("og card endpoints (#1411)", () => {
 		expect(b.headers.get("etag")).toBe(a.headers.get("etag"));
 	});
 
+	// protects=each sub-page's card has its own ETag (so its ?v= and cache
+	// entry), and an unknown ?page= is the plain card, never a 400/404;
+	// fails_when=`page` is not in the hash, or an unknown value is not nulled;
+	// no_claim=not what the label looks like.
+	it("?page= changes the ETag; ?page=bogus equals no page", async () => {
+		const plain = (
+			await getMeeting({ request: req(meetingUrl(seed)) })
+		).headers.get("etag");
+		const agenda = await getMeeting({
+			request: req(`${meetingUrl(seed)}?page=agenda`),
+		});
+		expect(agenda.status).toBe(200);
+		expect(size(Buffer.from(await agenda.arrayBuffer()))).toEqual({
+			w: 1200,
+			h: 630,
+		});
+		expect(agenda.headers.get("etag")).not.toBe(plain);
+		const bogus = await getMeeting({
+			request: req(`${meetingUrl(seed)}?page=bogus`),
+		});
+		expect(bogus.status).toBe(200);
+		expect(bogus.headers.get("etag")).toBe(plain);
+		const proto = await getMeeting({
+			request: req(`${meetingUrl(seed)}?page=constructor`),
+		});
+		expect(proto.headers.get("etag")).toBe(plain);
+	});
+
+	// protects=revalidation of a labelled card costs no render;
+	// fails_when=the 304 compares against the unlabelled hash.
+	it("304 on a matching If-None-Match with ?page=", async () => {
+		const url = `${meetingUrl(seed)}?page=print`;
+		const etag = (await getMeeting({ request: req(url) })).headers.get(
+			"etag",
+		) as string;
+		const hit = await getMeeting({
+			request: req(url, { "if-none-match": etag }),
+		});
+		expect(hit.status).toBe(304);
+		// The unlabelled card's ETag does not revalidate the labelled URL.
+		const plain = (
+			await getMeeting({ request: req(meetingUrl(seed)) })
+		).headers.get("etag") as string;
+		const miss = await getMeeting({
+			request: req(url, { "if-none-match": plain }),
+		});
+		expect(miss.status).toBe(200);
+	});
+
 	// protects=revalidation costs no render; fails_when=a match returns 200.
 	it("304 on a matching If-None-Match, 200 on a stale one", async () => {
 		const first = await getClub({ request: req(clubUrl(seed.clubId)) });

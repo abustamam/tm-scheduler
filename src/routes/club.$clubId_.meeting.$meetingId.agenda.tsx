@@ -20,6 +20,8 @@ import { resolveClubOrRedirect } from "#/lib/club-route";
 import { APP_LOCALE } from "#/lib/format";
 import { inRoomMeetingPayload } from "#/lib/in-room-meeting-payload";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
+import { meetingPageShare } from "#/lib/og-image-url";
 import { getClubLogoMeta } from "#/server/club-logo";
 import { getPublicMeetingByKey } from "#/server/meetings";
 import { getPublicClubRoles } from "#/server/role-definitions";
@@ -29,6 +31,12 @@ export const Route = createFileRoute(
 )({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "agenda",
+		});
 		// Parallel, and the logo and the role descriptions are non-fatal: neither
 		// is worth costing anyone the agenda. An unknown meeting key is a 404, not
 		// a 500.
@@ -56,11 +64,14 @@ export const Route = createFileRoute(
 			logoUrl: clubLogoUrl(club.id, logoMeta?.updatedAt),
 			cancelled: data.meeting.status === "cancelled",
 			roleDescriptions,
+			og: await ogShare,
 		};
 	},
 	component: DigitalAgenda,
 	notFoundComponent: AgendaNotFound,
-	head: ({ loaderData }) => {
+	head: ({ loaderData, params }) => {
+		// Unchanged <title>: the date comes from this route's own loader, so a
+		// failed share lookup cannot drop it.
 		const date = loaderData
 			? new Intl.DateTimeFormat(APP_LOCALE, {
 					month: "short",
@@ -70,14 +81,17 @@ export const Route = createFileRoute(
 				}).format(new Date(loaderData.meeting.scheduledAt))
 			: null;
 		return {
-			meta: [
-				{
-					title: loaderData
-						? `${loaderData.clubName} agenda · ${date}`
-						: "Agenda — GavelUp",
-				},
-				{ name: "robots", content: "noindex, nofollow" },
-			],
+			meta: meetingPageShare({
+				clubName: loaderData?.clubName ?? "Club",
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				noun: "agenda",
+				path: `/club/${params.clubId}/meeting/${params.meetingId}/agenda`,
+				title: loaderData
+					? `${loaderData.clubName} agenda · ${date}`
+					: "Agenda — GavelUp",
+				robots: [{ name: "robots", content: "noindex, nofollow" }],
+			}),
 		};
 	},
 });

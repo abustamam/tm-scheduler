@@ -16,9 +16,12 @@ import { PublicFooter } from "#/components/public-footer";
 import { Button } from "#/components/ui/button";
 import { authClient } from "#/lib/auth-client";
 import { resolveClubOrRedirect } from "#/lib/club-route";
+import { ballotUrlFor } from "#/lib/digital-voting";
 import { isMeetingNotFoundError } from "#/lib/meeting-errors";
+import { loadMeetingOgShare } from "#/lib/meeting-og-share";
 import { readStoredMember } from "#/lib/member-identity";
-import { NOINDEX, shareMeta } from "#/lib/share-meta";
+import { meetingPageShare } from "#/lib/og-image-url";
+import { NOINDEX } from "#/lib/share-meta";
 import { getPublicMeetingByKey } from "#/server/meetings";
 
 // Escapes the `/club/$clubId` shell (trailing `_`) so it never hits the
@@ -38,6 +41,12 @@ import { getPublicMeetingByKey } from "#/server/meetings";
 export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 	loader: async ({ params, location }) => {
 		const club = await resolveClubOrRedirect(params.clubId, location);
+		// The preview card's facts: a failure drops the date and `?v=`, never the page.
+		const ogShare = loadMeetingOgShare({
+			clubUuid: club.id,
+			key: params.meetingId,
+			page: "vote",
+		});
 		// An unknown meeting key is a 404, not a 500: `getPublicMeetingByKey`
 		// signals it by throwing, and without this the visitor gets the error
 		// boundary. Same translation `present` and `word` already do — and it
@@ -55,6 +64,7 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 			clubId: club.id,
 			clubName: club.name,
 			clubNumber: club.clubNumber,
+			og: await ogShare,
 			meetingId: detail.meeting.id,
 			// #770 — off means no ballot, just the notice.
 			digitalVoting: detail.digitalVoting,
@@ -72,13 +82,23 @@ export const Route = createFileRoute("/club/$clubId_/meeting/$meetingId/vote")({
 	// holding the phone should be told it is the MEETING that is missing, in the
 	// same words every other meeting sub-route uses.
 	notFoundComponent: VoteNotFound,
-	head: ({ loaderData }) => {
+	head: ({ loaderData, params }) => {
 		const club = loaderData?.clubName ?? "Club";
 		return {
-			meta: shareMeta({
+			meta: meetingPageShare({
+				clubName: club,
+				meetingKey: params.meetingId,
+				og: loaderData?.og,
+				noun: "ballot",
+				// The vote page's own URL, from the one seam that builds a ballot path.
+				path:
+					ballotUrlFor(
+						true,
+						{ clubKey: params.clubId, meetingKey: params.meetingId },
+						"",
+					) ?? "",
 				title: `Vote — ${club}`,
-				description: `Cast your vote at the ${club} meeting.`,
-				extra: [NOINDEX],
+				robots: [NOINDEX],
 			}),
 		};
 	},

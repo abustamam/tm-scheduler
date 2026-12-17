@@ -38,6 +38,11 @@ export interface MeetingCardView {
 	where: string | null;
 	word: string | null;
 	cancelled: boolean;
+	/**
+	 * The page label chip ("Agenda"), or null for none. One of the fixed
+	 * `OG_PAGE_LABELS` constants, never user input (#1889).
+	 */
+	pageLabel?: string | null;
 }
 
 export interface ClubCardView {
@@ -49,6 +54,16 @@ export interface ClubCardView {
 }
 
 export const SIGN_UP_LINE = "Sign up for meeting roles";
+
+/**
+ * The meeting card's line budget (#1889). The column is 550px tall inside its
+ * padding: with the chip (47px), a theme of N 67px lines, the date (52px), a
+ * 2-line venue (82px) and a 1-line Word of the Day (48px), N = 4 uses 511px and
+ * N = 5 uses 578px. So the theme gets 5 lines, which is what fits with no chip
+ * (531px), and 4 with the chip.
+ */
+const THEME_LINES = 4;
+const THEME_LINES_WITH_CHIP = 3;
 
 const FRAME = {
 	display: "flex",
@@ -119,7 +134,11 @@ function Line({
 	return (
 		<div
 			style={{
-				display: "flex",
+				// `block`, not `flex`: satori applies `lineClamp` (the ellipsis) only
+				// to a block, and ignored it on the flex box this was, so a long
+				// theme or venue ran off the card (#1889).
+				display: "block",
+				wordBreak: "break-word",
 				fontFamily: serif ? SERIF : SANS,
 				fontWeight: weight,
 				fontSize: size,
@@ -131,6 +150,31 @@ function Line({
 			}}
 		>
 			{text}
+		</div>
+	);
+}
+
+function PageChip({ label }: { label: string }) {
+	return (
+		<div style={{ display: "flex", marginBottom: 6 }}>
+			<div
+				style={{
+					display: "flex",
+					padding: "6px 18px",
+					borderRadius: 999,
+					backgroundColor: SAND,
+					color: FOREST,
+					fontFamily: SANS,
+					fontWeight: 700,
+					fontSize: 24,
+					lineHeight: 1.2,
+					letterSpacing: 3,
+					textTransform: "uppercase",
+					whiteSpace: "nowrap",
+				}}
+			>
+				{label}
+			</div>
 		</div>
 	);
 }
@@ -149,12 +193,13 @@ export function MeetingCard({ view }: { view: MeetingCardView }) {
 					padding: "40px 50px",
 				}}
 			>
+				{view.pageLabel ? <PageChip label={view.pageLabel} /> : null}
 				{view.theme ? (
 					<>
 						<Line
 							text={view.theme}
 							size={56}
-							clamp={3}
+							clamp={view.pageLabel ? THEME_LINES_WITH_CHIP : THEME_LINES}
 							weight={600}
 							serif
 							color={INK}
@@ -177,7 +222,7 @@ export function MeetingCard({ view }: { view: MeetingCardView }) {
 						color={INK}
 					/>
 				)}
-				{view.where ? <Line text={view.where} size={28} clamp={1} /> : null}
+				{view.where ? <Line text={view.where} size={28} clamp={2} /> : null}
 				{view.word ? (
 					<Line text={`Word of the Day: ${view.word}`} size={28} clamp={1} />
 				) : null}
