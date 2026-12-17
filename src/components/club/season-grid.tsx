@@ -56,6 +56,7 @@ import {
 } from "./grid-cell";
 import { MeetingLink } from "./meeting-link";
 import { MemberRolePicker } from "./member-role-picker";
+import { pickedIdentity } from "./sign-in-identity";
 
 /*
  * Sticky row-label cell colours (#1302). The table is border-separate with a 4px
@@ -82,6 +83,11 @@ const VIEWS: { value: Orientation; label: string }[] = [
 ];
 
 /** A completed or past meeting takes no new claim and no role-picker edit (#1107). */
+// sign-in-fallback: a hover tooltip on the "Not going" chip. A tooltip cannot
+// hold the one-tap control, and the chip is deliberately not a button for a
+// name-picked viewer (#762), so this site keeps its text (#1863).
+const CHIP_SIGN_IN_TITLE = "Sign in to say you can make it after all";
+
 function isLocked(m: { isCompleted: boolean; isPast: boolean }): boolean {
 	return m.isCompleted || m.isPast;
 }
@@ -166,6 +172,9 @@ export function SeasonGrid({
 	// your own cell, #763, or while declining), and taking a decline back. Both refuse an asserted caller
 	// server-side (ADR-0026), so both have to disappear rather than refuse.
 	const provenIdentity = currentMemberSource === "session";
+	// A refused write opens the one-tap sheet for a picked member (#1863); with
+	// no pick, `/signin` as before.
+	const signInIdentity = pickedIdentity(clubId, currentMemberId);
 	const labelHead = orientation === "roles" ? "Role" : "Member";
 	const anchorRef = useRef<HTMLTableCellElement>(null);
 	const scrollerRef = useRef<HTMLDivElement>(null);
@@ -375,7 +384,7 @@ export function SeasonGrid({
 			if (!afterRelease) noteClaim();
 			await refetchQuietly("claim");
 		} catch (err) {
-			showWriteError(err, "Couldn't claim role.");
+			showWriteError(err, "Couldn't claim role.", signInIdentity);
 		} finally {
 			claimingRef.current.delete(slotId);
 			if (entry) endPending(slotId, entry);
@@ -415,7 +424,7 @@ export function SeasonGrid({
 			});
 			await refetchQuietly("release");
 		} catch (err) {
-			showWriteError(err, "Couldn't release role.");
+			showWriteError(err, "Couldn't release role.", signInIdentity);
 		} finally {
 			endPending(slotId, entry);
 		}
@@ -461,7 +470,7 @@ export function SeasonGrid({
 					: {}),
 			});
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusyMeetingId(null);
 		}
@@ -504,7 +513,7 @@ export function SeasonGrid({
 				},
 			);
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusyMeetingId(null);
 		}
@@ -532,7 +541,7 @@ export function SeasonGrid({
 				toast.success(t.text, { duration: t.duration });
 			}
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusyMeetingId(null);
 		}
@@ -808,7 +817,7 @@ export function SeasonGrid({
 															? status?.declined
 																? "Tap if you can make it after all"
 																: "Mark yourself unavailable — I can't make this one"
-															: "Sign in to say you can make it after all"
+															: CHIP_SIGN_IN_TITLE
 													}
 													aria-label={`${
 														status?.declined ? "Not going" : "Can't go"
@@ -965,6 +974,7 @@ export function SeasonGrid({
 															isOwnRow={isOwnRow}
 															canReassign={canManageOthers}
 															actorMemberId={currentMemberId}
+															signInIdentity={signInIdentity}
 															declined={cell.kind === "na"}
 															onMarkUnavailable={() =>
 																requestUnavailable(
@@ -1145,6 +1155,7 @@ export function SeasonGrid({
 
 			<CoverSheet
 				slots={cover ? [cover] : []}
+				signInIdentity={signInIdentity}
 				onClose={() => setCover(null)}
 				onChanged={() => refetchQuietly("cover")}
 			/>

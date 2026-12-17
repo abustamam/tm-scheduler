@@ -56,6 +56,7 @@ import { MeetingYourJobs } from "#/components/club/meeting-your-jobs";
 import { OpenActionItems } from "#/components/club/open-action-items";
 import { refreshAfterMeetingWrite } from "#/components/club/refresh-after-meeting-write";
 import { RolesSyncStatus } from "#/components/club/roles-sync-status";
+import { pickedIdentity } from "#/components/club/sign-in-identity";
 import {
 	SyncStatus,
 	type SyncStatusProps,
@@ -1017,6 +1018,7 @@ function MeetingView() {
 	} = useMeetingLifecycle({
 		meetingId: meeting.id,
 		clubUuid: meeting.clubId,
+		myId,
 		clubKey: clubId,
 		meetingKeyParam,
 		urlKey,
@@ -1297,6 +1299,8 @@ function MeetingView() {
 					</p>
 				) : null}
 				<MeetingPersonalStrip
+					clubId={clubUuid}
+					meetingPath={`/club/${clubId}/meeting/${urlKey}`}
 					source={source}
 					member={member}
 					promptIdentity={promptIdentity}
@@ -1954,6 +1958,7 @@ function MeetingView() {
 			    the same write; Keep roles records Absent alone; Cancel writes nothing. */}
 			<CoverSheet
 				slots={coverSlots}
+				signInIdentity={pickedIdentity(clubUuid, myId)}
 				onClose={closeCoverSheet}
 				onChanged={onCoverChanged}
 			/>

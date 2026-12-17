@@ -31,6 +31,7 @@ import {
 	releaseRoleViaQueue,
 } from "./offline-role-writes";
 import { useQueuedWriteFlag } from "./queued-write-flag";
+import { pickedIdentity } from "./sign-in-identity";
 import type { MeetingDetail } from "./use-meeting-types";
 
 /**
@@ -95,6 +96,7 @@ export function useMeetingCover(args: {
 		myName = null,
 	} = args;
 	const router = useRouter();
+	const signInIdentity = pickedIdentity(clubUuid, myId);
 
 	// The viewer's own late release waits here for the cover sheet (#1439).
 	const [coverSlots, setCoverSlots] = useState<CoverSlot[]>([]);
@@ -374,7 +376,8 @@ export function useMeetingCover(args: {
 			},
 			onTaken: () => toast.success(`You're on as ${coverView.roleLabel}.`),
 			refresh: () => router.invalidate(),
-			onError: (err) => showWriteError(err, "Something went wrong."),
+			onError: (err) =>
+				showWriteError(err, "Something went wrong.", signInIdentity),
 			setBusy: setCoverTakeBusy,
 		});
 	}

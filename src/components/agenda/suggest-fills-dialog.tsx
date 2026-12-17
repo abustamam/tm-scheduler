@@ -9,7 +9,10 @@ import {
 	DialogHeader,
 	DialogTitle,
 } from "#/components/ui/dialog";
-import { showWriteError } from "#/components/write-error-toast";
+import {
+	type SignInIdentity,
+	showWriteError,
+} from "#/components/write-error-toast";
 import {
 	buildPickerRows,
 	formatLastServed,
@@ -58,6 +61,8 @@ export interface SuggestFillsDialogProps {
 	roleRecency: RoleRecency;
 	roleCounts: Record<string, number>;
 	actorMemberId: string | null;
+	/** The picked member: a sign-in refusal opens the one-tap sheet (#1863). */
+	signInIdentity?: SignInIdentity;
 	onMutated: () => void | Promise<void>;
 }
 
@@ -108,6 +113,7 @@ function SuggestFillsBody({
 	roleRecency,
 	roleCounts,
 	actorMemberId,
+	signInIdentity,
 	onMutated,
 	busy,
 	setBusy,
@@ -185,7 +191,7 @@ function SuggestFillsBody({
 					(isSignInRequiredError(err) || isNotOnRosterError(err))
 				) {
 					toasted = true;
-					showWriteError(err, "Something went wrong.");
+					showWriteError(err, "Something went wrong.", signInIdentity);
 				}
 			}
 		}
@@ -194,7 +200,7 @@ function SuggestFillsBody({
 		try {
 			await onMutated();
 		} catch (err) {
-			showWriteError(err, "Couldn't refresh the agenda.");
+			showWriteError(err, "Couldn't refresh the agenda.", signInIdentity);
 		}
 		setBusy(false);
 		if (failed.length === 0) {

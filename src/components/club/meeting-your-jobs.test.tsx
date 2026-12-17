@@ -25,12 +25,26 @@ vi.mock("#/server/personal-meeting", () => ({
 }));
 
 vi.mock("#/server/slots", () => ({ confirmSlot: vi.fn() }));
+// The one-tap control (#1863) at the module edge. Default `ineligible`: the
+// control renders nothing, so every older test below still sees its link.
+vi.mock("#/lib/auth-client", () => ({
+	authClient: {
+		useSession: vi.fn(() => ({ data: null, isPending: false })),
+	},
+}));
+vi.mock("#/server/picked-member-sign-in", () => ({
+	getPickedMemberSignInTarget: vi.fn(async () => ({ kind: "ineligible" })),
+	sendPickedMemberSignIn: vi.fn(),
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), message: vi.fn() } }));
 vi.mock("#/components/write-error-toast", () => ({ showWriteError: vi.fn() }));
 
 const { confirmSlot } = await import("#/server/slots");
 const { toast } = await import("sonner");
 const { showWriteError } = await import("#/components/write-error-toast");
+const { getPickedMemberSignInTarget } = await import(
+	"#/server/picked-member-sign-in"
+);
 const { getPublicPersonalMeetingView } = await import(
 	"#/server/personal-meeting"
 );
@@ -214,6 +228,30 @@ describe("MeetingYourJobs (#1376)", () => {
 		expect(decodeURIComponent(href)).toContain(
 			"redirect=/club/harbor/meeting/2026-11-03",
 		);
+	});
+
+	// protects=a picked, signed-out member's speech-details row is the one-tap
+	//   button with the row's own sentence as the lead, and no /signin link.
+	// fails_when=the row is still a plain link for a picked member.
+	// no_claim=the send (one-tap-sign-in.test.tsx); the server answer is mocked.
+	it("gives a picked anonymous member the one-tap button for speech details", async () => {
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValueOnce({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		await renderCard(
+			makeView({
+				roles: [
+					role({ slotId: "sp1", roleName: "Speaker", roleKey: "speaker" }),
+				],
+			}),
+			{ source: "anon" },
+		);
+		expect(
+			await screen.findByRole("button", { name: /Email a sign-in link to/ }),
+		).toBeTruthy();
+		expect(screen.getByText("Sign in to add your speech details")).toBeTruthy();
+		expect(screen.queryByRole("link", { name: /Sign in to add/ })).toBeNull();
 	});
 
 	// protects=a cancelled meeting shows no card; fails_when=it renders;

@@ -37,7 +37,11 @@ vi.mock("#/server/slots", () => ({
 	releaseSlot: vi.fn(),
 }));
 
-vi.mock("#/components/write-error-toast", () => ({ showWriteError: vi.fn() }));
+vi.mock("#/components/write-error-toast", () => ({
+	showWriteError: vi.fn(),
+	currentPath: () => "/",
+	registerSignInSheetOpener: () => () => undefined,
+}));
 
 const claim = vi.mocked(claimSlot);
 const writeError = vi.mocked(showWriteError);
@@ -311,6 +315,7 @@ describe("SuggestFillsDialog (#58)", () => {
 		expect(writeError).toHaveBeenCalledWith(
 			refreshFailure,
 			"Couldn't refresh the agenda.",
+			undefined,
 		);
 		expect(props.onOpenChange).not.toHaveBeenCalled();
 		expect((confirmButton() as HTMLButtonElement).disabled).toBe(false);
@@ -324,7 +329,11 @@ describe("SuggestFillsDialog (#58)", () => {
 		await user.click(confirmButton());
 		expect(await screen.findAllByRole("alert")).toHaveLength(2);
 		expect(writeError).toHaveBeenCalledTimes(1);
-		expect(writeError).toHaveBeenCalledWith(refusal, "Something went wrong.");
+		expect(writeError).toHaveBeenCalledWith(
+			refusal,
+			"Something went wrong.",
+			undefined,
+		);
 	});
 
 	it("keeps an ordinary refusal inline only", async () => {

@@ -7,7 +7,10 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "#/components/ui/popover";
-import { showWriteError } from "#/components/write-error-toast";
+import {
+	type SignInIdentity,
+	showWriteError,
+} from "#/components/write-error-toast";
 import { opensCoverSheet } from "#/lib/cover-sheet-logic";
 import {
 	meetingRoleOptions,
@@ -42,6 +45,7 @@ export function MemberRolePicker({
 	onChanged,
 	scheduledAt,
 	onOwnLateRelease,
+	signInIdentity,
 	children,
 }: {
 	data: SeasonGridData;
@@ -54,6 +58,8 @@ export function MemberRolePicker({
 	 *  slots are shown for context but aren't clickable. */
 	canReassign: boolean;
 	actorMemberId: string;
+	/** The picked member: a sign-in refusal opens the one-tap sheet (#1863). */
+	signInIdentity?: SignInIdentity;
 	declined: boolean;
 	/**
 	 * Whether taking a decline BACK is offered (#762, ADR-0026).
@@ -94,7 +100,7 @@ export function MemberRolePicker({
 			toast.success(`Assigned ${o.label}.`);
 			await onChanged();
 		} catch (err) {
-			showWriteError(err, "Couldn't undo.");
+			showWriteError(err, "Couldn't undo.", signInIdentity);
 		} finally {
 			setBusy(null);
 		}
@@ -166,7 +172,7 @@ export function MemberRolePicker({
 			}
 			await onChanged();
 		} catch (err) {
-			showWriteError(err, "Couldn't update.");
+			showWriteError(err, "Couldn't update.", signInIdentity);
 		} finally {
 			setBusy(null);
 		}

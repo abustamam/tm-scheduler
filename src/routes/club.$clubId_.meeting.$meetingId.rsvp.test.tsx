@@ -36,6 +36,12 @@ vi.mock("#/server/personal-meeting", () => ({
 vi.mock("#/lib/auth-client", () => ({
 	authClient: { useSession: vi.fn() },
 }));
+// The one-tap control (#1863) at the module edge. Default `ineligible`: it
+// renders nothing, so every older case still sees its /signin link.
+vi.mock("#/server/picked-member-sign-in", () => ({
+	getPickedMemberSignInTarget: vi.fn(async () => ({ kind: "ineligible" })),
+	sendPickedMemberSignIn: vi.fn(),
+}));
 vi.mock("#/server/ballot-session-voter", () => ({
 	getBallotSessionVoter: vi.fn(),
 }));
@@ -69,6 +75,7 @@ import { getBallotSessionVoter } from "#/server/ballot-session-voter";
 import { submitGuestRsvp } from "#/server/guest-rsvp";
 import { getPublicMeetingByKey } from "#/server/meetings";
 import { getPublicPersonalMeetingView } from "#/server/personal-meeting";
+import { getPickedMemberSignInTarget } from "#/server/picked-member-sign-in";
 import { confirmSlot } from "#/server/slots";
 
 const CLUB_ID = "11111111-1111-4111-8111-111111111111";
@@ -314,6 +321,58 @@ describe("rsvp page", () => {
 		expect(changeLink?.querySelector("svg")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Can't make it" })).toBeNull();
 		expect(setPlannedAttendance).not.toHaveBeenCalled();
+	});
+
+	// protects=a picked, signed-out member who already answered gets the one-tap
+	//   button with "Sign in to change it" as its lead, not a /signin link.
+	// fails_when=the link stays for a picked member.
+	// no_claim=the send (one-tap-sign-in.test.tsx); the server answer is mocked.
+	it("signed out and already answered, picked: the one-tap button replaces the link", async () => {
+		signedOutAs(true);
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValueOnce({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		vi.mocked(getPublicPersonalMeetingView).mockResolvedValue(
+			view({ planStatus: "coming" }),
+		);
+		await renderPage();
+		expect(
+			await screen.findByRole("button", { name: /Email a sign-in link to/ }),
+		).toBeTruthy();
+		expect(screen.getByText("Sign in to change it").closest("a")).toBeNull();
+	});
+
+	// protects=the hand-off sign-in is the one-tap button, lead included, and
+	//   still writes nothing.
+	// fails_when=the /signin link stays, or the tap writes an answer.
+	// no_claim=as above.
+	it("signed out, holding a role, Can't make it, picked: the one-tap hand-off button", async () => {
+		signedOutAs(true);
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		try {
+			vi.mocked(getPublicPersonalMeetingView).mockResolvedValue(
+				view({ roles: [{ slotId: "s1", roleName: "Toastmaster" }] }),
+			);
+			await renderPage();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Can't make it" }),
+			);
+			expect(
+				await screen.findByRole("button", { name: /Email a sign-in link to/ }),
+			).toBeTruthy();
+			expect(
+				screen.getByText("Sign in to hand off Toastmaster").closest("a"),
+			).toBeNull();
+			expect(setPlannedAttendance).not.toHaveBeenCalled();
+		} finally {
+			vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+				kind: "ineligible",
+			});
+		}
 	});
 
 	it("signed out, holding a role, Can't make it: writes NOTHING and offers the hand-off sign-in", async () => {
