@@ -591,44 +591,31 @@ export function Kick({
  * at QR version 3-4, so that is a ~0.2mm module: about half what a phone camera
  * resolves across a table.
  *
- * 56, not the 72 (~19mm) #717 asked for, and the binding surface is the
- * EDITORIAL SHEET rather than the footer band. Measured on the real MCF
- * 2026-08-13 agenda through `print-page-count.ts`'s harness (macOS fonts — see
- * that file on why these are not the deployed page's numbers). `FitPage` FLOWS a
- * sheet onto a second page once it needs a scale under `MIN_FIT_SCALE`, which
- * for editorial is 1464px of content:
+ * 72 (~19mm), the size #717 asked for. It first shipped at 56 because the
+ * editorial sheet then stood 20.9px from `FitPage`'s flow cliff (1464px of
+ * content, the height past which a sheet needs a scale under `MIN_FIT_SCALE`
+ * and flows onto a second page), and 72 would have left it 4.9px — inside one
+ * wrapped line of cross-platform font variance. The agenda has since slimmed,
+ * and re-measured on the real MCF 2026-08-13 agenda through
+ * `print-page-count.ts`'s harness (Linux, Playwright's headless shell) the
+ * cliff is far off:
  *
- *                    editorial              grid            printed edge
- *                 height  slack   pt     height  slack     (ed / grid)
- *   QR 32 ....... 1428px  35.9  6.366    1406px  57.9    23.6px / 24.0px
- *   QR 48 ....... 1435px  28.9  6.335    1422px  41.9    35.3px / 35.6px
- *   QR 56 ....... 1443px  20.9  6.300    1430px  33.9    40.9px / 41.3px  ←
- *   QR 64 ....... 1451px  12.9  6.265    1438px  25.9    46.5px / 46.9px
- *   QR 72 ....... 1459px   4.9  6.231    1446px  17.9    52.0px / 52.5px
+ *                 flow slack          printed edge
+ *                ed      grid        ed      grid
+ *   QR 56 ..... 225.9    78.9       47.7    42.6
+ *   QR 64 ..... 217.9    70.9       54.1    48.4
+ *   QR 72 ..... 209.9    62.9       60.5    54.2   ←
+ *   QR 80 ..... 201.9    54.9       66.8    59.8
  *
- * 72 does NOT push a sheet, so #717's own escape clause ("if the footer band
- * cannot fit 72px without pushing a sheet") is not what picks 56. The MARGIN
- * does. `ballot-qr-print-fit.test.tsx`'s `MIN_FLOW_SLACK_PX` requires a layout
- * to stand at least one wrapped line (16px) clear of the cliff, because that is
- * the unit of disagreement between this harness on macOS and on CI's Ubuntu —
- * no webfont resolves here and the substitute moves where lines wrap. 72 leaves
- * 4.9px and 64 leaves 12.9px; both are inside one wrap of costing the club a
- * second sheet. 56 leaves 20.9px, which is also MORE than the 18.9px the 32px
- * code stands on in `main` today — so the bigger code does not spend editorial's
- * safety margin, it adds to it.
+ * GRID is now the binding surface (it has no footer stack for the code to hide
+ * beside, so it takes the full square). `ballot-qr-print-fit.test.tsx`'s
+ * `MIN_FLOW_SLACK_PX` requires 16px; 72 leaves grid ~4 wrapped lines clear.
  *
- * That is a judgement about measurement noise, not a rule from the issue, and
- * the maintainer may reasonably prefer 64 or 72 for the ~13% and ~27% larger
- * printed code. Overriding it means raising `MIN_FLOW_SLACK_PX` deliberately in
- * the same change.
- *
- * The rewrite below is what makes even 56 affordable, rather than headroom that
- * was lying around: hung beside the whole footer stack, a code up to ~41px costs
- * the sheet NOTHING. Inside the left/right row where #510 had it, 56 measured
- * 1469px and editorial FLOWED. Going past 56 is a decision about editorial's
- * density (#563), not about the QR.
+ * The code hangs beside the whole footer stack rather than inside the
+ * left/right row where #510 had it: there a ~39px square is free and every
+ * pixel past it costs the band one. Inside the row it cost its full height.
  */
-export const FOOTER_QR_PX = 56;
+export const FOOTER_QR_PX = 72;
 
 /**
  * The footer QR's caption, one line per entry (#1282). The code opens the
@@ -659,8 +646,8 @@ export const FOOTER_QR_CAPTION_LINES = [
  *
  * The QR is a flex sibling of the ENTIRE footer stack — the left/right line and
  * the disclaimer both — not a member of the left/right row. That is the whole
- * reason `FOOTER_QR_PX` can be 56 instead of 32: beside a two-line disclaimer
- * the code is free up to ~41px and cheap past it, where inside the row every
+ * reason `FOOTER_QR_PX` can be 72 instead of 32: beside a two-line disclaimer
+ * the code is free up to ~39px and cheap past it, where inside the row every
  * pixel of it was height the sheet had to find. It is still INLINE
  * (`display: inline-flex`) and still inside the same band — a block-level
  * addition below the band is the shape of change that pushes a printed page

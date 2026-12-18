@@ -125,11 +125,9 @@ const MIN_PRINTED_QR_PX = 32;
  * This is the bound that decides `FOOTER_QR_PX`, and it is deliberately NOT the
  * "costs the footer almost nothing" delta below — that one was authored in the
  * same change as the constant and calibrated against it, so treating it as the
- * size constraint would be circular. Measured against this rule instead, on the
- * real agenda: 56 leaves editorial 20.9px, 64 leaves 12.9px, 72 leaves 4.9px.
- * 56 is the largest size that passes, and it is also MORE margin than the 18.9px
- * the 32px code has on `main` today — so the bigger code does not spend any of
- * editorial's safety, it adds to it.
+ * size constraint would be circular. It picked 56 when #717 landed (72 then
+ * left editorial 4.9px); the agenda has since slimmed, and at 72 the tightest
+ * sheet, grid, stands 62.9px clear — see `FOOTER_QR_PX`'s table.
  */
 const MIN_FLOW_SLACK_PX = 16;
 
@@ -342,10 +340,8 @@ describe.skipIf(!hasChrome)(
 
 		it("keeps both one-page agendas on ONE sheet, a wrapped line clear of the cliff", () => {
 			const m = measure();
-			// Measured 20.9px of slack on editorial and 33.9px on grid, against
-			// `MIN_FLOW_SLACK_PX`. This is the bound that picked `FOOTER_QR_PX`:
-			// 64 leaves editorial 12.9px and 72 leaves 4.9px, both under one wrapped
-			// line of the variance this harness carries.
+			// At 72, measured 209.9px of slack on editorial and 62.9px on grid,
+			// against `MIN_FLOW_SLACK_PX` — see `FOOTER_QR_PX`'s table.
 			//
 			// Grid is the layout with the least to give and the one a club gets by
 			// default: it hand-rolls its officer band, so unlike `DarkFooter` there
@@ -392,15 +388,16 @@ describe.skipIf(!hasChrome)(
 			//
 			// The QR is a flex sibling of the ENTIRE `DarkFooter` stack — the
 			// left/right line and the two-line disclaimer both — so a square up to
-			// ~41px is free and 56 costs 15px. Put it back inside the left/right
+			// ~39px is free and 72 costs 33px. Put it back inside the left/right
 			// row, where #510 had it, and the band takes the square's full height:
-			// 41px, which is what carried editorial over the cliff.
+			// 72px, more than double — the shape that once carried editorial over
+			// the cliff.
 			//
 			// An absolute pixel ceiling rather than one stated against
 			// `FOOTER_QR_PX`, which would move with the number it constrains. This
 			// is NOT what picked that number — see `MIN_FLOW_SLACK_PX` — it is what
 			// keeps the structure that made the number affordable.
-			expect(m.edBandQr - m.edBandNone).toBeLessThanOrEqual(24);
+			expect(m.edBandQr - m.edBandNone).toBeLessThanOrEqual(40);
 
 			// The contrast that makes the line above a measurement rather than a
 			// coincidence: grid has no stack for the code to hide in, so its sheet
