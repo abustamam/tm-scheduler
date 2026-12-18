@@ -579,10 +579,9 @@ export function Kick({
 }
 
 /**
- * The printed scan-to-vote QR's edge, in CSS px. ONE number for every printed
- * ballot QR — `DarkFooter` below, and `GridLayout`'s and `SpaciousLayout`'s
- * hand-rolled copies (`meeting-agenda-print.tsx`). Two literals is how the
- * first two drifted (#717).
+ * The printed meeting-page QR's edge, in CSS px. ONE number for every printed
+ * agenda QR, all rendered by `PrintedMeetingQr` below. Two literals is how
+ * the first two copies drifted (#717).
  *
  * It shipped at 32, which is ~8.5mm at the 96dpi `@page` assumes, and less than
  * that in the hand: the one-page layouts sit inside `FitPage`, so the code
@@ -648,7 +647,7 @@ export const FOOTER_QR_CAPTION_LINES = [
  *   caption and the smallest gap, and not `flex: none`, because it sits inside
  *   an inline run rather than beside a stack.
  */
-export type PrintedQrPlacement = "footer" | "header" | "spacious" | "grid";
+type PrintedQrPlacement = "footer" | "header" | "spacious" | "grid";
 
 const PRINTED_QR_SPEC: Record<
 	PrintedQrPlacement,
@@ -661,10 +660,18 @@ const PRINTED_QR_SPEC: Record<
 		/** In an inline run: no `flex: none`, no right-aligned caption. */
 		inline?: boolean;
 		quietZone?: boolean;
+		/** Adds `data-header-qr`, the hook the header-placement tests select. */
+		headerHook?: boolean;
 	}
 > = {
 	footer: { gap: 7, captionPx: 6.5, captionLineHeight: 1.2 },
-	header: { gap: 8, captionPx: 6.5, captionLineHeight: 1.2, quietZone: true },
+	header: {
+		gap: 8,
+		captionPx: 6.5,
+		captionLineHeight: 1.2,
+		quietZone: true,
+		headerHook: true,
+	},
 	spacious: { gap: 7, captionPx: 7, captionLineHeight: 1.2 },
 	grid: {
 		gap: 5,
@@ -725,7 +732,7 @@ export function PrintedMeetingQr({
 	return (
 		<span
 			className="footer-qr"
-			{...(placement === "header" ? { "data-header-qr": "" } : {})}
+			{...(spec.headerHook ? { "data-header-qr": "" } : {})}
 			style={{
 				...(spec.inline ? {} : { flex: "none" }),
 				display: "inline-flex",

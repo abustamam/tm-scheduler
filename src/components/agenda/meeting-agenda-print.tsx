@@ -105,10 +105,10 @@ type Props = {
 	// print route's client-side origin effect fires. It replaced #510's ballot
 	// URL and, unlike it, is present whether or not the club votes on phones.
 	// Threaded to every layout, including `GridLayout` — the default layout, so
-	// the club that prints instead of projecting gets it too. Three layouts
-	// put it in their shared `DarkFooter`; `GridLayout` has no `DarkFooter`
-	// (see its own file-header note) and renders a smaller copy inline in its
-	// hand-rolled officer footer instead.
+	// the club that prints instead of projecting gets it too. Every layout
+	// renders it through `PrintedMeetingQr` (`print-theme.tsx`): editorial in
+	// its header band, timing and spacious page 2 in `DarkFooter`, grid and
+	// spacious page 1 in their hand-rolled officer footers.
 	qrUrl?: string;
 	/** Told when a one-sheet or Spacious sheet is too long to scale legibly and is
 	 *  about to flow onto extra pages (#1225), once it has also been tried at
@@ -1216,10 +1216,6 @@ function RunNarrative({
  * footer put it last. The band grows to hold it: measured 37px taller on the
  * MCF agenda, against the 33px the code cost in the footer, and held under
  * 48px by `ballot-qr-print-fit.test.tsx`.
- *
- * The wrapper keeps the class `footer-qr`: that class means "the printed
- * meeting-page QR" — `PRINT_PAGE_CSS`'s break-inside rule and every QR test
- * select on it — not where on the sheet it sits.
  */
 function HeaderBand({
 	header,
