@@ -36,7 +36,14 @@ import {
 	createRouter,
 	RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1328,5 +1335,102 @@ describe("PersonalMeetingBody — the next-step card (#1689)", () => {
 		expect(
 			card.compareDocumentPosition(rsvp) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
+	});
+});
+
+describe("PersonalMeetingBody — the speech-details deep link", () => {
+	const SLOT = "66666666-6666-4666-8666-666666666666";
+	const speakerView = (speechTitle: string | null) =>
+		makeView({
+			roles: [
+				{
+					slotId: SLOT,
+					roleName: "Speaker",
+					roleKey: "speaker",
+					speechTitle,
+					status: "claimed",
+				},
+			],
+		});
+	const SPEECH_HREF = `/club/harbor-city/meeting/2026-09-05?speech=${SLOT}#slot-${SLOT}`;
+	const LEAD = "Sign in to add your speech details";
+	beforeEach(() => {
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+			kind: "ineligible",
+		});
+	});
+
+	// protects=a signed-in speaker's row opens the speech sheet, not the bare page; fails_when=the row links to duty.href; no_claim=the sheet opening (agenda test)
+	it("links a signed-in speaker's row to the open speech sheet", async () => {
+		await renderBody(speakerView(null), false);
+		const row = screen.getByRole("link", { name: /Add your speech details/ });
+		expect(row.getAttribute("href")).toBe(SPEECH_HREF);
+	});
+
+	// protects=a name-picked speaker is told a sign-in is needed, and the one-tap returns to the speech sheet; fails_when=the prompt is dropped or returns to the bare page; no_claim=the send
+	it("offers a name-picked speaker the one-tap sign-in, returning to the speech sheet", async () => {
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		await renderBody(speakerView(null), true);
+		// The page also carries the RSVP's one-tap; take the one under THIS lead.
+		const lead = await screen.findByText(LEAD);
+		await userEvent.click(
+			within(lead.parentElement as HTMLElement).getByRole("button", {
+				name: /Email a sign-in link to/,
+			}),
+		);
+		const { sendPickedMemberSignIn } = await import(
+			"#/server/picked-member-sign-in"
+		);
+		expect(sendPickedMemberSignIn).toHaveBeenCalledWith({
+			data: expect.objectContaining({ returnTo: SPEECH_HREF }),
+		});
+	});
+
+	// protects=when the one-tap is unavailable the row is today's link, now pointing at the sheet; fails_when=the fallback keeps the bare page
+	it("falls back to the plain row linking the speech sheet when the one-tap is ineligible", async () => {
+		await renderBody(speakerView(null), true);
+		const row = await screen.findByRole("link", {
+			name: /Add your speech details/,
+		});
+		expect(row.getAttribute("href")).toBe(SPEECH_HREF);
+	});
+
+	// protects=a saved title shows its value with no sign-in prompt, and still opens the sheet to edit; fails_when=a done row prompts for sign-in
+	it("shows a saved title with no sign-in prompt, linking to the sheet", async () => {
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValue({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		await renderBody(speakerView("Ice Breaker"), true);
+		await screen.findByRole("link", { name: /Add your speech details/ });
+		expect(screen.queryByText(LEAD)).toBeNull();
+		const row = screen.getByRole("link", { name: /Add your speech details/ });
+		expect(row.getAttribute("href")).toBe(SPEECH_HREF);
+	});
+
+	// protects=other duties keep their own href; fails_when=the speech href leaks onto a different duty
+	it("leaves other duties' links alone", async () => {
+		await renderBody(
+			makeView({
+				roles: [
+					{
+						slotId: SLOT,
+						roleName: "Grammarian",
+						roleKey: "grammarian",
+						speechTitle: null,
+						status: "claimed",
+					},
+				],
+			}),
+			false,
+		);
+		const hrefs = screen
+			.getAllByRole("link")
+			.map((a) => a.getAttribute("href") ?? "");
+		expect(hrefs.some((h) => h.endsWith("/me/word"))).toBe(true);
+		expect(hrefs.some((h) => h.includes("speech="))).toBe(false);
 	});
 });

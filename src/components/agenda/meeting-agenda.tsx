@@ -1,5 +1,5 @@
 import { Loader2, Trash2 } from "lucide-react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SuggestFillsDialog } from "#/components/agenda/suggest-fills-dialog";
 import { AssignSlotSheet } from "#/components/club/assign-slot-sheet";
@@ -139,6 +139,11 @@ export interface MeetingAgendaProps {
 	 *  sheet is queued offline; without it nothing changes. */
 	offlineMinutes?: OfflineMinutesHandle;
 	slots: AgendaSlot[];
+	/** A speaker slot whose "Edit speech" sheet opens on arrival (`?speech=`),
+	 *  when this viewer may edit it; otherwise nothing happens. Fires once. */
+	openSpeechSlotId?: string;
+	/** Called once the request above is settled, so the route can strip it. */
+	onOpenSpeechHandled?: () => void;
 	/** Members-only stored introductions by slot id (#1480); `null` for a viewer
 	 *  who may not read them, which hides the field on the Edit speech sheet. */
 	speechIntroductions?: Record<string, string> | null;
@@ -258,6 +263,8 @@ const CATEGORY_LABELS: Record<string, string> = {
  */
 export function MeetingAgenda({
 	slots,
+	openSpeechSlotId,
+	onOpenSpeechHandled,
 	viewer,
 	actions,
 	roster,
@@ -307,6 +314,35 @@ export function MeetingAgenda({
 	const [assignSlot, setAssignSlot] = useState<AgendaSlot | null>(null);
 	const [suggestOpen, setSuggestOpen] = useState(false);
 	const [editSpeechSlot, setEditSpeechSlot] = useState<AgendaSlot | null>(null);
+	// `?speech=<slotId>` (the "add your speech details" link): open the sheet once, for a
+	// viewer who may edit THAT speech. Anyone else gets the plain page.
+	const speechHandledRef = useRef<string | null>(null);
+	const onOpenSpeechHandledRef = useRef(onOpenSpeechHandled);
+	onOpenSpeechHandledRef.current = onOpenSpeechHandled;
+	const canManageForSpeech = viewer.canManage;
+	const canEditOwnSpeechForSpeech = viewer.canEditOwnSpeech;
+	useEffect(() => {
+		if (!openSpeechSlotId || speechHandledRef.current === openSpeechSlotId) {
+			return;
+		}
+		const slot = slots.find((s) => s.id === openSpeechSlotId);
+		if (!slot) return;
+		speechHandledRef.current = openSpeechSlotId;
+		const mayEdit =
+			slot.isSpeakerRole &&
+			(canManageForSpeech ||
+				(canEditOwnSpeechForSpeech &&
+					currentMemberId !== null &&
+					slot.assigneeId === currentMemberId));
+		if (mayEdit) setEditSpeechSlot(slot);
+		onOpenSpeechHandledRef.current?.();
+	}, [
+		openSpeechSlotId,
+		slots,
+		canManageForSpeech,
+		canEditOwnSpeechForSpeech,
+		currentMemberId,
+	]);
 	const [takeoverSlot, setTakeoverSlot] = useState<AgendaSlot | null>(null);
 	const [contactPendingId, setContactPendingId] = useState<string | null>(null);
 

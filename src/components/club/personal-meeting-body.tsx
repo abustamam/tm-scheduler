@@ -110,6 +110,7 @@ import {
 	personalMeetingHref,
 	ROLE_CONFIRM_PROMPT,
 	type RoleDuty,
+	speechDetailsHref,
 } from "#/lib/role-duties";
 import {
 	DUTY_TOAST_MS,
@@ -605,18 +606,42 @@ export function PersonalMeetingBody({
 													{/* `duty.href` as given — the duty registry owns
 													    where a duty is done, and #666 is moving those
 													    targets. Never hardcode one here. */}
-													<Link to={duty.href(target)} className={DUTY_ROW}>
-														<DutyMark done={done} />
-														{/* A done duty shows its saved value (#1688), which can
-														    be long and unbroken, so it wraps inside the row. */}
-														<span
-															className={`${showsValue ? "text-muted-foreground" : dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
-														>
-															{showsValue && duty.doneLabel
+													{(() => {
+														const isSpeech = duty.id === "speech_details";
+														const href = isSpeech
+															? speechDetailsHref(target, role.slotId)
+															: duty.href(target);
+														const row = (label: string) => (
+															<Link to={href} className={DUTY_ROW}>
+																<DutyMark done={done} />
+																{/* A done duty shows its saved value (#1688), which can
+																    be long and unbroken, so it wraps inside the row. */}
+																<span
+																	className={`${showsValue ? "text-muted-foreground" : dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
+																>
+																	{label}
+																</span>
+															</Link>
+														);
+														const label =
+															showsValue && duty.doneLabel
 																? duty.doneLabel(dutyCtx)
-																: duty.label}
-														</span>
-													</Link>
+																: duty.label;
+														// A name-picked viewer cannot save a speech (it needs a
+														// session), so say so here instead of dropping them on a
+														// page with no way in. A done title shows as it does today.
+														return isSpeech && !done && canRepick ? (
+															<SignInPrompt
+																clubId={signInIdentity?.clubId}
+																memberId={signInIdentity?.memberId}
+																returnTo={href}
+																lead="Sign in to add your speech details"
+																fallback={() => row(label)}
+															/>
+														) : (
+															row(label)
+														);
+													})()}
 												</li>
 											);
 										})

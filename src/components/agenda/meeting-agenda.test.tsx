@@ -1738,3 +1738,85 @@ describe("MeetingAgenda action rows below sm (#1843)", () => {
 		expect(c).not.toContain("min-h-11");
 	});
 });
+
+// `?speech=<slotId>` opens the Edit speech sheet for the viewer who may edit
+// that speech (the "add your speech details" link), and does nothing otherwise.
+describe("MeetingAgenda opens the speech sheet from ?speech= (openSpeechSlotId)", () => {
+	const mine = slot({
+		id: "sp-open",
+		roleName: "Speaker",
+		category: "speaker",
+		isSpeakerRole: true,
+		status: "claimed",
+		assigneeId: "me",
+		assigneeName: "Mia Pick",
+	});
+	const toastmaster = slot({
+		id: "tm-open",
+		roleName: "Toastmaster of the Day",
+		category: "leadership",
+		isSpeakerRole: false,
+		status: "claimed",
+		assigneeId: "me",
+		assigneeName: "Mia Pick",
+	});
+	const viewerFor = (over: Partial<Parameters<typeof meetingViewer>[0]>) =>
+		meetingViewer({
+			currentMemberId: "me",
+			canManage: false,
+			isTmod: false,
+			isGrammarian: false,
+			isEditableWindow: true,
+			...over,
+		});
+	afterEach(() => {
+		cleanup();
+		document.body.style.pointerEvents = "";
+		document.body.removeAttribute("data-scroll-locked");
+	});
+	const open = (
+		viewer: ReturnType<typeof meetingViewer>,
+		slotId: string,
+		onOpenSpeechHandled = vi.fn(),
+	) => {
+		renderAgenda(viewer, [mine, toastmaster], undefined, undefined, {
+			speechIntroductions: {},
+			openSpeechSlotId: slotId,
+			onOpenSpeechHandled,
+		});
+		return onOpenSpeechHandled;
+	};
+
+	it("a signed-in holder arrives with the sheet open, and the route is told once", async () => {
+		const handled = open(viewerFor({ isSignedIn: true }), "sp-open");
+		expect(await screen.findByLabelText("Introduction")).toBeTruthy();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("a name-picked viewer (no session) gets no sheet, and the param is still consumed", () => {
+		const handled = open(viewerFor({ isSignedIn: false }), "sp-open");
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("a slot that is not a speaker role never opens the sheet", () => {
+		const handled = open(viewerFor({ isSignedIn: true }), "tm-open");
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("someone else's speech does not open for a signed-in non-manager", () => {
+		const theirs = { ...mine, assigneeId: "other" } as AgendaSlot;
+		renderAgenda(
+			viewerFor({ isSignedIn: true }),
+			[theirs],
+			undefined,
+			undefined,
+			{
+				speechIntroductions: {},
+				openSpeechSlotId: "sp-open",
+			},
+		);
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+	});
+});

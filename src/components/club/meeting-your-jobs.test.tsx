@@ -205,8 +205,8 @@ describe("MeetingYourJobs (#1376)", () => {
 		expect(rows).toHaveLength(2);
 		expect(rows[0].textContent).toContain("Done:");
 		expect(rows[1].textContent).toContain("To do:");
-		expect(rows[0].getAttribute("href")).toBe("#slot-sp1");
-		expect(rows[1].getAttribute("href")).toBe("#slot-sp2");
+		expect(rows[0].getAttribute("href")).toContain("speech=sp1#slot-sp1");
+		expect(rows[1].getAttribute("href")).toContain("speech=sp2#slot-sp2");
 	});
 
 	// protects=anon speech link goes to sign-in with a return path; fails_when=an
@@ -226,7 +226,7 @@ describe("MeetingYourJobs (#1376)", () => {
 		const href = link.getAttribute("href") ?? "";
 		expect(href.startsWith("/signin")).toBe(true);
 		expect(decodeURIComponent(href)).toContain(
-			"redirect=/club/harbor/meeting/2026-11-03",
+			"redirect=/club/harbor/meeting/2026-11-03?speech=sp1#slot-sp1",
 		);
 	});
 
@@ -374,7 +374,7 @@ describe("MeetingYourJobs (#1376)", () => {
 			name: /Add your speech details/,
 		});
 		expect(link.textContent).toContain("Done:");
-		expect(link.getAttribute("href")).toBe("#slot-sp1");
+		expect(link.getAttribute("href")).toContain("speech=sp1#slot-sp1");
 		expect(screen.queryByText(/Sign in to add/)).toBeNull();
 	});
 
