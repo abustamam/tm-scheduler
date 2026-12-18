@@ -198,6 +198,7 @@ const PARTS: readonly { id: string; layout: AgendaLayout; qr: boolean }[] = [
 	{ id: "gr-qr", layout: "grid", qr: true },
 	{ id: "gr-none", layout: "grid", qr: false },
 	{ id: "tm-qr", layout: "timing", qr: true },
+	{ id: "tm-none", layout: "timing", qr: false },
 	{ id: "sp-qr", layout: "spacious", qr: true },
 	{ id: "sp-none", layout: "spacious", qr: false },
 ];
@@ -224,6 +225,9 @@ const SELECTORS = {
 	grSheetQr: "#gr-qr [data-fit-inner]",
 	grSheetNone: "#gr-none [data-fit-inner]",
 	grQrBox: "#gr-qr .footer-qr",
+	edHeaderQrBox: "#ed-qr [data-header-qr]",
+	tmBandQr: "#tm-qr .agenda-page:nth-of-type(1) [data-print-footer]",
+	tmBandNone: "#tm-none .agenda-page:nth-of-type(1) [data-print-footer]",
 	tmSheet1Qr: "#tm-qr .agenda-page:nth-of-type(1) [data-fit-inner]",
 	tmQrBox1: "#tm-qr .agenda-page:nth-of-type(1) .footer-qr",
 	spSheet1Qr: "#sp-qr .agenda-page:nth-of-type(1) [data-fit-inner]",
@@ -385,26 +389,34 @@ describe.skipIf(!hasChrome)(
 			const m = measure();
 			// Measured on the BAND, not inferred from the sheet: a sheet-height
 			// delta cannot tell a footer that grew from a run of show that did.
+			// Timing's page 1, because editorial no longer carries its code in
+			// `DarkFooter` (it moved to the header, below) and timing's page 1 is
+			// the `DarkFooter` sheet with a QR and a real run of show.
 			//
 			// The QR is a flex sibling of the ENTIRE `DarkFooter` stack — the
 			// left/right line and the two-line disclaimer both — so a square up to
 			// ~39px is free and 72 costs 33px. Put it back inside the left/right
-			// row, where #510 had it, and the band takes the square's full height:
-			// 72px, more than double — the shape that once carried editorial over
-			// the cliff.
+			// row, where #510 had it, and the band takes the square's full height.
 			//
 			// An absolute pixel ceiling rather than one stated against
-			// `FOOTER_QR_PX`, which would move with the number it constrains. This
-			// is NOT what picked that number — see `MIN_FLOW_SLACK_PX` — it is what
-			// keeps the structure that made the number affordable.
-			expect(m.edBandQr - m.edBandNone).toBeLessThanOrEqual(40);
+			// `FOOTER_QR_PX`, which would move with the number it constrains.
+			expect(m.tmBandQr - m.tmBandNone).toBeLessThanOrEqual(40);
+		});
 
-			// The contrast that makes the line above a measurement rather than a
-			// coincidence: grid has no stack for the code to hide in, so its sheet
-			// takes the whole square. Measured 43px against editorial's 15.
-			expect(m.grSheetQr - m.grSheetNone).toBeGreaterThan(
-				m.edSheetQr - m.edSheetNone,
-			);
+		it("puts editorial's code in the header band, not the footer", () => {
+			const m = measure();
+			// The code sits at the header's right, after Theme and Word of the
+			// Day. The header box is measured directly so a code that fell back
+			// into `DarkFooter` cannot pass on the footer's copy.
+			expect(m.edHeaderQrBox).toBeGreaterThanOrEqual(FOOTER_QR_PX);
+			// The footer band no longer grows with the code: same height with
+			// and without a URL. 2px of tolerance for sub-pixel rounding.
+			expect(Math.abs(m.edBandQr - m.edBandNone)).toBeLessThanOrEqual(2);
+			// What it costs the sheet instead: the header row grows to hold the
+			// square and its white quiet zone. Measured 37px, against the 33px
+			// the code cost in the footer; 48 allows for font variance but fails
+			// a header that grows by the square's full height plus its caption.
+			expect(m.edSheetQr - m.edSheetNone).toBeLessThanOrEqual(48);
 		});
 
 		it("leaves the footer band alone before the QR's URL is known (AC 7)", () => {

@@ -1402,6 +1402,28 @@ describe("MeetingAgendaPrint — the footer QR (#510, #913)", () => {
 		});
 	}
 
+	it("puts the editorial layout's QR in the header band, not the footer", () => {
+		// Editorial's code moved from `DarkFooter` to `HeaderBand`, beside Theme
+		// and Word of the Day. Exactly one code on the sheet, inside the header,
+		// none inside the footer band.
+		const { container } = render(
+			<MeetingAgendaPrint
+				layout="editorial"
+				header={header}
+				roles={[{ label: "Toastmaster", name: "Lee P." }]}
+				officers={[{ office: "President", name: "Pat Lee" }]}
+				explainers={[]}
+				rows={rows}
+				qrUrl={QR_URL}
+			/>,
+		);
+		expect(container.querySelectorAll(".footer-qr")).toHaveLength(1);
+		expect(container.querySelector("[data-header-qr] svg")).not.toBeNull();
+		const footer = container.querySelector("[data-print-footer]");
+		expect(footer).not.toBeNull();
+		expect(footer?.querySelector(".footer-qr")).toBeNull();
+	});
+
 	// #717's other half, and the one a reader cannot see on screen: both sheets
 	// of a two-sheet layout scroll past in one view, and page 1 was never passed
 	// a `qrUrl` at all. A club printing that agenda double-sided handed out a
