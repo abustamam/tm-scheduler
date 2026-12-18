@@ -579,10 +579,9 @@ export function Kick({
 }
 
 /**
- * The printed scan-to-vote QR's edge, in CSS px. ONE number for every printed
- * ballot QR — `DarkFooter` below, and `GridLayout`'s and `SpaciousLayout`'s
- * hand-rolled copies (`meeting-agenda-print.tsx`). Two literals is how the
- * first two drifted (#717).
+ * The printed meeting-page QR's edge, in CSS px. ONE number for every printed
+ * agenda QR, all rendered by `PrintedMeetingQr` below. Two literals is how
+ * the first two copies drifted (#717).
  *
  * It shipped at 32, which is ~8.5mm at the 96dpi `@page` assumes, and less than
  * that in the hand: the one-page layouts sit inside `FitPage`, so the code
@@ -620,13 +619,132 @@ export const FOOTER_QR_PX = 72;
 /**
  * The footer QR's caption, one line per entry (#1282). The code opens the
  * meeting page in the room, whose strip now leads with Vote and "Leave
- * feedback", so the caption names both. Three print sites render it; one
- * constant so they cannot drift apart.
+ * feedback", so the caption names both. Rendered by `PrintedMeetingQr`.
  */
 export const FOOTER_QR_CAPTION_LINES = [
 	"Scan for",
 	"meeting & feedback",
 ] as const;
+
+/**
+ * Where a printed meeting-page QR sits, which decides its spacing, caption size
+ * and which side the caption is on. One entry per print site; the code's edge
+ * is `FOOTER_QR_PX` on all of them.
+ *
+ * - `footer`: `DarkFooter`. The caption is two lines (#913), down from the
+ *   ballot code's three: the band is short of WIDTH, since every pixel the
+ *   caption takes comes off the disclaimer beside it, and a disclaimer pushed
+ *   from two printed lines to three is 10px the sheet has to find. The lines
+ *   are broken by hand, not by a width cap, so the wrap points read well
+ *   whatever fallback font the platform picks.
+ * - `header`: editorial's `HeaderBand`. A white quiet zone around the code,
+ *   because the band is a dark gradient and a code printed edge-to-edge on it
+ *   scans worse than one with a margin of its own background.
+ * - `spacious`: `SpaciousLayout`'s page-1 officer band, with a slightly larger
+ *   caption.
+ * - `grid`: `GridLayout`'s officer footer, which has no headroom (see that
+ *   layout's file-header note): the code before the caption, the smallest
+ *   caption and the smallest gap, and not `flex: none`, because it sits inside
+ *   an inline run rather than beside a stack.
+ */
+type PrintedQrPlacement = "footer" | "header" | "spacious" | "grid";
+
+const PRINTED_QR_SPEC: Record<
+	PrintedQrPlacement,
+	{
+		gap: number;
+		captionPx: number;
+		captionLineHeight: number;
+		/** The caption after the code instead of before it. */
+		codeFirst?: boolean;
+		/** In an inline run: no `flex: none`, no right-aligned caption. */
+		inline?: boolean;
+		quietZone?: boolean;
+		/** Adds `data-header-qr`, the hook the header-placement tests select. */
+		headerHook?: boolean;
+	}
+> = {
+	footer: { gap: 7, captionPx: 6.5, captionLineHeight: 1.2 },
+	header: {
+		gap: 8,
+		captionPx: 6.5,
+		captionLineHeight: 1.2,
+		quietZone: true,
+		headerHook: true,
+	},
+	spacious: { gap: 7, captionPx: 7, captionLineHeight: 1.2 },
+	grid: {
+		gap: 5,
+		captionPx: 6,
+		captionLineHeight: 1.15,
+		codeFirst: true,
+		inline: true,
+	},
+};
+
+/**
+ * The printed meeting-page QR with its "Scan for / meeting & feedback"
+ * caption. Every printed agenda renders the code through this, so the size, the
+ * caption and the `footer-qr` class cannot drift between sites.
+ *
+ * The class keeps its historical name: `PRINT_PAGE_CSS`'s break-inside rule and
+ * every QR test select on `.footer-qr` as "the printed meeting-page QR", which
+ * includes editorial's copy in the header.
+ */
+export function PrintedMeetingQr({
+	url,
+	placement,
+}: {
+	url: string;
+	placement: PrintedQrPlacement;
+}) {
+	const spec = PRINTED_QR_SPEC[placement];
+	const caption = (
+		<span
+			style={{
+				fontSize: spec.captionPx,
+				lineHeight: spec.captionLineHeight,
+				color: "rgba(255,255,255,.85)",
+				fontWeight: 700,
+				...(spec.inline ? {} : { textAlign: "right" as const }),
+			}}
+		>
+			{FOOTER_QR_CAPTION_LINES[0]}
+			<br />
+			{FOOTER_QR_CAPTION_LINES[1]}
+		</span>
+	);
+	const svg = <QRCodeSVG value={url} size={FOOTER_QR_PX} marginSize={0} />;
+	const code = spec.quietZone ? (
+		<span
+			style={{
+				display: "inline-flex",
+				background: "#fff",
+				padding: 3,
+				borderRadius: 3,
+			}}
+		>
+			{svg}
+		</span>
+	) : (
+		svg
+	);
+	return (
+		<span
+			className="footer-qr"
+			{...(spec.headerHook ? { "data-header-qr": "" } : {})}
+			style={{
+				...(spec.inline ? {} : { flex: "none" }),
+				display: "inline-flex",
+				alignItems: "center",
+				gap: spec.gap,
+			}}
+		>
+			{spec.codeFirst ? code : caption}
+			{spec.codeFirst ? caption : code}
+		</span>
+	);
+}
 
 /**
  * The dark page footer: a left/right line plus the non-affiliation disclaimer.
@@ -640,9 +758,8 @@ export const FOOTER_QR_CAPTION_LINES = [
  * BOTH two-sheet layouts print two sides, and a club printing either
  * double-sided was handing out a front side with no code on it.
  * `GridLayout` and `SpaciousLayout`'s page 1 hand-roll their own officer bands
- * instead of this component (see `GridLayout`'s "NO HEADROOM LEFT" note) and
- * carry their own copies of the same QR, at the same `FOOTER_QR_PX`, rather
- * than one here.
+ * instead of this component (see `GridLayout`'s "NO HEADROOM LEFT" note); all
+ * of them, and editorial's header, render the code through `PrintedMeetingQr`.
  *
  * The QR is a flex sibling of the ENTIRE footer stack — the left/right line and
  * the disclaimer both — not a member of the left/right row. That is the whole
@@ -718,41 +835,7 @@ export function DarkFooter({
 							: TOASTMASTERS_DISCLAIMER}
 					</p>
 				</div>
-				{qrUrl ? (
-					<span
-						className="footer-qr"
-						style={{
-							flex: "none",
-							display: "inline-flex",
-							alignItems: "center",
-							gap: 7,
-						}}
-					>
-						{/* Two lines (#913), down from the ballot code's three. The
-						    band is the thing that is genuinely scarce HORIZONTALLY:
-						    every pixel this caption takes comes off the disclaimer's
-						    column beside it, and a disclaimer pushed from two printed
-						    lines to three is 10px the sheet has to find. Broken by
-						    hand rather than by a width cap so the wrap points are the
-						    readable ones and not wherever the platform's fallback font
-						    lands. The caption (`FOOTER_QR_CAPTION_LINES`) is two short lines,
-						    which is what keeps the band at its two-line height. */}
-						<span
-							style={{
-								fontSize: 6.5,
-								lineHeight: 1.2,
-								color: "rgba(255,255,255,.85)",
-								fontWeight: 700,
-								textAlign: "right",
-							}}
-						>
-							{FOOTER_QR_CAPTION_LINES[0]}
-							<br />
-							{FOOTER_QR_CAPTION_LINES[1]}
-						</span>
-						<QRCodeSVG value={qrUrl} size={FOOTER_QR_PX} marginSize={0} />
-					</span>
-				) : null}
+				{qrUrl ? <PrintedMeetingQr url={qrUrl} placement="footer" /> : null}
 			</div>
 		</div>
 	);

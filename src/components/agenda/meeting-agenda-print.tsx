@@ -6,7 +6,6 @@
 // slots, officers, and run-of-show. The club's district, mission, and
 // meeting-schedule are optional free-text profile fields: each renders in its
 // designated slot when set and is omitted gracefully (no empty label) when not.
-import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useRef, useState } from "react";
 import {
 	type RosterEntry,
@@ -30,8 +29,6 @@ import { ClubLogo } from "./club-logo";
 import {
 	DarkFooter,
 	FitPage,
-	FOOTER_QR_CAPTION_LINES,
-	FOOTER_QR_PX,
 	FOREST,
 	GREEN,
 	HAIR,
@@ -43,6 +40,7 @@ import {
 	OPEN,
 	PAGE_H,
 	PAGE_W,
+	PrintedMeetingQr,
 	RED,
 	SANS,
 	SEAFOAM,
@@ -107,10 +105,10 @@ type Props = {
 	// print route's client-side origin effect fires. It replaced #510's ballot
 	// URL and, unlike it, is present whether or not the club votes on phones.
 	// Threaded to every layout, including `GridLayout` — the default layout, so
-	// the club that prints instead of projecting gets it too. Three layouts
-	// put it in their shared `DarkFooter`; `GridLayout` has no `DarkFooter`
-	// (see its own file-header note) and renders a smaller copy inline in its
-	// hand-rolled officer footer instead.
+	// the club that prints instead of projecting gets it too. Every layout
+	// renders it through `PrintedMeetingQr` (`print-theme.tsx`): editorial in
+	// its header band, timing and spacious page 2 in `DarkFooter`, grid and
+	// spacious page 1 in their hand-rolled officer footers.
 	qrUrl?: string;
 	/** Told when a one-sheet or Spacious sheet is too long to scale legibly and is
 	 *  about to flow onto extra pages (#1225), once it has also been tried at
@@ -1218,10 +1216,6 @@ function RunNarrative({
  * footer put it last. The band grows to hold it: measured 37px taller on the
  * MCF agenda, against the 33px the code cost in the footer, and held under
  * 48px by `ballot-qr-print-fit.test.tsx`.
- *
- * The wrapper keeps the class `footer-qr`: that class means "the printed
- * meeting-page QR" — `PRINT_PAGE_CSS`'s break-inside rule and every QR test
- * select on it — not where on the sheet it sits.
  */
 function HeaderBand({
 	header,
@@ -1304,45 +1298,7 @@ function HeaderBand({
 						</div>
 					) : null}
 				</div>
-				{qrUrl ? (
-					<span
-						className="footer-qr"
-						data-header-qr=""
-						style={{
-							flex: "none",
-							display: "inline-flex",
-							alignItems: "center",
-							gap: 8,
-						}}
-					>
-						<span
-							style={{
-								fontSize: 6.5,
-								lineHeight: 1.2,
-								color: "rgba(255,255,255,.85)",
-								fontWeight: 700,
-								textAlign: "right",
-							}}
-						>
-							{FOOTER_QR_CAPTION_LINES[0]}
-							<br />
-							{FOOTER_QR_CAPTION_LINES[1]}
-						</span>
-						{/* A white quiet zone: the band is a dark gradient, and a code
-						    printed edge-to-edge on it scans worse than one with a
-						    margin of its own background. */}
-						<span
-							style={{
-								display: "inline-flex",
-								background: "#fff",
-								padding: 3,
-								borderRadius: 3,
-							}}
-						>
-							<QRCodeSVG value={qrUrl} size={FOOTER_QR_PX} marginSize={0} />
-						</span>
-					</span>
-				) : null}
+				{qrUrl ? <PrintedMeetingQr url={qrUrl} placement="header" /> : null}
 			</div>
 		</div>
 	);
@@ -1936,48 +1892,20 @@ function GridLayout({
 									) : null}
 									{qrUrl ? (
 										// Grid has no headroom (see the file-header note above),
-										// so this is the tightest copy of the QR rather than
-										// `DarkFooter`'s: one caption line, not three, and 5px
-										// of gap instead of 7 — every point here was taken out
-										// of the layout's own inventory, not left on the table.
+										// so this is the tightest placement of the QR
+										// (`PrintedMeetingQr`'s `grid` entry): every point there
+										// was taken out of the layout's own inventory.
 										//
 										// The SIZE is shared, though (#717): a second literal is
 										// how the two drifted, and this footer can afford the
-										// same edge. Measured on the real MCF agenda, a 56px code
-										// here puts the sheet at 1430px against the 1464px where
-										// `FitPage` would flow it onto a second page — 34px of
-										// slack, about two wrapped lines of the cross-platform
-										// variance `agenda-print-type.ts` describes. That is the
-										// number `ballot-qr-print-fit.test.tsx` holds; raising
-										// `FOOTER_QR_PX` past it costs this layout a sheet, and
-										// unlike `DarkFooter` there is no disclaimer here for the
-										// code to sit beside and ride for free.
-										<span
-											className="footer-qr"
-											style={{
-												display: "inline-flex",
-												alignItems: "center",
-												gap: 5,
-											}}
-										>
-											<QRCodeSVG
-												value={qrUrl}
-												size={FOOTER_QR_PX}
-												marginSize={0}
-											/>
-											<span
-												style={{
-													fontSize: 6,
-													lineHeight: 1.15,
-													color: "rgba(255,255,255,.85)",
-													fontWeight: 700,
-												}}
-											>
-												{FOOTER_QR_CAPTION_LINES[0]}
-												<br />
-												{FOOTER_QR_CAPTION_LINES[1]}
-											</span>
-										</span>
+										// same edge. Measured on the real MCF agenda at 72px, the
+										// sheet stands 62.9px short of the height where `FitPage`
+										// would flow it onto a second page, which
+										// `ballot-qr-print-fit.test.tsx` holds above one wrapped
+										// line. Unlike `DarkFooter` there is no disclaimer here for
+										// the code to sit beside and ride for free: grid is the
+										// tightest sheet for the code's size.
+										<PrintedMeetingQr url={qrUrl} placement="grid" />
 									) : null}
 								</span>
 							</div>
@@ -2287,30 +2215,7 @@ function SpaciousLayout({
 								) : null}
 							</div>
 							{qrUrl ? (
-								<span
-									className="footer-qr"
-									style={{
-										flex: "none",
-										display: "inline-flex",
-										alignItems: "center",
-										gap: 7,
-									}}
-								>
-									<span
-										style={{
-											fontSize: 7,
-											lineHeight: 1.2,
-											color: "rgba(255,255,255,.85)",
-											fontWeight: 700,
-											textAlign: "right",
-										}}
-									>
-										{FOOTER_QR_CAPTION_LINES[0]}
-										<br />
-										{FOOTER_QR_CAPTION_LINES[1]}
-									</span>
-									<QRCodeSVG value={qrUrl} size={FOOTER_QR_PX} marginSize={0} />
-								</span>
+								<PrintedMeetingQr url={qrUrl} placement="spacious" />
 							) : null}
 						</div>
 					</div>
