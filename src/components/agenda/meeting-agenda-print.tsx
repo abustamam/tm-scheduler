@@ -1215,8 +1215,9 @@ function RunNarrative({
  * Editorial's dark header band. Since the QR moved here (it was in
  * `DarkFooter`), the meeting-page code sits at the band's right, after Theme
  * and Word of the Day: the first thing a guest sees on the sheet, where the
- * footer put it last. The band keeps its height because the code is about as
- * tall as the club name and meta line beside it.
+ * footer put it last. The band grows to hold it: measured 37px taller on the
+ * MCF agenda, against the 33px the code cost in the footer, and held under
+ * 48px by `ballot-qr-print-fit.test.tsx`.
  *
  * The wrapper keeps the class `footer-qr`: that class means "the printed
  * meeting-page QR" — `PRINT_PAGE_CSS`'s break-inside rule and every QR test

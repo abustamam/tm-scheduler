@@ -32,20 +32,27 @@
  *     carry it too. It still asserts type size, not the code's own edge.
  *
  * MUTATED IN BOTH DIRECTIONS, because arguing it is not the same as showing it.
- * Run `print-page-count` and `print-density` together on any of the three
- * mutations below and they report 37 passing — blind downward AND upward. This
- * file fails each one:
+ * Run `print-page-count` and `print-density` together on a mutation of the
+ * size and they stay green — blind downward AND upward. Re-run at 72 (Linux,
+ * Playwright's headless shell), this file:
  *
- *   FOOTER_QR_PX = 32 (the shipped defect) ... printed edges 23.6px on
- *       editorial and 24.0px on grid, under the 32px floor. 1 case, naming both.
- *   FOOTER_QR_PX = 64 ........................ editorial 12.9px from the flow
- *       cliff, under one wrapped line of platform variance. 1 case.
- *   FOOTER_QR_PX = 80 ........................ editorial 3.1px PAST the cliff:
- *       the club's one-page agenda becomes two. 2 cases.
+ *   FOOTER_QR_PX = 32 (the shipped defect) ... grid prints 24.8px, under the
+ *       32px floor. 1 case.
+ *   FOOTER_QR_PX = 64 ........................ passes: a smaller code than
+ *       today's that still clears every bound. Nothing here asks for 72 exactly.
+ *   FOOTER_QR_PX = 80 ........................ timing's `DarkFooter` band grows
+ *       41px, over its 40px ceiling. 1 case.
+ *   FOOTER_QR_PX = 96 ........................ that, plus editorial's header
+ *       growing 61px against its 48px ceiling. 2 cases.
+ *
+ * The flow-cliff case did NOT fire on any of these, up to 112: the agenda has
+ * slimmed since #717, and grid loses ~8px of slack per 8px of code from 62.9px
+ * at 72. It is the guard for a longer agenda or a denser layout, not for the
+ * code's size alone; the band and header ceilings are what catch a larger code.
  *
  * WHY THE PRINTED EDGE IS NOT THE DECLARED ONE. Both one-page layouts sit
  * inside `FitPage`, which scales the whole sheet by `(PAGE_H - 2) / height`, so
- * a 56px code prints at 41px on editorial. That factor is also why a ceiling
+ * a 72px code prints at about 54px on grid. That factor is also why a ceiling
  * cannot stand in for a floor: shrink the code and the sheet gets shorter, the
  * scale gets larger, and every ceiling in this file gets MORE slack.
  *
@@ -102,9 +109,12 @@ import {
  * The value is chosen to be memorable rather than derived: the code must now
  * PRINT at least as large as the old one was DECLARED. That old declared 32
  * printed at 23.6px on editorial once `FitPage` had scaled the sheet, which is
- * the ~0.2mm module #717 was filed about. Today's `FOOTER_QR_PX` clears this by
- * 8.9px on the tightest surface — wide enough that the ~3% the platform's
- * substitute font moves the scale cannot reach it.
+ * the ~0.2mm module #717 was filed about. At 72, grid (the tightest surface)
+ * prints 54.2px and clears it by about 22px.
+ *
+ * Editorial's measured box is the header tile, the square plus 3px of white
+ * quiet zone on each side, so its printed figure runs ~5px above the square's
+ * own edge. Grid's box is the bare square, and grid is the binding surface.
  *
  * Lowering this is a decision to print a code a phone struggles with. Make it
  * with a fresh measurement, not to turn a red test green.
@@ -301,10 +311,10 @@ describe.skipIf(!hasChrome)(
 
 		it("prints a code big enough to scan on every layout that carries one", () => {
 			const m = measure();
-			// Four surfaces, four different scales, one absolute floor. Measured:
-			// editorial 40.9px (scale 0.730), grid 41.3px (0.737), timing page 1
-			// 56px and spacious page 1 56px (both under PAGE_H, so no transform at
-			// all). The two one-page layouts are the tight ones and the reason the
+			// Four surfaces, four different scales, one absolute floor. Measured at
+			// 72: editorial 65.4px for the header tile (scale 0.838; the square
+			// itself ~60px), grid 54.2px, timing page 1 and spacious page 1 72px
+			// (both under PAGE_H, so no transform at all). The two one-page layouts are the tight ones and the reason the
 			// floor is stated on the PRINTED number rather than on `FOOTER_QR_PX`:
 			// the constant is identical on all four and what reaches paper is not.
 			const printed = {
