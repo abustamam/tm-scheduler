@@ -32,20 +32,27 @@
  *     carry it too. It still asserts type size, not the code's own edge.
  *
  * MUTATED IN BOTH DIRECTIONS, because arguing it is not the same as showing it.
- * Run `print-page-count` and `print-density` together on any of the three
- * mutations below and they report 37 passing — blind downward AND upward. This
- * file fails each one:
+ * Run `print-page-count` and `print-density` together on a mutation of the
+ * size and they stay green — blind downward AND upward. Re-run at 72 (Linux,
+ * Playwright's headless shell), this file:
  *
- *   FOOTER_QR_PX = 32 (the shipped defect) ... printed edges 23.6px on
- *       editorial and 24.0px on grid, under the 32px floor. 1 case, naming both.
- *   FOOTER_QR_PX = 64 ........................ editorial 12.9px from the flow
- *       cliff, under one wrapped line of platform variance. 1 case.
- *   FOOTER_QR_PX = 80 ........................ editorial 3.1px PAST the cliff:
- *       the club's one-page agenda becomes two. 2 cases.
+ *   FOOTER_QR_PX = 32 (the shipped defect) ... grid prints 24.8px, under the
+ *       32px floor. 1 case.
+ *   FOOTER_QR_PX = 64 ........................ passes: a smaller code than
+ *       today's that still clears every bound. Nothing here asks for 72 exactly.
+ *   FOOTER_QR_PX = 80 ........................ timing's `DarkFooter` band grows
+ *       41px, over its 40px ceiling. 1 case.
+ *   FOOTER_QR_PX = 96 ........................ that, plus editorial's header
+ *       growing 61px against its 48px ceiling. 2 cases.
+ *
+ * The flow-cliff case did NOT fire on any of these, up to 112: the agenda has
+ * slimmed since #717, and grid loses ~8px of slack per 8px of code from 62.9px
+ * at 72. It is the guard for a longer agenda or a denser layout, not for the
+ * code's size alone; the band and header ceilings are what catch a larger code.
  *
  * WHY THE PRINTED EDGE IS NOT THE DECLARED ONE. Both one-page layouts sit
  * inside `FitPage`, which scales the whole sheet by `(PAGE_H - 2) / height`, so
- * a 56px code prints at 41px on editorial. That factor is also why a ceiling
+ * a 72px code prints at about 54px on grid. That factor is also why a ceiling
  * cannot stand in for a floor: shrink the code and the sheet gets shorter, the
  * scale gets larger, and every ceiling in this file gets MORE slack.
  *
@@ -102,9 +109,12 @@ import {
  * The value is chosen to be memorable rather than derived: the code must now
  * PRINT at least as large as the old one was DECLARED. That old declared 32
  * printed at 23.6px on editorial once `FitPage` had scaled the sheet, which is
- * the ~0.2mm module #717 was filed about. Today's `FOOTER_QR_PX` clears this by
- * 8.9px on the tightest surface — wide enough that the ~3% the platform's
- * substitute font moves the scale cannot reach it.
+ * the ~0.2mm module #717 was filed about. At 72, grid (the tightest surface)
+ * prints 54.2px and clears it by about 22px.
+ *
+ * Editorial's measured box is the header tile, the square plus 3px of white
+ * quiet zone on each side, so its printed figure runs ~5px above the square's
+ * own edge. Grid's box is the bare square, and grid is the binding surface.
  *
  * Lowering this is a decision to print a code a phone struggles with. Make it
  * with a fresh measurement, not to turn a red test green.
@@ -125,11 +135,9 @@ const MIN_PRINTED_QR_PX = 32;
  * This is the bound that decides `FOOTER_QR_PX`, and it is deliberately NOT the
  * "costs the footer almost nothing" delta below — that one was authored in the
  * same change as the constant and calibrated against it, so treating it as the
- * size constraint would be circular. Measured against this rule instead, on the
- * real agenda: 56 leaves editorial 20.9px, 64 leaves 12.9px, 72 leaves 4.9px.
- * 56 is the largest size that passes, and it is also MORE margin than the 18.9px
- * the 32px code has on `main` today — so the bigger code does not spend any of
- * editorial's safety, it adds to it.
+ * size constraint would be circular. It picked 56 when #717 landed (72 then
+ * left editorial 4.9px); the agenda has since slimmed, and at 72 the tightest
+ * sheet, grid, stands 62.9px clear — see `FOOTER_QR_PX`'s table.
  */
 const MIN_FLOW_SLACK_PX = 16;
 
@@ -200,6 +208,7 @@ const PARTS: readonly { id: string; layout: AgendaLayout; qr: boolean }[] = [
 	{ id: "gr-qr", layout: "grid", qr: true },
 	{ id: "gr-none", layout: "grid", qr: false },
 	{ id: "tm-qr", layout: "timing", qr: true },
+	{ id: "tm-none", layout: "timing", qr: false },
 	{ id: "sp-qr", layout: "spacious", qr: true },
 	{ id: "sp-none", layout: "spacious", qr: false },
 ];
@@ -226,6 +235,9 @@ const SELECTORS = {
 	grSheetQr: "#gr-qr [data-fit-inner]",
 	grSheetNone: "#gr-none [data-fit-inner]",
 	grQrBox: "#gr-qr .footer-qr",
+	edHeaderQrBox: "#ed-qr [data-header-qr]",
+	tmBandQr: "#tm-qr .agenda-page:nth-of-type(1) [data-print-footer]",
+	tmBandNone: "#tm-none .agenda-page:nth-of-type(1) [data-print-footer]",
 	tmSheet1Qr: "#tm-qr .agenda-page:nth-of-type(1) [data-fit-inner]",
 	tmQrBox1: "#tm-qr .agenda-page:nth-of-type(1) .footer-qr",
 	spSheet1Qr: "#sp-qr .agenda-page:nth-of-type(1) [data-fit-inner]",
@@ -299,10 +311,10 @@ describe.skipIf(!hasChrome)(
 
 		it("prints a code big enough to scan on every layout that carries one", () => {
 			const m = measure();
-			// Four surfaces, four different scales, one absolute floor. Measured:
-			// editorial 40.9px (scale 0.730), grid 41.3px (0.737), timing page 1
-			// 56px and spacious page 1 56px (both under PAGE_H, so no transform at
-			// all). The two one-page layouts are the tight ones and the reason the
+			// Four surfaces, four different scales, one absolute floor. Measured at
+			// 72: editorial 65.4px for the header tile (scale 0.838; the square
+			// itself ~60px), grid 54.2px, timing page 1 and spacious page 1 72px
+			// (both under PAGE_H, so no transform at all). The two one-page layouts are the tight ones and the reason the
 			// floor is stated on the PRINTED number rather than on `FOOTER_QR_PX`:
 			// the constant is identical on all four and what reaches paper is not.
 			const printed = {
@@ -342,10 +354,8 @@ describe.skipIf(!hasChrome)(
 
 		it("keeps both one-page agendas on ONE sheet, a wrapped line clear of the cliff", () => {
 			const m = measure();
-			// Measured 20.9px of slack on editorial and 33.9px on grid, against
-			// `MIN_FLOW_SLACK_PX`. This is the bound that picked `FOOTER_QR_PX`:
-			// 64 leaves editorial 12.9px and 72 leaves 4.9px, both under one wrapped
-			// line of the variance this harness carries.
+			// At 72, measured 209.9px of slack on editorial and 62.9px on grid,
+			// against `MIN_FLOW_SLACK_PX` — see `FOOTER_QR_PX`'s table.
 			//
 			// Grid is the layout with the least to give and the one a club gets by
 			// default: it hand-rolls its officer band, so unlike `DarkFooter` there
@@ -389,25 +399,34 @@ describe.skipIf(!hasChrome)(
 			const m = measure();
 			// Measured on the BAND, not inferred from the sheet: a sheet-height
 			// delta cannot tell a footer that grew from a run of show that did.
+			// Timing's page 1, because editorial no longer carries its code in
+			// `DarkFooter` (it moved to the header, below) and timing's page 1 is
+			// the `DarkFooter` sheet with a QR and a real run of show.
 			//
 			// The QR is a flex sibling of the ENTIRE `DarkFooter` stack — the
 			// left/right line and the two-line disclaimer both — so a square up to
-			// ~41px is free and 56 costs 15px. Put it back inside the left/right
-			// row, where #510 had it, and the band takes the square's full height:
-			// 41px, which is what carried editorial over the cliff.
+			// ~39px is free and 72 costs 33px. Put it back inside the left/right
+			// row, where #510 had it, and the band takes the square's full height.
 			//
 			// An absolute pixel ceiling rather than one stated against
-			// `FOOTER_QR_PX`, which would move with the number it constrains. This
-			// is NOT what picked that number — see `MIN_FLOW_SLACK_PX` — it is what
-			// keeps the structure that made the number affordable.
-			expect(m.edBandQr - m.edBandNone).toBeLessThanOrEqual(24);
+			// `FOOTER_QR_PX`, which would move with the number it constrains.
+			expect(m.tmBandQr - m.tmBandNone).toBeLessThanOrEqual(40);
+		});
 
-			// The contrast that makes the line above a measurement rather than a
-			// coincidence: grid has no stack for the code to hide in, so its sheet
-			// takes the whole square. Measured 43px against editorial's 15.
-			expect(m.grSheetQr - m.grSheetNone).toBeGreaterThan(
-				m.edSheetQr - m.edSheetNone,
-			);
+		it("puts editorial's code in the header band, not the footer", () => {
+			const m = measure();
+			// The code sits at the header's right, after Theme and Word of the
+			// Day. The header box is measured directly so a code that fell back
+			// into `DarkFooter` cannot pass on the footer's copy.
+			expect(m.edHeaderQrBox).toBeGreaterThanOrEqual(FOOTER_QR_PX);
+			// The footer band no longer grows with the code: same height with
+			// and without a URL. 2px of tolerance for sub-pixel rounding.
+			expect(Math.abs(m.edBandQr - m.edBandNone)).toBeLessThanOrEqual(2);
+			// What it costs the sheet instead: the header row grows to hold the
+			// square and its white quiet zone. Measured 37px, against the 33px
+			// the code cost in the footer; 48 allows for font variance but fails
+			// a header that grows by the square's full height plus its caption.
+			expect(m.edSheetQr - m.edSheetNone).toBeLessThanOrEqual(48);
 		});
 
 		it("leaves the footer band alone before the QR's URL is known (AC 7)", () => {

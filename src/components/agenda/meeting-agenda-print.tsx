@@ -1211,7 +1211,25 @@ function RunNarrative({
 	);
 }
 
-function HeaderBand({ header }: { header: AgendaHeader }) {
+/**
+ * Editorial's dark header band. Since the QR moved here (it was in
+ * `DarkFooter`), the meeting-page code sits at the band's right, after Theme
+ * and Word of the Day: the first thing a guest sees on the sheet, where the
+ * footer put it last. The band grows to hold it: measured 37px taller on the
+ * MCF agenda, against the 33px the code cost in the footer, and held under
+ * 48px by `ballot-qr-print-fit.test.tsx`.
+ *
+ * The wrapper keeps the class `footer-qr`: that class means "the printed
+ * meeting-page QR" — `PRINT_PAGE_CSS`'s break-inside rule and every QR test
+ * select on it — not where on the sheet it sits.
+ */
+function HeaderBand({
+	header,
+	qrUrl,
+}: {
+	header: AgendaHeader;
+	qrUrl?: string;
+}) {
 	const meta = [clubLine(header), header.dateLong]
 		.filter(Boolean)
 		.join("  ·  ");
@@ -1286,6 +1304,45 @@ function HeaderBand({ header }: { header: AgendaHeader }) {
 						</div>
 					) : null}
 				</div>
+				{qrUrl ? (
+					<span
+						className="footer-qr"
+						data-header-qr=""
+						style={{
+							flex: "none",
+							display: "inline-flex",
+							alignItems: "center",
+							gap: 8,
+						}}
+					>
+						<span
+							style={{
+								fontSize: 6.5,
+								lineHeight: 1.2,
+								color: "rgba(255,255,255,.85)",
+								fontWeight: 700,
+								textAlign: "right",
+							}}
+						>
+							{FOOTER_QR_CAPTION_LINES[0]}
+							<br />
+							{FOOTER_QR_CAPTION_LINES[1]}
+						</span>
+						{/* A white quiet zone: the band is a dark gradient, and a code
+						    printed edge-to-edge on it scans worse than one with a
+						    margin of its own background. */}
+						<span
+							style={{
+								display: "inline-flex",
+								background: "#fff",
+								padding: 3,
+								borderRadius: 3,
+							}}
+						>
+							<QRCodeSVG value={qrUrl} size={FOOTER_QR_PX} marginSize={0} />
+						</span>
+					</span>
+				) : null}
 			</div>
 		</div>
 	);
@@ -1326,7 +1383,7 @@ function EditorialLayout({
 	);
 	return (
 		<FitPage key={fitKey} onWouldFlow={onWouldFlow}>
-			<HeaderBand header={header} />
+			<HeaderBand header={header} qrUrl={qrUrl} />
 			{/* date strip */}
 			<div
 				style={{
@@ -1476,7 +1533,6 @@ function EditorialLayout({
 			<DarkFooter
 				left="Guests are always welcome — speak to any officer about getting involved."
 				right="toastmasters.org"
-				qrUrl={qrUrl}
 				legend={sheetLegend({ roles, rows })}
 			/>
 		</FitPage>
