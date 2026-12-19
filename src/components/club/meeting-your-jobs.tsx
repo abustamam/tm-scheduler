@@ -9,8 +9,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { Button } from "#/components/ui/button";
+import { MEETING_SPEECH_PARAM } from "#/lib/meeting-hub";
 import { isMeetingOver } from "#/lib/meeting-lifecycle";
-import { type DutyTarget, dutiesForRole } from "#/lib/role-duties";
+import {
+	type DutyTarget,
+	dutiesForRole,
+	speechDetailsHref,
+} from "#/lib/role-duties";
 import { getPublicPersonalMeetingView } from "#/server/personal-meeting";
 import { RoleCalendarButton } from "./add-to-calendar-button";
 import { buildDutyContext } from "./duty-context";
@@ -81,7 +86,6 @@ export function MeetingYourJobs({
 			timezone: view.club.timezone,
 		});
 	const target: DutyTarget = { clubId, meetingId: meetingKey };
-	const meetingPath = `/club/${clubId}/meeting/${meetingKey}`;
 
 	return (
 		<section
@@ -133,6 +137,7 @@ export function MeetingYourJobs({
 									const content = <DutyMark done={done} />;
 									const labelClass = dutyLabelClass(done);
 									if (duty.id === "speech_details") {
+										const speechPath = speechDetailsHref(target, role.slotId);
 										// A done title needs no sign-in: it reads like the session row.
 										if (source === "anon" && !done) {
 											return (
@@ -140,12 +145,12 @@ export function MeetingYourJobs({
 													<SignInPrompt
 														clubId={clubUuid}
 														memberId={memberId}
-														returnTo={meetingPath}
+														returnTo={speechPath}
 														lead="Sign in to add your speech details"
 														fallback={(text) => (
 															<Link
 																to="/signin"
-																search={{ redirect: meetingPath }}
+																search={{ redirect: speechPath }}
 																className={DUTY_ROW}
 															>
 																{content}
@@ -158,10 +163,18 @@ export function MeetingYourJobs({
 										}
 										return (
 											<li key={duty.id}>
-												<a href={`#slot-${role.slotId}`} className={DUTY_ROW}>
+												<Link
+													to="."
+													search={(prev) => ({
+														...prev,
+														[MEETING_SPEECH_PARAM]: role.slotId,
+													})}
+													hash={`slot-${role.slotId}`}
+													className={DUTY_ROW}
+												>
 													{content}
 													<span className={labelClass}>{duty.label}</span>
-												</a>
+												</Link>
 											</li>
 										);
 									}

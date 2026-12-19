@@ -37,7 +37,9 @@ import {
 	ROLE_CONFIRM_PROMPT,
 	type RoleDuty,
 	roleGuideHref,
+	speechDetailsHref,
 } from "./role-duties";
+import { safeRedirect } from "./write-proof";
 
 const TARGET = { clubId: "harbor-city", meetingId: "2026-09-15" };
 
@@ -627,7 +629,12 @@ describe("the registry stays pure", () => {
 		expect(specifiers.length, "the import scan found nothing").toBeGreaterThan(
 			0,
 		);
-		const ALLOWED = ["#/lib/meeting-roles", "#/lib/speech-title"];
+		// meeting-hub is pure (it imports nothing), so it adds no server code.
+		const ALLOWED = [
+			"#/lib/meeting-hub",
+			"#/lib/meeting-roles",
+			"#/lib/speech-title",
+		];
 		expect(specifiers.filter((s) => !ALLOWED.includes(s))).toEqual([]);
 	});
 
@@ -674,5 +681,21 @@ describe("roleGuideHref (#1679)", () => {
 		expect(
 			roleGuideHref({ roleName: "Snack Captain", roleKey: null }, TARGET),
 		).toBeNull();
+	});
+});
+
+describe("speechDetailsHref", () => {
+	const target = { clubId: "harbor-city", meetingId: "2026-09-05" };
+	const slotId = "44444444-4444-4444-8444-444444444444";
+
+	it("is the meeting page asking for that slot's speech sheet, with the slot anchor as the fallback", () => {
+		expect(speechDetailsHref(target, slotId)).toBe(
+			`/club/harbor-city/meeting/2026-09-05?speech=${slotId}#slot-${slotId}`,
+		);
+	});
+
+	it("survives safeRedirect unchanged, so a sign-in returns to it", () => {
+		const href = speechDetailsHref(target, slotId);
+		expect(safeRedirect(href)).toBe(href);
 	});
 });

@@ -63,3 +63,16 @@ describe("the meeting route wires the in-room strip (#913)", () => {
 		expect(closes).toBeGreaterThan(agenda);
 	});
 });
+
+describe("the meeting route wires ?speech= to the agenda", () => {
+	it("hands the agenda the slot id and a handler that strips only `speech`", () => {
+		// The route cannot mount in jsdom, so the prop wiring is invisible to
+		// `meeting-agenda.test.tsx`. Without the strip a reload reopens the sheet.
+		expect(source).toMatch(/openSpeechSlotId=\{openSpeechSlotId\}/);
+		expect(source).toMatch(/onOpenSpeechHandled=\{clearSpeechParam\}/);
+		expect(source).toMatch(
+			/const \{ \[MEETING_SPEECH_PARAM\]: _dropped, \.\.\.rest \} = prev;/,
+		);
+		expect(source).toMatch(/replace: true,\s*resetScroll: false,/);
+	});
+});

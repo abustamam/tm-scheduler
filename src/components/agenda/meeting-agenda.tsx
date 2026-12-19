@@ -1,5 +1,5 @@
 import { Loader2, Trash2 } from "lucide-react";
-import { type ReactNode, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { SuggestFillsDialog } from "#/components/agenda/suggest-fills-dialog";
 import { AssignSlotSheet } from "#/components/club/assign-slot-sheet";
@@ -80,6 +80,29 @@ export type AgendaSlot = Awaited<
 >["slots"][number];
 type RoleRecency = Awaited<ReturnType<typeof getMeeting>>["roleRecency"];
 
+/**
+ * Whether the viewer is offered "Edit speech" on a slot: the button's gate, and
+ * the gate `?speech=` must obey, so a link never opens a sheet the page does
+ * not offer. A speaker slot that is filled, held by the viewer (who may
+ * release it) or managed by them, and for a holder, a signed-in session.
+ */
+export function canEditSpeech(
+	slot: Pick<AgendaSlot, "isSpeakerRole" | "status" | "assigneeId">,
+	viewer: Pick<
+		MeetingViewer,
+		"currentMemberId" | "canManage" | "canReleaseOwn" | "canEditOwnSpeech"
+	>,
+): boolean {
+	if (!slot.isSpeakerRole || slot.status === "open") return false;
+	const isMine =
+		viewer.currentMemberId !== null &&
+		slot.assigneeId === viewer.currentMemberId;
+	return (
+		viewer.canManage ||
+		(isMine && viewer.canReleaseOwn && viewer.canEditOwnSpeech)
+	);
+}
+
 /** True when the slot carries any speech detail. Release unlinks the speech
  *  (#1427), so Undo is withheld for these: a re-claim cannot restore it. */
 function slotHasSpeech(slot: AgendaSlot): boolean {
@@ -139,6 +162,11 @@ export interface MeetingAgendaProps {
 	 *  sheet is queued offline; without it nothing changes. */
 	offlineMinutes?: OfflineMinutesHandle;
 	slots: AgendaSlot[];
+	/** A speaker slot whose "Edit speech" sheet opens on arrival (`?speech=`),
+	 *  when this viewer may edit it; otherwise nothing happens. Fires once. */
+	openSpeechSlotId?: string;
+	/** Called once the request above is settled, so the route can strip it. */
+	onOpenSpeechHandled?: () => void;
 	/** Members-only stored introductions by slot id (#1480); `null` for a viewer
 	 *  who may not read them, which hides the field on the Edit speech sheet. */
 	speechIntroductions?: Record<string, string> | null;
@@ -258,6 +286,8 @@ const CATEGORY_LABELS: Record<string, string> = {
  */
 export function MeetingAgenda({
 	slots,
+	openSpeechSlotId,
+	onOpenSpeechHandled,
 	viewer,
 	actions,
 	roster,
@@ -307,6 +337,25 @@ export function MeetingAgenda({
 	const [assignSlot, setAssignSlot] = useState<AgendaSlot | null>(null);
 	const [suggestOpen, setSuggestOpen] = useState(false);
 	const [editSpeechSlot, setEditSpeechSlot] = useState<AgendaSlot | null>(null);
+	// `?speech=<slotId>` (the "add your speech details" link): open the sheet once, for a
+	// viewer who may edit THAT speech. Anyone else gets the plain page.
+	const speechHandledRef = useRef<string | null>(null);
+	const onOpenSpeechHandledRef = useRef(onOpenSpeechHandled);
+	onOpenSpeechHandledRef.current = onOpenSpeechHandled;
+	useEffect(() => {
+		if (!openSpeechSlotId) {
+			// The request is consumed: a later request for the same slot (a second
+			// tap on the link, after the sheet was closed) must act again.
+			speechHandledRef.current = null;
+			return;
+		}
+		if (speechHandledRef.current === openSpeechSlotId) return;
+		speechHandledRef.current = openSpeechSlotId;
+		const slot = slots.find((s) => s.id === openSpeechSlotId);
+		// An id that names no slot (a stale link) opens nothing but is still consumed.
+		if (slot && canEditSpeech(slot, viewer)) setEditSpeechSlot(slot);
+		onOpenSpeechHandledRef.current?.();
+	}, [openSpeechSlotId, slots, viewer]);
 	const [takeoverSlot, setTakeoverSlot] = useState<AgendaSlot | null>(null);
 	const [contactPendingId, setContactPendingId] = useState<string | null>(null);
 
@@ -1021,9 +1070,7 @@ export function MeetingAgenda({
 																"Release"
 															)}
 														</Button>
-														{(viewer.canManage ||
-															(viewer.canEditOwnSpeech && isMine)) &&
-														slot.isSpeakerRole ? (
+														{canEditSpeech(slot, viewer) ? (
 															<button
 																type="button"
 																onClick={() => setEditSpeechSlot(slot)}

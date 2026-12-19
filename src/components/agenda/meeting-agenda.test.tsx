@@ -3,7 +3,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+	cleanup,
+	render,
+	screen,
+	waitFor,
+	within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +21,7 @@ import { lockedViewer } from "#/lib/meeting-lifecycle";
 import { meetingViewer } from "#/lib/meeting-viewer";
 import {
 	type AgendaSlot,
+	canEditSpeech,
 	MeetingAgenda,
 	type MeetingAgendaActions,
 	type MeetingAgendaProps,
@@ -99,7 +106,7 @@ function meetingFixture(
 	} as unknown as MeetingAgendaProps["meeting"];
 }
 
-function renderAgenda(
+function agendaTree(
 	viewer: ReturnType<typeof meetingViewer>,
 	slots: AgendaSlot[],
 	pairedRoleIds?: Set<string>,
@@ -114,7 +121,7 @@ function renderAgenda(
 	for (const s of slots) {
 		if (s.assigneeId) roleByMemberId[s.assigneeId] = slotLabel(s, roleCounts);
 	}
-	return render(
+	return (
 		<QueryClientProvider client={testQueryClient}>
 			<MeetingAgenda
 				slots={slots}
@@ -135,8 +142,12 @@ function renderAgenda(
 				contactedMemberIds={[]}
 				{...extra}
 			/>
-		</QueryClientProvider>,
+		</QueryClientProvider>
 	);
+}
+
+function renderAgenda(...args: Parameters<typeof agendaTree>) {
+	return render(agendaTree(...args));
 }
 
 describe("MeetingAgenda capability gating", () => {
@@ -1736,5 +1747,171 @@ describe("MeetingAgenda action rows below sm (#1843)", () => {
 		const c = classes(screen.getByRole("button", { name: /^Claim / }));
 		expect(c).not.toContain("w-full");
 		expect(c).not.toContain("min-h-11");
+	});
+});
+
+// `?speech=<slotId>` opens the Edit speech sheet for the viewer who may edit
+// that speech (the "add your speech details" link), and does nothing otherwise.
+describe("MeetingAgenda opens the speech sheet from ?speech= (openSpeechSlotId)", () => {
+	const mine = slot({
+		id: "sp-open",
+		roleName: "Speaker",
+		category: "speaker",
+		isSpeakerRole: true,
+		status: "claimed",
+		assigneeId: "me",
+		assigneeName: "Mia Pick",
+	});
+	const toastmaster = slot({
+		id: "tm-open",
+		roleName: "Toastmaster of the Day",
+		category: "leadership",
+		isSpeakerRole: false,
+		status: "claimed",
+		assigneeId: "me",
+		assigneeName: "Mia Pick",
+	});
+	const viewerFor = (over: Partial<Parameters<typeof meetingViewer>[0]>) =>
+		meetingViewer({
+			currentMemberId: "me",
+			canManage: false,
+			isTmod: false,
+			isGrammarian: false,
+			isEditableWindow: true,
+			...over,
+		});
+	afterEach(() => {
+		cleanup();
+		document.body.style.pointerEvents = "";
+		document.body.removeAttribute("data-scroll-locked");
+	});
+	const open = (
+		viewer: ReturnType<typeof meetingViewer>,
+		slotId: string,
+		onOpenSpeechHandled = vi.fn(),
+	) => {
+		renderAgenda(viewer, [mine, toastmaster], undefined, undefined, {
+			speechIntroductions: {},
+			openSpeechSlotId: slotId,
+			onOpenSpeechHandled,
+		});
+		return onOpenSpeechHandled;
+	};
+
+	it("a signed-in holder arrives with the sheet open, and the route is told once", async () => {
+		const handled = open(viewerFor({ isSignedIn: true }), "sp-open");
+		expect(await screen.findByLabelText("Introduction")).toBeTruthy();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("a name-picked viewer (no session) gets no sheet, and the param is still consumed", () => {
+		const handled = open(viewerFor({ isSignedIn: false }), "sp-open");
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("a slot that is not a speaker role never opens the sheet", () => {
+		const handled = open(viewerFor({ isSignedIn: true }), "tm-open");
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("someone else's speech does not open for a signed-in non-manager", () => {
+		const theirs = { ...mine, assigneeId: "other" } as AgendaSlot;
+		renderAgenda(
+			viewerFor({ isSignedIn: true }),
+			[theirs],
+			undefined,
+			undefined,
+			{
+				speechIntroductions: {},
+				openSpeechSlotId: "sp-open",
+			},
+		);
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+	});
+
+	it("a manager's ?speech= for an OPEN slot opens nothing (the page offers no Edit speech there)", () => {
+		const openSlot = {
+			...mine,
+			status: "open",
+			assigneeId: null,
+			assigneeName: null,
+		} as AgendaSlot;
+		const handled = vi.fn();
+		renderAgenda(
+			viewerFor({ isSignedIn: true, canManage: true }),
+			[openSlot],
+			undefined,
+			undefined,
+			{
+				speechIntroductions: {},
+				openSpeechSlotId: "sp-open",
+				onOpenSpeechHandled: handled,
+			},
+		);
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("an id naming no slot opens nothing and is still consumed", () => {
+		const handled = open(viewerFor({ isSignedIn: true }), "gone");
+		expect(screen.queryByLabelText("Introduction")).toBeNull();
+		expect(handled).toHaveBeenCalledTimes(1);
+	});
+
+	it("a second request for the same slot opens the sheet again after it was closed", async () => {
+		const handled = vi.fn();
+		const viewer = viewerFor({ isSignedIn: true });
+		const tree = (id: string | undefined) =>
+			agendaTree(viewer, [mine], undefined, undefined, {
+				speechIntroductions: {},
+				openSpeechSlotId: id,
+				onOpenSpeechHandled: handled,
+			});
+		const { rerender } = render(tree("sp-open"));
+		expect(await screen.findByLabelText("Introduction")).toBeTruthy();
+		// The route strips the param, and she closes the sheet.
+		rerender(tree(undefined));
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() =>
+			expect(screen.queryByLabelText("Introduction")).toBeNull(),
+		);
+		// She taps the link again.
+		rerender(tree("sp-open"));
+		expect(await screen.findByLabelText("Introduction")).toBeTruthy();
+		expect(handled).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("canEditSpeech", () => {
+	const v = (over: object = {}) => ({
+		currentMemberId: "me",
+		canManage: false,
+		canReleaseOwn: true,
+		canEditOwnSpeech: true,
+		...over,
+	});
+	const sp = (over: object = {}) =>
+		({
+			isSpeakerRole: true,
+			status: "claimed",
+			assigneeId: "me",
+			...over,
+		}) as Pick<AgendaSlot, "isSpeakerRole" | "status" | "assigneeId">;
+	it("matches the Edit speech button", () => {
+		expect(canEditSpeech(sp(), v())).toBe(true);
+		expect(canEditSpeech(sp({ assigneeId: "x" }), v())).toBe(false);
+		expect(canEditSpeech(sp({ assigneeId: "x" }), v({ canManage: true }))).toBe(
+			true,
+		);
+		expect(canEditSpeech(sp({ status: "open" }), v({ canManage: true }))).toBe(
+			false,
+		);
+		expect(
+			canEditSpeech(sp({ isSpeakerRole: false }), v({ canManage: true })),
+		).toBe(false);
+		expect(canEditSpeech(sp(), v({ canEditOwnSpeech: false }))).toBe(false);
+		expect(canEditSpeech(sp(), v({ canReleaseOwn: false }))).toBe(false);
 	});
 });

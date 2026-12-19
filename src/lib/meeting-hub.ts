@@ -66,6 +66,9 @@ export interface MeetingRoomSearch {
 	room?: string | number;
 	/** The page's tab (#1582). Read, never coerced: see the validator below. */
 	tab?: string | number;
+	/** A speaker slot id whose "Edit speech" sheet opens on arrival, then is
+	 *  stripped from the URL. Read as a string only; see `speechSlotFrom`. */
+	speech?: string | number;
 }
 
 /**
@@ -128,4 +131,14 @@ export function meetingTabFrom(
 	if (typeof value !== "string") return "roles";
 	const match = offered.find((t) => t === value);
 	return match ?? "roles";
+}
+
+/** The search key that asks the meeting page to open a speech sheet. */
+export const MEETING_SPEECH_PARAM = "speech";
+
+/** The slot id `?speech=` names, or undefined. A non-string (the parser
+ *  JSON-decodes numbers) is no slot id. */
+export function speechSlotFrom(search: MeetingRoomSearch): string | undefined {
+	const value = search.speech;
+	return typeof value === "string" && value !== "" ? value : undefined;
 }

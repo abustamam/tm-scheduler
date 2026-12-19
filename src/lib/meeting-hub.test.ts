@@ -13,6 +13,7 @@ import {
 	meetingHubUrlFor,
 	meetingTabFrom,
 	meetingTabsFor,
+	speechSlotFrom,
 	validateMeetingRoomSearch,
 } from "./meeting-hub";
 
@@ -193,5 +194,14 @@ describe("validateMeetingRoomSearch with tab (#1582)", () => {
 	it("still returns the same reference", () => {
 		const parsed = { room: 1, tab: "minutes", from: "share" };
 		expect(validateMeetingRoomSearch(parsed)).toBe(parsed);
+	});
+});
+
+describe("speechSlotFrom", () => {
+	it("reads a string slot id and nothing else", () => {
+		expect(speechSlotFrom({ speech: "abc" })).toBe("abc");
+		expect(speechSlotFrom({ speech: "" })).toBeUndefined();
+		expect(speechSlotFrom({ speech: 7 })).toBeUndefined();
+		expect(speechSlotFrom({})).toBeUndefined();
 	});
 });

@@ -123,10 +123,12 @@ import { isMeetingNotFoundError } from "#/lib/meeting-errors";
 import {
 	isInRoom,
 	MEETING_AGENDA_ANCHOR_ID,
+	MEETING_SPEECH_PARAM,
 	MEETING_TAB_PARAM,
 	type MeetingTab,
 	meetingTabFrom,
 	meetingTabsFor,
+	speechSlotFrom,
 	validateMeetingRoomSearch,
 } from "#/lib/meeting-hub";
 import {
@@ -1085,8 +1087,29 @@ function MeetingView() {
 	const selectTab = (tab: MeetingTab) => {
 		void navigate({
 			search: (prev) => {
-				const { [MEETING_TAB_PARAM]: _dropped, ...rest } = prev;
+				// `speech` goes too: a one-shot "open this sheet" must not wait
+				// for the next visit to the Roles tab.
+				const {
+					[MEETING_TAB_PARAM]: _dropped,
+					[MEETING_SPEECH_PARAM]: _speech,
+					...rest
+				} = prev;
 				return tab === "roles" ? rest : { ...rest, [MEETING_TAB_PARAM]: tab };
+			},
+			replace: true,
+			resetScroll: false,
+		});
+	};
+	// The agenda reports once it has acted on `?speech=` (opened the sheet, or
+	// found the viewer may not edit that speech). A REPLACE navigation, like
+	// `/me`'s `?as=` strip, so a reload or a back-tap does not reopen it; every
+	// other param (`tab`, `room`) is kept.
+	const openSpeechSlotId = speechSlotFrom(search);
+	const clearSpeechParam = () => {
+		void navigate({
+			search: (prev) => {
+				const { [MEETING_SPEECH_PARAM]: _dropped, ...rest } = prev;
+				return rest;
 			},
 			replace: true,
 			resetScroll: false,
@@ -1550,6 +1573,8 @@ function MeetingView() {
 									slotExtra={coverChipUnderRow}
 									firstTimeSlotIds={firstTimeSlotIds}
 									slots={slots}
+									openSpeechSlotId={openSpeechSlotId}
+									onOpenSpeechHandled={clearSpeechParam}
 									speechIntroductions={speechIntroductions}
 									viewer={viewer}
 									actions={actions}

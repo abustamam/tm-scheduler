@@ -31,6 +31,8 @@
  * master's own `/me/topics` editor — so the Table Topics Master now owns
  * `TABLE_TOPICS_DUTY`, ticked by the column rather than by a self-report.
  */
+
+import { MEETING_SPEECH_PARAM } from "#/lib/meeting-hub";
 import {
 	GRAMMARIAN_ROLE_KEY,
 	isGrammarianRoleName,
@@ -193,6 +195,20 @@ const isFilled = (value: string | null | undefined): boolean =>
  */
 export const meetingHref = ({ clubId, meetingId }: DutyTarget): string =>
 	`/club/${clubId}/meeting/${meetingId}`;
+
+/**
+ * The meeting page with the speech-details sheet already open for one slot.
+ *
+ * `/me` and the "Your jobs" card send a Speaker here to add a title. The sheet
+ * is on the meeting page behind a small "Edit speech" link, and it needs a
+ * session, so a name-picked member who signed in landed on a page with no sign
+ * of where to type. `?speech=<slotId>` makes the page open the sheet itself
+ * (a viewer who may not edit it just sees the page); `#slot-<slotId>` is the
+ * scroll fallback. A slot id is a uuid, so nothing needs escaping, and the
+ * result is a same-origin path `safeRedirect` accepts as a sign-in return.
+ */
+export const speechDetailsHref = (target: DutyTarget, slotId: string): string =>
+	`${meetingHref(target)}?${MEETING_SPEECH_PARAM}=${slotId}#slot-${slotId}`;
 
 /**
  * The personal meeting page (#665) — the checklist these duties are read from,
