@@ -9,6 +9,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { Button } from "#/components/ui/button";
+import { MEETING_SPEECH_PARAM } from "#/lib/meeting-hub";
 import { isMeetingOver } from "#/lib/meeting-lifecycle";
 import {
 	type DutyTarget,
@@ -166,7 +167,7 @@ export function MeetingYourJobs({
 													to="."
 													search={(prev) => ({
 														...prev,
-														speech: role.slotId,
+														[MEETING_SPEECH_PARAM]: role.slotId,
 													})}
 													hash={`slot-${role.slotId}`}
 													className={DUTY_ROW}

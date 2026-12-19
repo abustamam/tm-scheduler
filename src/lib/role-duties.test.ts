@@ -629,7 +629,12 @@ describe("the registry stays pure", () => {
 		expect(specifiers.length, "the import scan found nothing").toBeGreaterThan(
 			0,
 		);
-		const ALLOWED = ["#/lib/meeting-roles", "#/lib/speech-title"];
+		// meeting-hub is pure (it imports nothing), so it adds no server code.
+		const ALLOWED = [
+			"#/lib/meeting-hub",
+			"#/lib/meeting-roles",
+			"#/lib/speech-title",
+		];
 		expect(specifiers.filter((s) => !ALLOWED.includes(s))).toEqual([]);
 	});
 

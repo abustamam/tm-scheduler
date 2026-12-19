@@ -80,6 +80,29 @@ export type AgendaSlot = Awaited<
 >["slots"][number];
 type RoleRecency = Awaited<ReturnType<typeof getMeeting>>["roleRecency"];
 
+/**
+ * Whether the viewer is offered "Edit speech" on a slot: the button's gate, and
+ * the gate `?speech=` must obey, so a link never opens a sheet the page does
+ * not offer. A speaker slot that is filled, held by the viewer (who may
+ * release it) or managed by them, and for a holder, a signed-in session.
+ */
+export function canEditSpeech(
+	slot: Pick<AgendaSlot, "isSpeakerRole" | "status" | "assigneeId">,
+	viewer: Pick<
+		MeetingViewer,
+		"currentMemberId" | "canManage" | "canReleaseOwn" | "canEditOwnSpeech"
+	>,
+): boolean {
+	if (!slot.isSpeakerRole || slot.status === "open") return false;
+	const isMine =
+		viewer.currentMemberId !== null &&
+		slot.assigneeId === viewer.currentMemberId;
+	return (
+		viewer.canManage ||
+		(isMine && viewer.canReleaseOwn && viewer.canEditOwnSpeech)
+	);
+}
+
 /** True when the slot carries any speech detail. Release unlinks the speech
  *  (#1427), so Undo is withheld for these: a re-claim cannot restore it. */
 function slotHasSpeech(slot: AgendaSlot): boolean {
@@ -319,30 +342,20 @@ export function MeetingAgenda({
 	const speechHandledRef = useRef<string | null>(null);
 	const onOpenSpeechHandledRef = useRef(onOpenSpeechHandled);
 	onOpenSpeechHandledRef.current = onOpenSpeechHandled;
-	const canManageForSpeech = viewer.canManage;
-	const canEditOwnSpeechForSpeech = viewer.canEditOwnSpeech;
 	useEffect(() => {
-		if (!openSpeechSlotId || speechHandledRef.current === openSpeechSlotId) {
+		if (!openSpeechSlotId) {
+			// The request is consumed: a later request for the same slot (a second
+			// tap on the link, after the sheet was closed) must act again.
+			speechHandledRef.current = null;
 			return;
 		}
-		const slot = slots.find((s) => s.id === openSpeechSlotId);
-		if (!slot) return;
+		if (speechHandledRef.current === openSpeechSlotId) return;
 		speechHandledRef.current = openSpeechSlotId;
-		const mayEdit =
-			slot.isSpeakerRole &&
-			(canManageForSpeech ||
-				(canEditOwnSpeechForSpeech &&
-					currentMemberId !== null &&
-					slot.assigneeId === currentMemberId));
-		if (mayEdit) setEditSpeechSlot(slot);
+		const slot = slots.find((s) => s.id === openSpeechSlotId);
+		// An id that names no slot (a stale link) opens nothing but is still consumed.
+		if (slot && canEditSpeech(slot, viewer)) setEditSpeechSlot(slot);
 		onOpenSpeechHandledRef.current?.();
-	}, [
-		openSpeechSlotId,
-		slots,
-		canManageForSpeech,
-		canEditOwnSpeechForSpeech,
-		currentMemberId,
-	]);
+	}, [openSpeechSlotId, slots, viewer]);
 	const [takeoverSlot, setTakeoverSlot] = useState<AgendaSlot | null>(null);
 	const [contactPendingId, setContactPendingId] = useState<string | null>(null);
 
@@ -1057,9 +1070,7 @@ export function MeetingAgenda({
 																"Release"
 															)}
 														</Button>
-														{(viewer.canManage ||
-															(viewer.canEditOwnSpeech && isMine)) &&
-														slot.isSpeakerRole ? (
+														{canEditSpeech(slot, viewer) ? (
 															<button
 																type="button"
 																onClick={() => setEditSpeechSlot(slot)}

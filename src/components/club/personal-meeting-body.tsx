@@ -601,47 +601,45 @@ export function PersonalMeetingBody({
 											// value (#1693): muted like a finished row, but never
 											// struck through, which read as "rejected".
 											const showsValue = done && duty.doneLabel != null;
+											const isSpeech = duty.id === "speech_details";
+											const dutyHref = isSpeech
+												? speechDetailsHref(target, role.slotId)
+												: duty.href(target);
+											const dutyLabel =
+												showsValue && duty.doneLabel
+													? duty.doneLabel(dutyCtx)
+													: duty.label;
+											const dutyRow = (
+												<Link to={dutyHref} className={DUTY_ROW}>
+													<DutyMark done={done} />
+													{/* A done duty shows its saved value (#1688), which can
+													    be long and unbroken, so it wraps inside the row. */}
+													<span
+														className={`${showsValue ? "text-muted-foreground" : dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
+													>
+														{dutyLabel}
+													</span>
+												</Link>
+											);
 											return (
 												<li key={duty.id}>
 													{/* `duty.href` as given — the duty registry owns
 													    where a duty is done, and #666 is moving those
 													    targets. Never hardcode one here. */}
-													{(() => {
-														const isSpeech = duty.id === "speech_details";
-														const href = isSpeech
-															? speechDetailsHref(target, role.slotId)
-															: duty.href(target);
-														const row = (label: string) => (
-															<Link to={href} className={DUTY_ROW}>
-																<DutyMark done={done} />
-																{/* A done duty shows its saved value (#1688), which can
-																    be long and unbroken, so it wraps inside the row. */}
-																<span
-																	className={`${showsValue ? "text-muted-foreground" : dutyLabelClass(done)} min-w-0 break-words [overflow-wrap:anywhere]`}
-																>
-																	{label}
-																</span>
-															</Link>
-														);
-														const label =
-															showsValue && duty.doneLabel
-																? duty.doneLabel(dutyCtx)
-																: duty.label;
+													{isSpeech && !done && canRepick ? (
 														// A name-picked viewer cannot save a speech (it needs a
 														// session), so say so here instead of dropping them on a
 														// page with no way in. A done title shows as it does today.
-														return isSpeech && !done && canRepick ? (
-															<SignInPrompt
-																clubId={signInIdentity?.clubId}
-																memberId={signInIdentity?.memberId}
-																returnTo={href}
-																lead="Sign in to add your speech details"
-																fallback={() => row(label)}
-															/>
-														) : (
-															row(label)
-														);
-													})()}
+														<SignInPrompt
+															clubId={signInIdentity?.clubId}
+															memberId={signInIdentity?.memberId}
+															returnTo={dutyHref}
+															lead="Sign in to add your speech details"
+															fallback={() => dutyRow}
+														/>
+													) : (
+														dutyRow
+													)}
 												</li>
 											);
 										})

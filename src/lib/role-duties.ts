@@ -31,6 +31,8 @@
  * master's own `/me/topics` editor — so the Table Topics Master now owns
  * `TABLE_TOPICS_DUTY`, ticked by the column rather than by a self-report.
  */
+
+import { MEETING_SPEECH_PARAM } from "#/lib/meeting-hub";
 import {
 	GRAMMARIAN_ROLE_KEY,
 	isGrammarianRoleName,
@@ -206,7 +208,7 @@ export const meetingHref = ({ clubId, meetingId }: DutyTarget): string =>
  * result is a same-origin path `safeRedirect` accepts as a sign-in return.
  */
 export const speechDetailsHref = (target: DutyTarget, slotId: string): string =>
-	`${meetingHref(target)}?speech=${slotId}#slot-${slotId}`;
+	`${meetingHref(target)}?${MEETING_SPEECH_PARAM}=${slotId}#slot-${slotId}`;
 
 /**
  * The personal meeting page (#665) — the checklist these duties are read from,
