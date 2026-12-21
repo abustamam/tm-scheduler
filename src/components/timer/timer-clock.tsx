@@ -308,7 +308,11 @@ export function SegmentClock({
 	variant = "card",
 	showClock = true,
 	startDisabled = false,
+	headingLevel = 2,
 }: {
+	/** The title's heading level. 2 on a page whose clocks are its top-level
+	 *  sections (`/timer`); 3 under a section heading (#1897). */
+	headingLevel?: 2 | 3;
 	/** Disables Start and Resume (the public page's invalid marks, #1248). */
 	startDisabled?: boolean;
 	/** `screen` (#1248) fills its box with the band's colour, for the public
@@ -341,6 +345,7 @@ export function SegmentClock({
 	const band = timerSignal(elapsed, segment.marks, segment.kind, limits);
 	const window = qualifyingWindowForMarks(segment.marks, segment.kind);
 	const running = state.phase === "running";
+	const Heading = headingLevel === 3 ? "h3" : "h2";
 
 	const screen = variant === "screen";
 	const text = screen ? SCREEN_TEXT_CLASS[band] : BAND_CLASS[band];
@@ -374,9 +379,9 @@ export function SegmentClock({
 			{/* The public page has no role and no holder: its h1 already says what
 			    this is, so the label is for screen readers only. */}
 			<div className={screen ? "sr-only" : undefined}>
-				<h2 className="font-semibold text-base text-foreground">
+				<Heading className="font-semibold text-base text-foreground">
 					{segment.roleLabel}
-				</h2>
+				</Heading>
 				{segment.holder ? (
 					<p className="text-muted-foreground text-sm">{segment.holder}</p>
 				) : null}

@@ -517,77 +517,86 @@ export function MeetingTimer({
 					segment.
 				</p>
 			) : (
-				<div className="space-y-6">
-					{groupOrder(segments).map((group) => (
-						<section
-							key={group}
-							aria-labelledby={`${sectionId}-${group}`}
-							className="space-y-3"
-						>
-							<h2
-								id={`${sectionId}-${group}`}
-								className="font-display text-lg font-semibold tracking-tight"
+				<div className="space-y-8">
+					{groupOrder(segments)
+						.filter((group) => group !== "tableTopics" || ttSegment)
+						.map((group) => (
+							<section
+								key={group}
+								aria-labelledby={`${sectionId}-${group}`}
+								className="space-y-3"
 							>
-								{GROUP_HEADING[group]}
-							</h2>
-							{group === "tableTopics" && ttSegment ? (
-								<>
-									<p className="text-sm">
-										{ttSegment.holder
-											? `Run by ${ttSegment.holder}`
-											: "No Table Topics Master yet"}
-									</p>
-									<SegmentMarksLine segment={ttSegment} limits={limits} />
-									{canRecord && recording ? (
-										<TableTopicsSpeakers
-											speakers={speakers}
-											segments={speakerSegments}
-											states={states}
-											outcomes={outcomes}
-											now={now}
-											limits={limits}
-											meetingId={recording.meetingId}
-											actorMemberId={recording.actorMemberId}
-											onAction={dispatch}
-											onEnterTime={enterTime}
-											onRetry={retrySave}
-										/>
-									) : readOnlySegment ? (
-										<SegmentClock
-											segment={readOnlySegment}
-											state={states[readOnlySegment.key] ?? IDLE_TIMER}
-											now={now}
-											limits={limits}
-											outcome={undefined}
-											canRecord={false}
-											onAction={(action) => dispatch(readOnlySegment, action)}
-										/>
-									) : null}
-								</>
-							) : (
-								<ul className="space-y-3">
-									{segments
-										.filter((s) => s.kind !== "tableTopics")
-										.filter((s) => s.group === group)
-										.map((segment) => (
-											<li key={segment.key}>
-												<SegmentClock
-													segment={segment}
-													state={states[segment.key] ?? IDLE_TIMER}
+								<h2
+									id={`${sectionId}-${group}`}
+									className="font-display text-2xl font-semibold tracking-tight"
+								>
+									{GROUP_HEADING[group]}
+								</h2>
+								{group === "tableTopics" ? (
+									ttSegment ? (
+										<>
+											<p className="text-sm">
+												{ttSegment.holder
+													? `Run by ${ttSegment.holder}`
+													: "No Table Topics Master yet"}
+											</p>
+											<SegmentMarksLine segment={ttSegment} limits={limits} />
+											{canRecord && recording ? (
+												<TableTopicsSpeakers
+													speakers={speakers}
+													segments={speakerSegments}
+													states={states}
+													outcomes={outcomes}
 													now={now}
 													limits={limits}
-													outcome={outcomes[segment.key]}
-													canRecord={canRecord}
-													onAction={(action) => dispatch(segment, action)}
-													onEnterTime={(seconds) => enterTime(segment, seconds)}
-													onRetry={() => retrySave(segment)}
+													meetingId={recording.meetingId}
+													actorMemberId={recording.actorMemberId}
+													onAction={dispatch}
+													onEnterTime={enterTime}
+													onRetry={retrySave}
 												/>
-											</li>
-										))}
-								</ul>
-							)}
-						</section>
-					))}
+											) : readOnlySegment ? (
+												<SegmentClock
+													segment={readOnlySegment}
+													state={states[readOnlySegment.key] ?? IDLE_TIMER}
+													now={now}
+													limits={limits}
+													outcome={undefined}
+													canRecord={false}
+													headingLevel={3}
+													onAction={(action) =>
+														dispatch(readOnlySegment, action)
+													}
+												/>
+											) : null}
+										</>
+									) : null
+								) : (
+									<ul className="space-y-3">
+										{segments
+											.filter((s) => s.group === group)
+											.map((segment) => (
+												<li key={segment.key}>
+													<SegmentClock
+														segment={segment}
+														state={states[segment.key] ?? IDLE_TIMER}
+														now={now}
+														limits={limits}
+														outcome={outcomes[segment.key]}
+														canRecord={canRecord}
+														headingLevel={3}
+														onAction={(action) => dispatch(segment, action)}
+														onEnterTime={(seconds) =>
+															enterTime(segment, seconds)
+														}
+														onRetry={() => retrySave(segment)}
+													/>
+												</li>
+											))}
+									</ul>
+								)}
+							</section>
+						))}
 				</div>
 			)}
 
@@ -711,6 +720,7 @@ function TableTopicsSpeakers({
 								limits={limits}
 								outcome={outcomes[segment.key]}
 								canRecord
+								headingLevel={3}
 								onAction={(action) => onAction(segment, action)}
 								onEnterTime={(seconds) => onEnterTime(segment, seconds)}
 								onRetry={() => onRetry(segment)}

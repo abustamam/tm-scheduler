@@ -1730,6 +1730,9 @@ describe("Timer sections (#1897)", () => {
 			screen.queryByRole("heading", { name: "Table Topics Master" }),
 		).toBeNull();
 		expect(screen.queryByText("Zed")).toBeNull();
+		// The section itself still renders, so the two nulls above are not
+		// just a vanished section.
+		expect(screen.getByRole("region", { name: "Table Topics" })).toBeTruthy();
 	});
 
 	it("shows one read-only clock and no add control when the viewer cannot record", async () => {
@@ -1740,7 +1743,10 @@ describe("Timer sections (#1897)", () => {
 		});
 		const tt = screen.getByRole("region", { name: "Table Topics" });
 		expect(
-			within(tt).getAllByRole("heading", { name: "Table Topics speaker" }),
+			within(tt).getAllByRole("heading", {
+				name: "Table Topics speaker",
+				level: 3,
+			}),
 		).toHaveLength(1);
 		expect(within(tt).getAllByRole("button", { name: "Start" })).toHaveLength(
 			1,
@@ -1763,12 +1769,39 @@ describe("Timer sections (#1897)", () => {
 
 	it.each([
 		["with the club's limits", LIMITS],
+		// Limits that differ from the marks window (1:00-2:30): a marks line
+		// recomputed from the limits would print 0:30-1:30 and fail.
+		[
+			"with limits that differ from the marks",
+			{ minSeconds: 30, maxSeconds: 90 },
+		],
 		["without limits", { minSeconds: 0, maxSeconds: 0 }],
 	])("prints the pre-change marks line, %s", async (_label, limits) => {
-		// protects=the Table Topics marks text is the string SegmentClock printed before #1897 (taken from the pre-change render); fails_when=the window is recomputed or dropped; no_claim=the clock's band
-		await mount([ttm()], limits, { slots: GSLOTS });
+		// protects=the section's own marks line (before any clock) is the string the base card printed; fails_when=the line is dropped or the window recomputed from limits; no_claim=the clock's band. Verified against the base timer-clock.tsx card markup, whose window came from qualifyingWindowForMarks(marks, kind) alone.
+		// Recording with no speakers: no clock in the section, so the only marks
+		// text in the region is the section's own line.
+		await mount([ttm()], limits, { slots: GSLOTS, recording: RECORDING });
+		await act(async () => {});
+		const tt = screen.getByRole("region", { name: "Table Topics" });
+		const line = "Green 1:00 · Yellow 1:30 · Red 2:00 · Qualifies 1:00–2:30";
+		expect(tt.textContent?.split(line).length).toBe(2);
+	});
+
+	it("titles each Table Topics speaker's clock with the name and Table Topics speaker as subtitle, under the section heading", async () => {
+		// protects=speaker clock title, subtitle and heading level h3; fails_when=subtitle is the holder/blank or clocks are h2 siblings of the section; no_claim=recording
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+			speakers: [{ id: "speaker-ann", name: "Ann Speaker", timing: null }],
+			candidates: { members: [], guests: [] },
+		});
+		await mount([ttm()], LIMITS, { slots: GSLOTS, recording: RECORDING });
+		await act(async () => {});
+		const tt = screen.getByRole("region", { name: "Table Topics" });
 		expect(
-			screen.getByRole("region", { name: "Table Topics" }).textContent,
-		).toContain("Green 1:00 · Yellow 1:30 · Red 2:00 · Qualifies 1:00–2:30");
+			within(tt).getByRole("heading", { name: "Ann Speaker", level: 3 }),
+		).toBeTruthy();
+		expect(within(tt).getByText("Table Topics speaker")).toBeTruthy();
+		expect(
+			within(tt).getByRole("heading", { name: "Table Topics", level: 2 }),
+		).toBeTruthy();
 	});
 });
