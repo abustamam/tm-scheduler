@@ -32,6 +32,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
 	type RecordOutcome,
 	SegmentClock,
+	SegmentMarksLine,
+	type TimerGroup,
 	type TimerSegment,
 	type UnrecordableReason,
 } from "#/components/timer/timer-clock";
@@ -64,11 +66,32 @@ import {
 // The clock/display half lives in `#/components/timer/timer-clock` (#1248) so
 // the public `/timer` page can render it without reaching `#/server`. These
 // types stay importable from here for the callers that already do.
-export type { TimerSegment, UnrecordableReason };
+export type { TimerGroup, TimerSegment, UnrecordableReason };
 
 /** The columns `isTimeableRole` reads, per slot. A `Map` so the lookup is not
  *  a scan per row on an agenda that can carry dozens of slots. */
 type SlotColumns = { isSpeakerRole: boolean; category: string };
+
+/** Which section a clock sits in (#1897). From slot COLUMNS only, never from
+ *  `roleLabel` or `who`: clubs rename roles, and a club that calls Speaker
+ *  "Presenter" must still group under Prepared speeches. Order matters: Table
+ *  Topics wins over everything, even a row with no slot. */
+function groupOf(
+	kind: TimerSegment["kind"],
+	slot: SlotColumns | undefined,
+): TimerGroup {
+	if (kind === "tableTopics") return "tableTopics";
+	if (slot?.category === "evaluator") return "evaluations";
+	if (slot?.isSpeakerRole === true) return "speeches";
+	return "other";
+}
+
+const GROUP_HEADING: Record<TimerGroup, string> = {
+	speeches: "Prepared speeches",
+	tableTopics: "Table Topics",
+	evaluations: "Evaluations",
+	other: "Other timed segments",
+};
 
 /**
  * The timed rows of a run sheet, in order.
@@ -102,6 +125,8 @@ export function buildTimerSegments(
 		// passed no slots at all — #729's shape, where nothing is recordable
 		// because nothing can be. The two are told apart below by `slotId`.
 		const recordable = slot !== undefined && isTimeableRole(slot);
+		const kind =
+			row.roleKey === TABLE_TOPICS_ROLE_KEY ? "tableTopics" : "speech";
 		segments.push({
 			key: slotId ?? `row-${index}`,
 			slotId,
@@ -110,7 +135,8 @@ export function buildTimerSegments(
 			roleLabel: row.roleLabel ?? row.who,
 			holder: row.holder ?? null,
 			marks: row.marks,
-			kind: row.roleKey === TABLE_TOPICS_ROLE_KEY ? "tableTopics" : "speech",
+			kind,
+			group: groupOf(kind, slot),
 			recordable,
 			unrecordableReason: recordable
 				? null
@@ -164,6 +190,16 @@ export type MeetingTimerProps = {
 	};
 };
 
+/** The groups that have a clock, in the order the run sheet first reaches each. */
+function groupOrder(segments: readonly TimerSegment[]): TimerGroup[] {
+	const order: TimerGroup[] = [];
+	for (const s of segments) {
+		const g = s.group ?? "other";
+		if (!order.includes(g)) order.push(g);
+	}
+	return order;
+}
+
 export function MeetingTimer({
 	when,
 	backHref,
@@ -187,7 +223,9 @@ export function MeetingTimer({
 				slotId: null,
 				tableTopicsSpeakerId: sp.id,
 				roleLabel: sp.name,
-				holder: null,
+				// The subtitle slot, where a speech clock shows its holder.
+				holder: "Table Topics speaker",
+				group: "tableTopics" as const,
 				// The Table Topics segment's own marks: the window this club's
 				// speakers are judged by, and what the server copies onto the row.
 				marks: ttSegment.marks,
@@ -196,6 +234,22 @@ export function MeetingTimer({
 				unrecordableReason: null,
 			}))
 		: [];
+	// Without recording rights there is no speaker list, but a reader can still
+	// time someone: one clock that cannot be recorded, on the TT row's marks.
+	const readOnlySegment: TimerSegment | null =
+		ttSegment && !canRecord
+			? {
+					key: "tt:read-only",
+					slotId: null,
+					roleLabel: "Table Topics speaker",
+					holder: null,
+					marks: ttSegment.marks,
+					kind: "tableTopics",
+					group: "tableTopics",
+					recordable: false,
+					unrecordableReason: null,
+				}
+			: null;
 	const [states, setStates] = useState<Record<string, TimerState>>({});
 	/**
 	 * The authoritative clock store; `states` is its render mirror.
@@ -223,9 +277,11 @@ export function MeetingTimer({
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
-	const running = [...segments, ...speakerSegments].some(
-		(s) => (states[s.key] ?? IDLE_TIMER).phase === "running",
-	);
+	const running = [
+		...segments,
+		...speakerSegments,
+		...(readOnlySegment ? [readOnlySegment] : []),
+	].some((s) => (states[s.key] ?? IDLE_TIMER).phase === "running");
 
 	useEffect(() => {
 		if (!running) return;
@@ -431,6 +487,7 @@ export function MeetingTimer({
 		[outcomes, record],
 	);
 
+	const sectionId = useId();
 	const limits = hasTableTopicsLimits(tableTopicsLimits)
 		? tableTopicsLimits
 		: null;
@@ -460,38 +517,78 @@ export function MeetingTimer({
 					segment.
 				</p>
 			) : (
-				<ul className="space-y-3">
-					{segments.map((segment) => (
-						<li key={segment.key}>
-							<SegmentClock
-								segment={segment}
-								state={states[segment.key] ?? IDLE_TIMER}
-								now={now}
-								limits={limits}
-								outcome={outcomes[segment.key]}
-								canRecord={canRecord}
-								onAction={(action) => dispatch(segment, action)}
-								onEnterTime={(seconds) => enterTime(segment, seconds)}
-								onRetry={() => retrySave(segment)}
-							/>
-							{canRecord && segment === ttSegment && recording ? (
-								<TableTopicsSpeakersPanel
-									speakers={speakers}
-									segments={speakerSegments}
-									states={states}
-									outcomes={outcomes}
-									now={now}
-									limits={limits}
-									meetingId={recording.meetingId}
-									actorMemberId={recording.actorMemberId}
-									onAction={dispatch}
-									onEnterTime={enterTime}
-									onRetry={retrySave}
-								/>
-							) : null}
-						</li>
+				<div className="space-y-6">
+					{groupOrder(segments).map((group) => (
+						<section
+							key={group}
+							aria-labelledby={`${sectionId}-${group}`}
+							className="space-y-3"
+						>
+							<h2
+								id={`${sectionId}-${group}`}
+								className="font-display text-lg font-semibold tracking-tight"
+							>
+								{GROUP_HEADING[group]}
+							</h2>
+							{group === "tableTopics" && ttSegment ? (
+								<>
+									<p className="text-sm">
+										{ttSegment.holder
+											? `Run by ${ttSegment.holder}`
+											: "No Table Topics Master yet"}
+									</p>
+									<SegmentMarksLine segment={ttSegment} limits={limits} />
+									{canRecord && recording ? (
+										<TableTopicsSpeakers
+											speakers={speakers}
+											segments={speakerSegments}
+											states={states}
+											outcomes={outcomes}
+											now={now}
+											limits={limits}
+											meetingId={recording.meetingId}
+											actorMemberId={recording.actorMemberId}
+											onAction={dispatch}
+											onEnterTime={enterTime}
+											onRetry={retrySave}
+										/>
+									) : readOnlySegment ? (
+										<SegmentClock
+											segment={readOnlySegment}
+											state={states[readOnlySegment.key] ?? IDLE_TIMER}
+											now={now}
+											limits={limits}
+											outcome={undefined}
+											canRecord={false}
+											onAction={(action) => dispatch(readOnlySegment, action)}
+										/>
+									) : null}
+								</>
+							) : (
+								<ul className="space-y-3">
+									{segments
+										.filter((s) => s.kind !== "tableTopics")
+										.filter((s) => s.group === group)
+										.map((segment) => (
+											<li key={segment.key}>
+												<SegmentClock
+													segment={segment}
+													state={states[segment.key] ?? IDLE_TIMER}
+													now={now}
+													limits={limits}
+													outcome={outcomes[segment.key]}
+													canRecord={canRecord}
+													onAction={(action) => dispatch(segment, action)}
+													onEnterTime={(seconds) => enterTime(segment, seconds)}
+													onRetry={() => retrySave(segment)}
+												/>
+											</li>
+										))}
+								</ul>
+							)}
+						</section>
 					))}
-				</ul>
+				</div>
 			)}
 
 			<div className="flex flex-wrap gap-x-4 gap-y-2">
@@ -561,7 +658,7 @@ function useTableTopicsSpeakers(
 	return { list, error, refresh };
 }
 
-function TableTopicsSpeakersPanel({
+function TableTopicsSpeakers({
 	speakers,
 	segments,
 	states,
@@ -591,11 +688,7 @@ function TableTopicsSpeakersPanel({
 }) {
 	const [adding, setAdding] = useState(false);
 	return (
-		<section
-			className="mt-2 space-y-2 rounded-md border border-border p-3"
-			aria-label="Table Topics speakers"
-		>
-			<h2 className="font-semibold text-sm">Speakers</h2>
+		<div className="space-y-2">
 			{speakers.error ? (
 				<p className="text-destructive text-xs">{speakers.error}</p>
 			) : null}
@@ -666,7 +759,7 @@ function TableTopicsSpeakersPanel({
 					Add speaker
 				</Button>
 			)}
-		</section>
+		</div>
 	);
 }
 

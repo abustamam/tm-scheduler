@@ -83,7 +83,13 @@ export type TimerSegment = {
 	 * a guess. Nothing is rendered for it.
 	 */
 	unrecordableReason: UnrecordableReason | null;
+	/** Which section of the meeting Timer page this clock sits in. Optional so
+	 *  the standalone `/timer` page, which has no sections, does not set it. */
+	group?: TimerGroup;
 };
+
+/** See `TimerSegment.group`. */
+export type TimerGroup = "speeches" | "tableTopics" | "evaluations" | "other";
 
 /** See `TimerSegment.unrecordableReason`. */
 export type UnrecordableReason = "not-timeable" | "no-single-slot";
@@ -257,6 +263,38 @@ function EnterTimeEditor({
 	);
 }
 
+/**
+ * The card variant's marks line, "Green 5:00 · Yellow 6:00 · Red 7:00 ·
+ * Qualifies 1:00-2:30", as its own component (#1897) so the meeting Timer's
+ * Table Topics section can print the window without a clock. `limits` is
+ * accepted for the callers' symmetry with `SegmentClock`: the window comes
+ * from the segment's marks and kind alone, as it did inline.
+ */
+export function SegmentMarksLine({
+	segment,
+}: {
+	segment: TimerSegment;
+	limits?: TableTopicsLimits | null;
+}) {
+	const window = qualifyingWindowForMarks(segment.marks, segment.kind);
+	return (
+		<p className="text-xs text-muted-foreground">
+			<span className="text-success">
+				Green {formatTimingClock(segment.marks.green)}
+			</span>
+			{" · "}
+			<span className="text-warning-foreground">
+				Yellow {formatTimingClock(segment.marks.yellow)}
+			</span>
+			{" · "}
+			<span className="text-destructive">
+				Red {formatTimingClock(segment.marks.red)}
+			</span>
+			{window ? <> · Qualifies {window.range}</> : null}
+		</p>
+	);
+}
+
 export function SegmentClock({
 	segment,
 	state,
@@ -348,49 +386,29 @@ export function SegmentClock({
 			    Timer's role sheet print — `formatTimingClock` is the one formatter
 			    all three go through, so the phone cannot read 6:30 beside a sheet
 			    reading 6:29. */}
-			<p
-				className={
-					screen
-						? `flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-semibold text-sm tabular-nums ${text}`
-						: "text-xs text-muted-foreground"
-				}
-			>
-				<span
-					className={
-						screen ? "inline-flex items-center gap-1.5" : "text-success"
-					}
+			{screen ? (
+				<p
+					className={`flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-semibold text-sm tabular-nums ${text}`}
 				>
-					{screen ? <MarkDot band={band} className="bg-timer-green" /> : null}
-					Green {formatTimingClock(segment.marks.green)}
-				</span>
-				{screen ? null : " · "}
-				<span
-					className={
-						screen
-							? "inline-flex items-center gap-1.5"
-							: "text-warning-foreground"
-					}
-				>
-					{screen ? <MarkDot band={band} className="bg-timer-yellow" /> : null}
-					Yellow {formatTimingClock(segment.marks.yellow)}
-				</span>
-				{screen ? null : " · "}
-				<span
-					className={
-						screen ? "inline-flex items-center gap-1.5" : "text-destructive"
-					}
-				>
-					{screen ? <MarkDot band={band} className="bg-timer-red" /> : null}
-					Red {formatTimingClock(segment.marks.red)}
-				</span>
-				{window ? (
-					screen ? (
+					<span className="inline-flex items-center gap-1.5">
+						<MarkDot band={band} className="bg-timer-green" />
+						Green {formatTimingClock(segment.marks.green)}
+					</span>
+					<span className="inline-flex items-center gap-1.5">
+						<MarkDot band={band} className="bg-timer-yellow" />
+						Yellow {formatTimingClock(segment.marks.yellow)}
+					</span>
+					<span className="inline-flex items-center gap-1.5">
+						<MarkDot band={band} className="bg-timer-red" />
+						Red {formatTimingClock(segment.marks.red)}
+					</span>
+					{window ? (
 						<span className="opacity-80">Qualifies {window.range}</span>
-					) : (
-						<> · Qualifies {window.range}</>
-					)
-				) : null}
-			</p>
+					) : null}
+				</p>
+			) : (
+				<SegmentMarksLine segment={segment} limits={limits} />
+			)}
 
 			<div
 				className={

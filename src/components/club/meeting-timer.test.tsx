@@ -788,16 +788,15 @@ describe("recording on stop (#730)", () => {
 		expect(screen.queryByText(/isn't a speech or an evaluation/)).toBeNull();
 	});
 
-	it("offers no recording for the Table Topics row, and says why", async () => {
-		// The trap #730 exists to close: that row IS slot-backed (the Table
-		// Topics Master's), so a naive write would type-check, insert cleanly and
-		// store one wrong number. The Timer still gets a working clock.
+	it("gives the Table Topics Master no clock at all, so nothing of theirs can be recorded", async () => {
+		// protects=the Master's slot-backed row is never timed or recorded (one number for a segment of many speakers, #730); fails_when=a Start button or a recordTiming call exists for the Master's row; no_claim=the speakers' own clocks, covered under #1696
 		await mount(
 			[
 				row({
 					slotId: "ttm",
 					roleKey: "table_topics_master",
-					roleLabel: "Table Topics",
+					roleLabel: "Table Topics Master",
+					holder: "Tomas",
 				}),
 			],
 			LIMITS,
@@ -808,17 +807,12 @@ describe("recording on stop (#730)", () => {
 				recording: RECORDING,
 			},
 		);
-		expect(screen.getByText(/isn't a speech or an evaluation/)).toBeTruthy();
-		// The ROLE's reason, and it is the server's own string rather than a
-		// re-wording — the refusal a hand-made request gets and the explanation
-		// on screen are one sentence.
-		expect(screen.queryByText(/isn't one person's turn/)).toBeNull();
-		await tap(screen.getByRole("button", { name: "Start" }));
-		await advance(60_000);
-		await tap(screen.getByRole("button", { name: "Stop" }));
 		await act(async () => {});
+		expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
+		expect(
+			screen.queryByRole("heading", { name: "Table Topics Master" }),
+		).toBeNull();
 		expect(recordTiming).not.toHaveBeenCalled();
-		expect(screen.getByText("1:00")).toBeTruthy();
 	});
 
 	it("offers no recording for a row with no slot, and gives the ROW's reason", async () => {
@@ -1155,7 +1149,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		);
 		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
 		await act(async () => {});
-		const panel = screen.getByLabelText("Table Topics speakers");
+		const panel = screen.getByRole("region", { name: "Table Topics" });
 		expect(within(panel).getByText("Ann Speaker")).toBeTruthy();
 
 		await tap(within(panel).getByRole("button", { name: "Start" }));
@@ -1196,7 +1190,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		});
 		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
 		await act(async () => {});
-		const panel = screen.getByLabelText("Table Topics speakers");
+		const panel = screen.getByRole("region", { name: "Table Topics" });
 		const line = within(panel).getByText(/Already recorded/);
 		const pill = line.querySelector("[data-timing-pill]");
 		expect(pill?.className).toContain("bg-timer-red");
@@ -1212,7 +1206,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		});
 		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
 		await act(async () => {});
-		const panel = screen.getByLabelText("Table Topics speakers");
+		const panel = screen.getByRole("region", { name: "Table Topics" });
 		const pill = within(panel)
 			.getByText(/Already recorded/)
 			.querySelector("[data-timing-pill]");
@@ -1257,7 +1251,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 				memberId: "member-ann",
 			},
 		});
-		const panel = screen.getByLabelText("Table Topics speakers");
+		const panel = screen.getByRole("region", { name: "Table Topics" });
 		expect(within(panel).getByText("Ann Speaker")).toBeTruthy();
 	});
 
@@ -1326,7 +1320,6 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 			recording: { ...RECORDING, canRecord: false },
 		});
 		await act(async () => {});
-		expect(screen.queryByLabelText("Table Topics speakers")).toBeNull();
 		expect(screen.queryByRole("button", { name: "Add speaker" })).toBeNull();
 		expect(listTableTopicsSpeakersForTimerFn).not.toHaveBeenCalled();
 	});
@@ -1477,7 +1470,7 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 			},
 		);
 		await act(async () => {});
-		const panel = screen.getByLabelText("Table Topics speakers");
+		const panel = screen.getByRole("region", { name: "Table Topics" });
 		await tap(within(panel).getByRole("button", { name: "Start" }));
 		await advance(90_000);
 		await tap(within(panel).getByRole("button", { name: "Stop" }));
@@ -1567,5 +1560,215 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 		});
 		expect(receipt(/^Recorded 1:01/)).toBeTruthy();
 		expect(screen.queryByText("Saving…")).toBeNull();
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Sections (#1897)
+// ---------------------------------------------------------------------------
+
+const GSLOTS = [
+	slot({ id: "sp1", isSpeakerRole: true, category: "speaker" }),
+	slot({ id: "sp2", isSpeakerRole: true, category: "speaker" }),
+	slot({ id: "ttm", isSpeakerRole: false, category: "leadership" }),
+	slot({ id: "ev1", isSpeakerRole: false, category: "evaluator" }),
+	slot({ id: "ev2", isSpeakerRole: false, category: "evaluator" }),
+	slot({ id: "ge", isSpeakerRole: false, category: "leadership" }),
+];
+const TT_MARKS = { green: 1, yellow: 1.5, red: 2 };
+const sp = (n: number) =>
+	row({ slotId: `sp${n}`, roleLabel: `Speaker ${n}`, holder: `S${n}` });
+const ev = (n: number) =>
+	row({
+		slotId: `ev${n}`,
+		roleKey: "evaluator",
+		roleLabel: `Evaluator ${n}`,
+		holder: `E${n}`,
+	});
+const ttm = (over: Partial<AgendaRow> = {}) =>
+	row({
+		slotId: "ttm",
+		roleKey: "table_topics_master",
+		roleLabel: "Table Topics Master",
+		holder: "Tomas",
+		marks: TT_MARKS,
+		...over,
+	});
+const sectionNames = () =>
+	screen
+		.getAllByRole("region")
+		.map((r) => r.getAttribute("aria-labelledby"))
+		.map((id) => document.getElementById(id ?? "")?.textContent);
+
+describe("buildTimerSegments — group (#1897)", () => {
+	const g = (rows: AgendaRow[]) =>
+		buildTimerSegments(rows, GSLOTS).map((s) => s.group);
+
+	it("groups a speaker slot, an evaluator slot and the Table Topics row", () => {
+		// protects=each slot kind lands in its section; fails_when=a speech, evaluation or TT row gets another group; no_claim=rendering
+		expect(g([sp(1), ev(1), ttm()])).toEqual([
+			"speeches",
+			"evaluations",
+			"tableTopics",
+		]);
+	});
+
+	it("groups a slot-less row and a leadership slot as other, and a slot-less TT row as tableTopics", () => {
+		// protects=the fallback and rule 1 beating rule 4; fails_when=a slot-less TT row falls to other, or leadership gets a section of its own; no_claim=rendering
+		expect(
+			g([
+				row({ slotId: null, roleKey: null, roleLabel: "Break" }),
+				row({ slotId: "ge", roleKey: "general_evaluator", roleLabel: "GE" }),
+				ttm({ slotId: null }),
+			]),
+		).toEqual(["other", "other", "tableTopics"]);
+	});
+
+	it("groups no slot as other when the caller passed no slots", () => {
+		// protects=#729's slot-less call still yields a group; fails_when=group is undefined; no_claim=rendering
+		expect(buildTimerSegments([sp(1)]).map((s) => s.group)).toEqual(["other"]);
+	});
+
+	it("groups a Speaker renamed Presenter by its column, not its label", () => {
+		// protects=grouping reads isSpeakerRole; fails_when=it matches roleLabel Speaker; no_claim=other renamed roles
+		expect(
+			g([row({ slotId: "sp1", roleLabel: "Presenter", holder: "P" })]),
+		).toEqual(["speeches"]);
+	});
+
+	it("groups an Evaluator renamed Feedback Giver by its column, not its label", () => {
+		// protects=grouping reads category evaluator; fails_when=it matches roleLabel Evaluator; no_claim=other renamed roles
+		expect(
+			g([
+				row({
+					slotId: "ev1",
+					roleKey: "evaluator",
+					roleLabel: "Feedback Giver",
+				}),
+			]),
+		).toEqual(["evaluations"]);
+	});
+});
+
+describe("Timer sections (#1897)", () => {
+	it("renders Prepared speeches, Table Topics and Evaluations, in that order", async () => {
+		// protects=one section per group with a clock per speech/evaluation and none for the Master; fails_when=sections are missing, merged or misordered; no_claim=the speaker list
+		await mount([sp(1), sp(2), ttm(), ev(1), ev(2)], LIMITS, {
+			slots: GSLOTS,
+			recording: RECORDING,
+		});
+		await act(async () => {});
+		expect(sectionNames()).toEqual([
+			"Prepared speeches",
+			"Table Topics",
+			"Evaluations",
+		]);
+		const speeches = screen.getByRole("region", { name: "Prepared speeches" });
+		expect(
+			within(speeches).getAllByRole("button", { name: "Start" }),
+		).toHaveLength(2);
+		const evals = screen.getByRole("region", { name: "Evaluations" });
+		expect(
+			within(evals).getAllByRole("button", { name: "Start" }),
+		).toHaveLength(2);
+		expect(screen.getByText("Run by Tomas")).toBeTruthy();
+	});
+
+	it("puts Table Topics first when the run sheet does", async () => {
+		// protects=section order follows the run sheet; fails_when=sections use a fixed order; no_claim=order within a section
+		await mount([ttm(), sp(1), ev(1)], LIMITS, { slots: GSLOTS });
+		expect(sectionNames()).toEqual([
+			"Table Topics",
+			"Prepared speeches",
+			"Evaluations",
+		]);
+	});
+
+	it("renders no Table Topics section without a Table Topics row", async () => {
+		// protects=no empty section; fails_when=a Table Topics heading shows with no TT row; no_claim=the empty-agenda message
+		await mount([sp(1)], LIMITS, { slots: GSLOTS });
+		expect(sectionNames()).toEqual(["Prepared speeches"]);
+	});
+
+	it("keeps the empty message when nothing has marks", async () => {
+		// protects=the existing empty state; fails_when=sections replace it; no_claim=anything else
+		await mount([row({ marks: null })], LIMITS, { slots: GSLOTS });
+		expect(
+			screen.getByText(/Nothing on this agenda has timing marks/),
+		).toBeTruthy();
+		expect(screen.queryAllByRole("region")).toHaveLength(0);
+	});
+
+	it("files a slot-less row and a leadership slot under Other timed segments", async () => {
+		// protects=the fallback section; fails_when=these rows vanish or join speeches; no_claim=their ordering
+		await mount(
+			[
+				row({ slotId: null, roleKey: null, roleLabel: "Break", holder: null }),
+				row({ slotId: "ge", roleKey: "general_evaluator", roleLabel: "GE" }),
+			],
+			LIMITS,
+			{ slots: GSLOTS },
+		);
+		expect(sectionNames()).toEqual(["Other timed segments"]);
+		const other = screen.getByRole("region", { name: "Other timed segments" });
+		expect(
+			within(other).getAllByRole("button", { name: "Start" }),
+		).toHaveLength(2);
+	});
+
+	it.each([
+		["recording", RECORDING],
+		["not recording", undefined],
+	])("shows no Master clock with two marked Table Topics rows, %s", async (_label, recording) => {
+		// protects=no clock titled with the Master's label or holder; fails_when=a second TT row gets a clock; no_claim=speaker clocks
+		await mount([ttm(), ttm({ slotId: "ttm2", holder: "Zed" })], LIMITS, {
+			slots: GSLOTS,
+			recording,
+		});
+		await act(async () => {});
+		expect(
+			screen.queryByRole("heading", { name: "Table Topics Master" }),
+		).toBeNull();
+		expect(screen.queryByText("Zed")).toBeNull();
+	});
+
+	it("shows one read-only clock and no add control when the viewer cannot record", async () => {
+		// protects=a reader can still time someone, with nothing to save; fails_when=more than one clock, a different title or an Add control; no_claim=the marks
+		await mount([ttm()], LIMITS, {
+			slots: GSLOTS,
+			recording: { ...RECORDING, canRecord: false },
+		});
+		const tt = screen.getByRole("region", { name: "Table Topics" });
+		expect(
+			within(tt).getAllByRole("heading", { name: "Table Topics speaker" }),
+		).toHaveLength(1);
+		expect(within(tt).getAllByRole("button", { name: "Start" })).toHaveLength(
+			1,
+		);
+		expect(
+			within(tt).queryByRole("button", { name: "Add speaker" }),
+		).toBeNull();
+		await tap(within(tt).getByRole("button", { name: "Start" }));
+		await advance(60_000);
+		await tap(within(tt).getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		expect(recordTiming).not.toHaveBeenCalled();
+	});
+
+	it("says there is no Master yet when the row has no holder", async () => {
+		// protects=the null-holder line; fails_when=it reads Run by null; no_claim=the marks
+		await mount([ttm({ holder: null })], LIMITS, { slots: GSLOTS });
+		expect(screen.getByText("No Table Topics Master yet")).toBeTruthy();
+	});
+
+	it.each([
+		["with the club's limits", LIMITS],
+		["without limits", { minSeconds: 0, maxSeconds: 0 }],
+	])("prints the pre-change marks line, %s", async (_label, limits) => {
+		// protects=the Table Topics marks text is the string SegmentClock printed before #1897 (taken from the pre-change render); fails_when=the window is recomputed or dropped; no_claim=the clock's band
+		await mount([ttm()], limits, { slots: GSLOTS });
+		expect(
+			screen.getByRole("region", { name: "Table Topics" }).textContent,
+		).toContain("Green 1:00 · Yellow 1:30 · Red 2:00 · Qualifies 1:00–2:30");
 	});
 });
