@@ -308,7 +308,8 @@ export const activityActionEnum = pgEnum("activity_action", [
 	// The Timer removed or reordered a Table Topics speaker (#1899), a
 	// session-less write behind the same claimed-actor ladder as the Timer's add.
 	// `targetType: "meeting"`. `detail = { tableTopicsSpeakerId, name,
-	// grantedVia }`, plus `elapsedSeconds` (remove, when a time was deleted) or
+	// grantedVia }`, plus `elapsedSeconds` and `timeRecordedByMemberId` (who had
+	// recorded it; nullable) (remove, when a time was deleted) or
 	// `fromIndex` / `toIndex` (move). `detail.change` is what the feed words:
 	// the deleted time as `m:ss` (remove), or "up" / "down" (move).
 	"tt_speaker_remove",

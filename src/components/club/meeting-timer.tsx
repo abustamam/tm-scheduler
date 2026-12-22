@@ -295,7 +295,13 @@ export function MeetingTimer({
 	}, []);
 	/** The time each save on this device stored (#1899). Reset does not clear it:
 	 *  it clears the clock, not the stored row, which a Remove would delete. */
-	const [savedSeconds, setSavedSeconds] = useState<Record<string, number>>({});
+	const [savedTimes, setSavedTimes] = useState<Record<string, SavedTime>>({});
+	/** The time of a save that failed, which may be stored all the same (the
+	 *  response was lost) or may exist only on this card. */
+	const [unconfirmed, setUnconfirmed] = useState<Record<string, number>>({});
+	/** Numbers saves in the order they are SENT. */
+	const saveSeq = useRef(0);
+	const { lastListIssued } = speakers;
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
@@ -367,6 +373,7 @@ export function MeetingTimer({
 				}));
 			}
 			countWrite(segment.key, 1);
+			const sendSeq = ++saveSeq.current;
 			try {
 				const saved = await recordTiming({
 					data: {
@@ -382,10 +389,23 @@ export function MeetingTimer({
 					},
 				});
 				// Before the generation check: the row is stored either way (#1899).
-				setSavedSeconds((prev) => ({
-					...prev,
-					[segment.key]: saved.elapsedSeconds,
-				}));
+				const listAtSettle = lastListIssued();
+				setSavedTimes((prev) =>
+					(prev[segment.key]?.sendSeq ?? 0) > sendSeq
+						? prev
+						: {
+								...prev,
+								[segment.key]: {
+									seconds: saved.elapsedSeconds,
+									sendSeq,
+									listAtSettle,
+								},
+							},
+				);
+				setUnconfirmed((prev) => {
+					const { [segment.key]: _drop, ...rest } = prev;
+					return rest;
+				});
 				// A response for a measurement the card has moved on from changes
 				// nothing (#1791).
 				if (!current()) return { refusal: null, applied: false };
@@ -404,6 +424,11 @@ export function MeetingTimer({
 					},
 				}));
 			} catch (err) {
+				// Before the generation check: a Reset does not make the doubt go away.
+				setUnconfirmed((prev) => ({
+					...prev,
+					[segment.key]: elapsedSeconds,
+				}));
 				const message =
 					err instanceof Error
 						? err.message
@@ -426,7 +451,7 @@ export function MeetingTimer({
 			}
 			return { refusal: null, applied: true };
 		},
-		[recording, bumpGeneration, countWrite],
+		[recording, bumpGeneration, countWrite, lastListIssued],
 	);
 
 	const dispatch = useCallback(
@@ -585,7 +610,8 @@ export function MeetingTimer({
 													onEnterTime={enterTime}
 													onRetry={retrySave}
 													inFlight={inFlight}
-													savedSeconds={savedSeconds}
+													savedTimes={savedTimes}
+													unconfirmed={unconfirmed}
 													countWrite={countWrite}
 												/>
 											) : readOnlySegment ? (
@@ -657,6 +683,11 @@ export function MeetingTimer({
 // Table Topics speakers (#1696)
 // ---------------------------------------------------------------------------
 
+/** A time this device stored: when its save was sent, and the number of the
+ *  last list request issued before it settled. A list requested after that knows
+ *  about the save, so its `timing` wins. */
+type SavedTime = { seconds: number; sendSeq: number; listAtSettle: number };
+
 type SpeakersList = Awaited<
 	ReturnType<typeof listTableTopicsSpeakersForTimerFn>
 >;
@@ -685,40 +716,46 @@ function useTableTopicsSpeakers(
 	const issued = useRef(0);
 	const applied = useRef(0);
 	const [appliedSeq, setAppliedSeq] = useState(0);
-	/** Starts a refresh and returns its number. */
-	const refresh = useCallback((): number => {
-		const seq = ++issued.current;
-		if (!meetingId) return seq;
-		void (async () => {
-			try {
-				const next = await listTableTopicsSpeakersForTimerFn({
-					data: {
-						meetingId,
-						...(actorMemberId ? { actorMemberId } : {}),
-					},
-				});
-				if (seq <= applied.current) return;
-				applied.current = seq;
-				setList(next);
-				setAppliedSeq(seq);
-				// Only the newest request may clear an error: an older success
-				// arriving after a newer failure does not have what that one asked.
-				if (seq === issued.current) setError(null);
-			} catch (err) {
-				// Only the NEWEST request's failure shows: an older one failing
-				// after a newer one was issued or applied says nothing current.
-				if (seq !== issued.current || seq <= applied.current) return;
-				setError(
-					err instanceof Error ? err.message : "Couldn't load the speakers.",
-				);
-			}
-		})();
-		return seq;
-	}, [meetingId, actorMemberId]);
+	const lastListIssued = useCallback(() => issued.current, []);
+	/** Starts a refresh and returns its number. `onFailure` runs if that request
+	 *  fails, whether or not the failure is shown. */
+	const refresh = useCallback(
+		(onFailure?: () => void): number => {
+			const seq = ++issued.current;
+			if (!meetingId) return seq;
+			void (async () => {
+				try {
+					const next = await listTableTopicsSpeakersForTimerFn({
+						data: {
+							meetingId,
+							...(actorMemberId ? { actorMemberId } : {}),
+						},
+					});
+					if (seq <= applied.current) return;
+					applied.current = seq;
+					setList(next);
+					setAppliedSeq(seq);
+					// Only the newest request may clear an error: an older success
+					// arriving after a newer failure does not have what that one asked.
+					if (seq === issued.current) setError(null);
+				} catch (err) {
+					onFailure?.();
+					// Only the NEWEST request's failure shows: an older one failing
+					// after a newer one was issued or applied says nothing current.
+					if (seq !== issued.current || seq <= applied.current) return;
+					setError(
+						err instanceof Error ? err.message : "Couldn't load the speakers.",
+					);
+				}
+			})();
+			return seq;
+		},
+		[meetingId, actorMemberId],
+	);
 	useEffect(() => {
 		refresh();
 	}, [refresh]);
-	return { list, error, refresh, appliedSeq };
+	return { list, error, refresh, appliedSeq, lastListIssued };
 }
 
 function TableTopicsSpeakers({
@@ -734,7 +771,8 @@ function TableTopicsSpeakers({
 	onEnterTime,
 	onRetry,
 	inFlight,
-	savedSeconds,
+	savedTimes,
+	unconfirmed,
 	countWrite,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
@@ -752,27 +790,58 @@ function TableTopicsSpeakers({
 	) => Promise<string | null>;
 	onRetry: (segment: SpeakerAwareSegment) => void;
 	inFlight: Record<string, number>;
-	savedSeconds: Record<string, number>;
+	savedTimes: Record<string, SavedTime>;
+	unconfirmed: Record<string, number>;
 	countWrite: (key: string, delta: 1 | -1) => void;
 }) {
-	const { list, refresh } = speakers;
+	const { list, refresh, appliedSeq } = speakers;
 	const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
-	// Removed here and waiting for the refresh that drops them: their controls
-	// stay off, so a second tap cannot offer a second Undo (and add them twice).
-	const [removed, setRemoved] = useState<Record<string, true>>({});
+	// Being removed, or removed and waiting for the refresh that drops them: the
+	// whole card is off, so nothing can be timed on a row about to be deleted and
+	// a second tap cannot offer a second Undo. The ref is what the callbacks read,
+	// for a call a disabled fieldset does not stop.
+	const leavingRef = useRef(new Set<string>());
+	const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+	const setIsLeaving = (speakerId: string, is: boolean) => {
+		if (is) leavingRef.current.add(speakerId);
+		else leavingRef.current.delete(speakerId);
+		setLeaving(new Set(leavingRef.current));
+	};
+	// A move sends an absolute index read off the rendered list, so no second
+	// move until a list requested after the last one is showing (or has failed).
+	const [movesInFlight, setMovesInFlight] = useState(0);
+	const [awaitedSeq, setAwaitedSeq] = useState(0);
+	const movesLocked = movesInFlight > 0 || appliedSeq < awaitedSeq;
+	const refreshAndHoldMoves = () => {
+		const seq: number = refresh(() =>
+			setAwaitedSeq((held) => (held === seq ? 0 : held)),
+		);
+		setAwaitedSeq((held) => Math.max(held, seq));
+		return seq;
+	};
+	// Chip key of each person an Undo is putting back: null while it runs, then
+	// the number of the refresh that will show them.
+	const [restoring, setRestoring] = useState<Record<string, number | null>>({});
 	const [confirming, setConfirming] = useState<{
 		speaker: Speaker;
+		key: string;
 		seconds: number;
+		unconfirmed: boolean;
 	} | null>(null);
+	// The dialog has no trigger of its own, so focus is put back by hand: on the
+	// Remove button that opened it, or on the list once the row is going.
+	const listRef = useRef<HTMLDivElement>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
 
 	/** One remove or move: counted as a write on the speaker, its failure shown
-	 *  under the card, and the list refreshed either way. True on success. */
+	 *  under the card, and the list re-read either way. True on success. */
 	const write = async (
+		key: string,
 		speakerId: string,
 		fallback: string,
 		send: () => Promise<unknown>,
+		reread: () => unknown = refresh,
 	): Promise<boolean> => {
-		const key = `tt:${speakerId}`;
 		setRowErrors((prev) => {
 			const { [speakerId]: _drop, ...rest } = prev;
 			return rest;
@@ -789,46 +858,70 @@ function TableTopicsSpeakers({
 			return false;
 		} finally {
 			countWrite(key, -1);
-			refresh();
+			reread();
 		}
 	};
 
-	const move = (speakerId: string, toIndex: number) =>
-		write(speakerId, "Couldn't move that speaker.", () =>
-			moveTableTopicsSpeakerAsTimerFn({
-				data: { meetingId, id: speakerId, toIndex, actorMemberId },
-			}),
+	const move = async (key: string, speakerId: string, toIndex: number) => {
+		setMovesInFlight((n) => n + 1);
+		await write(
+			key,
+			speakerId,
+			"Couldn't move that speaker.",
+			() =>
+				moveTableTopicsSpeakerAsTimerFn({
+					data: { meetingId, id: speakerId, toIndex, actorMemberId },
+				}),
+			refreshAndHoldMoves,
 		);
+		setMovesInFlight((n) => n - 1);
+	};
 
 	/** Put a removed speaker back: a new row, then one move to the old place. */
 	const restore = async (
+		id: string,
 		name: string,
 		subject: { memberId: string } | { guestId: string },
 		toIndex: number,
 	) => {
-		const id = crypto.randomUUID();
+		const chipKey =
+			"memberId" in subject
+				? `member:${subject.memberId}`
+				: `guest:${subject.guestId}`;
+		setRestoring((prev) => ({ ...prev, [chipKey]: null }));
+		setMovesInFlight((n) => n + 1);
 		try {
-			await addTableTopicsSpeakerAsTimerFn({
-				data: { meetingId, id, actorMemberId, ...subject },
-			});
-		} catch (err) {
-			toast.error(`Couldn't restore ${name}`, {
-				description: err instanceof Error ? err.message : undefined,
-			});
-			refresh();
-			return;
+			try {
+				await addTableTopicsSpeakerAsTimerFn({
+					data: { meetingId, id, actorMemberId, ...subject },
+				});
+			} catch (err) {
+				toast.error(`Couldn't restore ${name}`, {
+					description: err instanceof Error ? err.message : undefined,
+				});
+				setRestoring((prev) => {
+					const { [chipKey]: _drop, ...rest } = prev;
+					return rest;
+				});
+				refresh();
+				return;
+			}
+			try {
+				await moveTableTopicsSpeakerAsTimerFn({
+					data: { meetingId, id, toIndex, actorMemberId },
+				});
+			} catch {
+				toast(`Restored ${name} at the end of the list`);
+			}
+			const seq = refreshAndHoldMoves();
+			setRestoring((prev) => ({ ...prev, [chipKey]: seq }));
+		} finally {
+			setMovesInFlight((n) => n - 1);
 		}
-		try {
-			await moveTableTopicsSpeakerAsTimerFn({
-				data: { meetingId, id, toIndex, actorMemberId },
-			});
-		} catch {
-			toast(`Restored ${name} at the end of the list`);
-		}
-		refresh();
 	};
 
-	const remove = async (speaker: Speaker, offerUndo: boolean) => {
+	const remove = async (speaker: Speaker, key: string, offerUndo: boolean) => {
+		if (leavingRef.current.has(speaker.id)) return;
 		const index = list.speakers.findIndex((sp) => sp.id === speaker.id);
 		// Offered only where the add would be accepted again: a member still
 		// linked, or a guest on this meeting's list.
@@ -838,21 +931,35 @@ function TableTopicsSpeakers({
 					list.candidates.guests.some((g) => g.id === speaker.guestId)
 				? { guestId: speaker.guestId }
 				: null;
-		const ok = await write(speaker.id, "Couldn't remove that speaker.", () =>
-			removeTableTopicsSpeakerAsTimerFn({
-				data: { meetingId, id: speaker.id, actorMemberId },
-			}),
+		setIsLeaving(speaker.id, true);
+		const ok = await write(
+			key,
+			speaker.id,
+			"Couldn't remove that speaker.",
+			() =>
+				removeTableTopicsSpeakerAsTimerFn({
+					data: { meetingId, id: speaker.id, actorMemberId },
+				}),
 		);
-		if (!ok) return;
-		setRemoved((prev) => ({ ...prev, [speaker.id]: true }));
+		if (!ok) {
+			setIsLeaving(speaker.id, false);
+			return;
+		}
 		if (!offerUndo) return;
+		// One Undo per toast: one new row id, and only the first tap sends it.
+		const restoreId = crypto.randomUUID();
+		let undone = false;
 		toast(`Removed ${speaker.name}`, {
 			duration: 6000,
 			...(subject
 				? {
 						action: {
 							label: "Undo",
-							onClick: () => void restore(speaker.name, subject, index),
+							onClick: () => {
+								if (undone) return;
+								undone = true;
+								void restore(restoreId, speaker.name, subject, index);
+							},
 						},
 					}
 				: {}),
@@ -860,7 +967,15 @@ function TableTopicsSpeakers({
 	};
 
 	return (
-		<div className="space-y-2">
+		// Focusable only so a confirmed remove has somewhere stable to put focus.
+		// biome-ignore lint/a11y/useSemanticElements: a fieldset here would be a form group, which this is not
+		<div
+			ref={listRef}
+			role="group"
+			aria-label="Table Topics speakers"
+			tabIndex={-1}
+			className="space-y-2 focus:outline-none"
+		>
 			{speakers.error ? (
 				<div className="flex flex-wrap items-center gap-2">
 					<p className="text-destructive text-xs">{speakers.error}</p>
@@ -886,26 +1001,42 @@ function TableTopicsSpeakers({
 					);
 					const speaker = list.speakers[index];
 					const stored = speaker.timing;
+					const saved = savedTimes[segment.key];
 					const recordedSeconds =
-						savedSeconds[segment.key] ?? stored?.elapsedSeconds;
-					const gone = speaker.id in removed;
+						saved && appliedSeq <= saved.listAtSettle
+							? saved.seconds
+							: stored?.elapsedSeconds;
+					const doubtfulSeconds = unconfirmed[segment.key];
+					const gone = leaving.has(speaker.id);
 					const busy = (inFlight[segment.key] ?? 0) > 0;
 					const running =
 						(states[segment.key] ?? IDLE_TIMER).phase === "running";
 					return (
 						<li key={segment.key} className="space-y-2">
-							<SegmentClock
-								segment={segment}
-								state={states[segment.key] ?? IDLE_TIMER}
-								now={now}
-								limits={limits}
-								outcome={outcomes[segment.key]}
-								canRecord
-								headingLevel={3}
-								onAction={(action) => onAction(segment, action)}
-								onEnterTime={(seconds) => onEnterTime(segment, seconds)}
-								onRetry={() => onRetry(segment)}
-							/>
+							<fieldset disabled={gone} className="min-w-0">
+								<SegmentClock
+									segment={segment}
+									state={states[segment.key] ?? IDLE_TIMER}
+									now={now}
+									limits={limits}
+									outcome={outcomes[segment.key]}
+									canRecord
+									headingLevel={3}
+									onAction={(action) => {
+										if (leavingRef.current.has(speaker.id)) return;
+										onAction(segment, action);
+									}}
+									onEnterTime={async (seconds) =>
+										leavingRef.current.has(speaker.id)
+											? "That speaker is being removed."
+											: onEnterTime(segment, seconds)
+									}
+									onRetry={() => {
+										if (leavingRef.current.has(speaker.id)) return;
+										onRetry(segment);
+									}}
+								/>
+							</fieldset>
 							{stored && !outcomes[segment.key] ? (
 								<p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
 									Already recorded
@@ -932,8 +1063,8 @@ function TableTopicsSpeakers({
 									variant="outline"
 									className="min-h-11"
 									aria-label={`Move up ${speaker.name}`}
-									disabled={gone || index === 0}
-									onClick={() => void move(speaker.id, index - 1)}
+									disabled={gone || movesLocked || index === 0}
+									onClick={() => void move(segment.key, speaker.id, index - 1)}
 								>
 									<ArrowUp className="size-4" aria-hidden />
 									Move up
@@ -943,8 +1074,10 @@ function TableTopicsSpeakers({
 									variant="outline"
 									className="min-h-11"
 									aria-label={`Move down ${speaker.name}`}
-									disabled={gone || index === list.speakers.length - 1}
-									onClick={() => void move(speaker.id, index + 1)}
+									disabled={
+										gone || movesLocked || index === list.speakers.length - 1
+									}
+									onClick={() => void move(segment.key, speaker.id, index + 1)}
 								>
 									<ArrowDown className="size-4" aria-hidden />
 									Move down
@@ -955,12 +1088,19 @@ function TableTopicsSpeakers({
 									className="ml-auto min-h-11 text-destructive hover:text-destructive"
 									aria-label={`Remove ${speaker.name}`}
 									disabled={gone || running || busy}
-									onClick={() => {
-										if (recordedSeconds === undefined) {
-											void remove(speaker, true);
-										} else {
-											setConfirming({ speaker, seconds: recordedSeconds });
+									onClick={(e) => {
+										const seconds = recordedSeconds ?? doubtfulSeconds;
+										if (seconds === undefined) {
+											void remove(speaker, segment.key, true);
+											return;
 										}
+										returnFocusRef.current = e.currentTarget;
+										setConfirming({
+											speaker,
+											key: segment.key,
+											seconds,
+											unconfirmed: recordedSeconds === undefined,
+										});
 									}}
 								>
 									Remove
@@ -982,12 +1122,24 @@ function TableTopicsSpeakers({
 				}}
 			>
 				{confirming ? (
-					<DialogContent>
+					<DialogContent
+						onCloseAutoFocus={(e) => {
+							e.preventDefault();
+							returnFocusRef.current?.focus();
+						}}
+					>
 						<DialogHeader>
 							<DialogTitle>Remove {confirming.speaker.name}?</DialogTitle>
 							<DialogDescription>
-								Their recorded time of{" "}
-								{formatElapsedSeconds(confirming.seconds)} is deleted too.
+								{confirming.unconfirmed
+									? "Their time of "
+									: "Their recorded time of "}
+								<span className="tabular-nums">
+									{formatElapsedSeconds(confirming.seconds)}
+								</span>
+								{confirming.unconfirmed
+									? " may not have been saved. Removing them deletes it."
+									: " is deleted too."}
 							</DialogDescription>
 						</DialogHeader>
 						<DialogFooter>
@@ -1004,8 +1156,9 @@ function TableTopicsSpeakers({
 								variant="destructive"
 								className="min-h-11"
 								onClick={() => {
+									returnFocusRef.current = listRef.current;
 									setConfirming(null);
-									void remove(confirming.speaker, false);
+									void remove(confirming.speaker, confirming.key, false);
 								}}
 							>
 								Remove
@@ -1018,6 +1171,7 @@ function TableTopicsSpeakers({
 				speakers={speakers}
 				meetingId={meetingId}
 				actorMemberId={actorMemberId}
+				restoring={restoring}
 			/>
 		</div>
 	);
@@ -1044,10 +1198,14 @@ function AddSpeakerControls({
 	speakers,
 	meetingId,
 	actorMemberId,
+	restoring,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	meetingId: string;
 	actorMemberId: string;
+	/** People an Undo is putting back (#1899): no chip, so it cannot add them a
+	 *  second time. Same shape as `hidden`, with null while the add runs. */
+	restoring: Record<string, number | null>;
 }) {
 	const { list, appliedSeq, refresh } = speakers;
 	const searchId = useId();
@@ -1098,7 +1256,9 @@ function AddSpeakerControls({
 			),
 	].filter(
 		(c) =>
-			!inList.has(c.key) && !(c.key in hidden && appliedSeq < hidden[c.key]),
+			!inList.has(c.key) &&
+			!(c.key in hidden && appliedSeq < hidden[c.key]) &&
+			!(c.key in restoring && appliedSeq < (restoring[c.key] ?? Infinity)),
 	);
 	const showSearch = chips.length > CHIP_SEARCH_THRESHOLD;
 	useEffect(() => {

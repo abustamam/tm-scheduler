@@ -299,7 +299,7 @@ describe("the server-fn module is a wrapper and nothing else", () => {
  * Both are session-less, and the add one can mint a guest row, so the gate is
  * the SAME ladder and it is shared, not copied.
  */
-describe("the Table Topics add and list fns run the timing gates", () => {
+describe("the Table Topics add, list, remove and move fns run the timing gates", () => {
 	function bodyOf(name: string): string {
 		const start = LOGIC_SOURCE.indexOf(`export async function ${name}`);
 		expect(start, `${name} must exist`).toBeGreaterThan(-1);
@@ -335,6 +335,34 @@ describe("the Table Topics add and list fns run the timing gates", () => {
 		expect(firstQuery).toBeGreaterThan(gate);
 	});
 
+	/** One server fn's own declaration, up to the next top-level one. */
+	function serverFnOf(name: string): string {
+		const start = FN_SOURCE.indexOf(`export const ${name}Fn = createServerFn`);
+		expect(start, `${name}Fn must exist`).toBeGreaterThan(-1);
+		const rest = FN_SOURCE.slice(start + 1);
+		const next = rest.search(/\n(?:export )?const /);
+		const body = rest.slice(0, next === -1 ? undefined : next);
+		expect(body.length).toBeGreaterThan(100);
+		return body;
+	}
+
+	it.each([
+		"addTableTopicsSpeakerAsTimer",
+		"listTableTopicsSpeakersForTimer",
+		"removeTableTopicsSpeakerAsTimer",
+		"moveTableTopicsSpeakerAsTimer",
+	])("%sFn forwards the claimed actor in its own handler", (name) => {
+		// protects=each Timer server fn hands its own claim to its own logic fn; fails_when=one handler drops `claimedActorMemberId: data.actorMemberId` or calls another fn, however many other handlers still pass it; no_claim=what the logic fn does with the claim
+		const body = serverFnOf(name);
+		expect(body).toContain(`${name}({`);
+		expect(body).toContain("claimedActorMemberId: data.actorMemberId");
+	});
+
+	it("the move schema takes a whole, non-negative index", () => {
+		// protects=a fractional or negative toIndex is refused before the writer; fails_when=either bound is dropped from the schema; no_claim=the past-the-end check (timings.integration.test.ts)
+		expect(FN_SOURCE).toMatch(/toIndex: z\.number\(\)\.int\(\)\.min\(0\),/);
+	});
+
 	it("the add fn bounds what it can mint, in the writer", () => {
 		// protects=the add fn's source keeps the cap, the row lock, the id check before the cap, and the name-only guest rebuild; fails_when=any of those is removed or the id check moves after the cap; no_claim=behaviour under concurrency (timings.integration.test.ts)
 		const body = bodyOf("addTableTopicsSpeakerAsTimer");
@@ -357,7 +385,6 @@ describe("the Table Topics add and list fns run the timing gates", () => {
 		expect(FN_SOURCE).toContain("listTableTopicsSpeakersForTimer({");
 		expect(FN_SOURCE).toContain("removeTableTopicsSpeakerAsTimer({");
 		expect(FN_SOURCE).toContain("moveTableTopicsSpeakerAsTimer({");
-		expect(FN_SOURCE).toContain("claimedActorMemberId: data.actorMemberId");
 		expect(FN_SOURCE).toMatch(
 			/newGuest: z\s*\.object\(\{ name: z\.string\(\)\.trim\(\)\.min\(1\)\.max\(SPEAKER_NAME_MAX\) \}\)\s*\.strict\(\)/,
 		);

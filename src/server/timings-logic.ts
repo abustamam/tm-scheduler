@@ -319,9 +319,7 @@ export interface RecordedTiming {
 	recordedByMemberId: string | null;
 }
 
-type DbOrTx =
-	| typeof db
-	| Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
 
 /** The name a Table Topics timing is recorded under, where a slot's role name
  *  would otherwise go. */
@@ -716,11 +714,11 @@ export async function addTableTopicsSpeakerAsTimer(
  * Another meeting's is refused; a missing one is null.
  */
 async function findTimerSpeaker(
-	conn: DbOrTx,
+	tx: Tx,
 	meetingId: string,
 	id: string,
 ): Promise<{ name: string } | null> {
-	const [row] = await conn
+	const [row] = await tx
 		.select({
 			meetingId: tableTopicsSpeakers.meetingId,
 			memberName: members.name,
@@ -744,7 +742,9 @@ async function findTimerSpeaker(
  * A session-less write that DELETES rows (the speaker, and by cascade their
  * recorded time), so it is on the `CLAUDE.md` "Which review" list. What bounds
  * it: the Timer/TMOD/officer ladder, this meeting's own speakers only, and an
- * audit row carrying the deleted time.
+ * audit row carrying the deleted time and who had recorded it
+ * (`timeRecordedByMemberId`): a claimed Timer may delete a time someone else
+ * recorded, so the log says whose it was.
  *
  * A speaker that is already gone is a success that writes nothing: a replay of
  * this remove and an earlier remove from the minutes leave the same state.
@@ -775,7 +775,10 @@ export async function removeTableTopicsSpeakerAsTimer(input: {
 		// Read before the delete cascades it away. A time saved by another device
 		// between this read and the commit is deleted too and not named here.
 		const [timing] = await tx
-			.select({ elapsedSeconds: meetingTimings.elapsedSeconds })
+			.select({
+				elapsedSeconds: meetingTimings.elapsedSeconds,
+				recordedByMemberId: meetingTimings.recordedByMemberId,
+			})
 			.from(meetingTimings)
 			.where(eq(meetingTimings.tableTopicsSpeakerId, input.id))
 			.limit(1);
@@ -796,6 +799,7 @@ export async function removeTableTopicsSpeakerAsTimer(input: {
 					? {}
 					: {
 							elapsedSeconds,
+							timeRecordedByMemberId: timing?.recordedByMemberId ?? null,
 							// What the feed words (`activity-format.ts`).
 							change: formatElapsedSeconds(elapsedSeconds),
 						}),
