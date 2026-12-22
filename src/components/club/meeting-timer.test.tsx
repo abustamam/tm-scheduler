@@ -1831,11 +1831,15 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 	const TT_SLOTS = [
 		slot({ id: "ttm-slot", isSpeakerRole: false, category: "leadership" }),
 	];
-	const speakerOf = (name: string, memberId: string | null = null) => ({
+	const speakerOf = (
+		name: string,
+		memberId: string | null = null,
+		guestId: string | null = null,
+	) => ({
 		id: `sp-${name}`,
 		name,
 		memberId,
-		guestId: null,
+		guestId,
 		timing: null,
 	});
 	const mem = (name: string, roleTonight: string | null = null) => ({
@@ -1862,6 +1866,21 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 		await act(async () => {});
 		return screen.getByRole("region", { name: "Table Topics" });
 	};
+	const NAMES13 = [
+		"Ana",
+		"Dan",
+		"Bo",
+		"Cy",
+		"Di",
+		"Ed",
+		"Flo",
+		"Gil",
+		"Hu",
+		"Ivy",
+		"Jo",
+		"Kit",
+		"Lee",
+	];
 	const chipNames = (panel: HTMLElement) =>
 		within(panel)
 			.getAllByRole("list", { name: "Add a speaker" })
@@ -1878,7 +1897,7 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 		).data;
 
 	it("orders chips guests, then members without a role, then members with a role", async () => {
-		// protects=10 candidates read as 3 guests, 5 role-less members, then 2 members showing their role; fails_when=chips come in server order, a role is not shown, or the speaker/absent filtering moves to the client; no_claim=which members the server offers (integration tests)
+		// protects=10 candidates read as 3 guests, 5 role-less members, then 2 members showing their role; fails_when=a group keeps the order it arrived in instead of sorting by name, the groups interleave, or a role is not shown; no_claim=which members the server offers (integration tests)
 		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
 			list(
 				[],
@@ -1900,30 +1919,49 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 		);
 		const panel = await mountTT();
 		expect(chipNames(panel)).toEqual([
-			"Gus",
 			"Gia",
+			"Gus",
 			"Hal",
-			"Eve",
 			"Ann",
 			"Bo",
 			"Cy",
 			"Di",
-			"Zed · Timer",
+			"Eve",
 			"Yan · Ah-Counter",
+			"Zed · Timer",
 		]);
 		expect(
 			within(panel).queryByRole("searchbox", { name: "Find someone" }),
 		).toBeNull();
 	});
 
+	it("offers no chip for a member or guest who has already spoken", async () => {
+		// protects=someone in speakers is not offered again, though the server keeps them in candidates; fails_when=a chip shows for a listed memberId or guestId; no_claim=the server's candidate filters
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			list(
+				[speakerOf("Ann", "m-Ann"), speakerOf("Gus", null, "g-1")],
+				[mem("Ann"), mem("Bo")],
+				[
+					{ id: "g-1", name: "Gus" },
+					{ id: "g-2", name: "Hal" },
+				],
+			),
+		);
+		const panel = await mountTT();
+		expect(chipNames(panel)).toEqual(["Hal", "Bo"]);
+	});
+
 	it("makes one call per tap naming that person, then shows their clock last and drops the chip", async () => {
 		// protects=a chip tap is one addTableTopicsSpeakerAsTimerFn call with that member and no confirm; fails_when=two calls, another person named, or the chip stays after the refresh; no_claim=the server's gates
 		vi.mocked(listTableTopicsSpeakersForTimerFn)
 			.mockResolvedValueOnce(
-				list([speakerOf("Ann", "m-Ann")], [mem("Bo"), mem("Cy")]),
+				list([speakerOf("Ann", "m-Ann")], [mem("Ann"), mem("Bo"), mem("Cy")]),
 			)
 			.mockResolvedValue(
-				list([speakerOf("Ann", "m-Ann"), speakerOf("Bo", "m-Bo")], [mem("Cy")]),
+				list(
+					[speakerOf("Ann", "m-Ann"), speakerOf("Bo", "m-Bo")],
+					[mem("Ann"), mem("Bo"), mem("Cy")],
+				),
 			);
 		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
 		const panel = await mountTT();
@@ -1984,26 +2022,9 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 		).toBeNull();
 	});
 
-	const NAMES13 = [
-		"Ana",
-		"Dan",
-		"Bo",
-		"Cy",
-		"Di",
-		"Ed",
-		"Flo",
-		"Gil",
-		"Hu",
-		"Ivy",
-		"Jo",
-		"Kit",
-		"Lee",
-	];
-
 	it("filters the 13 chips case-insensitively, and the box and its query go when an add leaves 12", async () => {
 		// protects=the query filters by name substring and an add that brings the unfiltered count to 12 removes box and query; fails_when=filtering is case-sensitive, the box depends on the filtered count, or the query survives; no_claim=ordering of filtered chips
 		const names = NAMES13;
-		const rest = names.slice(1).map((n) => mem(n));
 		vi.mocked(listTableTopicsSpeakersForTimerFn)
 			.mockReset()
 			.mockResolvedValueOnce(
@@ -2012,7 +2033,12 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 					names.map((n) => mem(n)),
 				),
 			)
-			.mockResolvedValue(list([speakerOf("Ana", "m-Ana")], rest));
+			.mockResolvedValue(
+				list(
+					[speakerOf("Ana", "m-Ana")],
+					names.map((n) => mem(n)),
+				),
+			);
 		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
 		const panel13 = await mountTT();
 		const box = within(panel13).getByRole("searchbox", {
@@ -2119,7 +2145,9 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 		vi.mocked(listTableTopicsSpeakersForTimerFn)
 			.mockResolvedValueOnce(list([], [mem("Bo"), mem("Cy")]))
 			.mockRejectedValueOnce(new Error("Couldn't load the speakers."))
-			.mockResolvedValue(list([speakerOf("Bo", "m-Bo")], [mem("Cy")]));
+			.mockResolvedValue(
+				list([speakerOf("Bo", "m-Bo")], [mem("Bo"), mem("Cy")]),
+			);
 		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
 		const panel = await mountTT();
 		await tap(within(panel).getByRole("button", { name: "Bo" }));
@@ -2135,5 +2163,78 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 			within(panel).getByRole("heading", { name: "Bo", level: 3 }),
 		).toBeTruthy();
 		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps Reload when an older refresh succeeds after a newer one failed", async () => {
+		// protects=a late older success cannot clear the newest request's error, and Reload then brings the missing clock; fails_when=the older success clears the error, leaving the added speaker with no clock and no way to fetch it; no_claim=real network ordering
+		const r2 = deferred<ReturnType<typeof list>>();
+		const members = [mem("Ann"), mem("Bo")];
+		const ann = speakerOf("Ann", "m-Ann");
+		const bo = speakerOf("Bo", "m-Bo");
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(list([], members))
+			.mockReturnValueOnce(r2.promise)
+			.mockRejectedValueOnce(new Error("Newest failed."))
+			.mockResolvedValue(list([ann, bo], members));
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Ann" }));
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {
+			r2.resolve(list([ann], members));
+		});
+		expect(within(panel).getByText("Newest failed.")).toBeTruthy();
+		await tap(within(panel).getByRole("button", { name: "Reload" }));
+		await act(async () => {});
+		expect(
+			within(panel).getByRole("heading", { name: "Bo", level: 3 }),
+		).toBeTruthy();
+		expect(within(panel).queryByText("Newest failed.")).toBeNull();
+	});
+
+	it("keeps a name typed while the previous new-guest add is in flight", async () => {
+		// protects=a successful add clears only the text it sent; fails_when=the field is wiped whatever it holds; no_claim=guest creation
+		const add = deferred<{ id: string }>();
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockReturnValue(add.promise);
+		const panel = await mountTT();
+		const input = within(panel).getByLabelText(
+			"New guest name",
+		) as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "Nia" } });
+		});
+		await act(async () => {
+			fireEvent.submit(input.closest("form") as HTMLFormElement);
+		});
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "Noa" } });
+		});
+		await act(async () => {
+			add.resolve({ id: "x" });
+		});
+		expect(input.value).toBe("Noa");
+	});
+
+	it("drops a chip's add error once a refresh removes the chip", async () => {
+		// protects=a lost acknowledgement that landed leaves no error with no Retry; fails_when=the error outlives its chip; no_claim=the server's idempotency
+		const members = [mem("Bo"), mem("Cy")];
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(list([], members))
+			.mockResolvedValue(
+				list([speakerOf("Bo", "m-Bo"), speakerOf("Cy", "m-Cy")], members),
+			);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn)
+			.mockRejectedValueOnce(new Error("Ack lost."))
+			.mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {});
+		expect(within(panel).getByText("Ack lost.")).toBeTruthy();
+		await tap(within(panel).getByRole("button", { name: "Cy" }));
+		await act(async () => {});
+		expect(
+			within(panel).queryByRole("button", { name: "Retry Bo" }),
+		).toBeNull();
+		expect(within(panel).queryByText("Ack lost.")).toBeNull();
 	});
 });

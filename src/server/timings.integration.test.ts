@@ -104,6 +104,7 @@ async function addSlot(
 		category: "leadership" | "speaker" | "evaluator" | "functionary";
 		isSpeakerRole?: boolean;
 		assignedMemberId?: string | null;
+		assignedGuestId?: string | null;
 		sortOrder?: number;
 	},
 ): Promise<string> {
@@ -123,8 +124,10 @@ async function addSlot(
 		.values({
 			meetingId: club.meetingId,
 			roleDefinitionId: def.id,
-			status: spec.assignedMemberId ? "claimed" : "open",
+			status:
+				spec.assignedMemberId || spec.assignedGuestId ? "claimed" : "open",
 			assignedMemberId: spec.assignedMemberId ?? null,
+			assignedGuestId: spec.assignedGuestId ?? null,
 		})
 		.returning({ id: roleSlots.id });
 	return slot.id;
@@ -1553,19 +1556,20 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 			assignedMemberId: tomas,
 			sortOrder: 20,
 		});
-		await addSlot(club, {
-			name: "Grammarian",
-			key: "grammarian",
-			category: "functionary",
-			assignedMemberId: vera,
-			sortOrder: 50,
-		});
+		// Inserted against slot order, so only the ORDER BY puts Grammarian first.
 		await addSlot(club, {
 			name: "Ah-Counter",
 			key: "ah_counter",
 			category: "functionary",
 			assignedMemberId: vera,
 			sortOrder: 55,
+		});
+		await addSlot(club, {
+			name: "Grammarian",
+			key: "grammarian",
+			category: "functionary",
+			assignedMemberId: vera,
+			sortOrder: 50,
 		});
 		const listed = await listTableTopicsSpeakersForTimer({
 			meetingId: club.meetingId,
@@ -1580,13 +1584,13 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 		expect(byName.get("Sam Somebody")).toBeNull();
 	});
 
-	it("the list's key sets are exactly the documented ones, with no contact field (#1898)", async () => {
-		// protects=every object in the response has exactly the documented keys; fails_when=a field (email, phone, anything) is added at any level; no_claim=the values (other tests)
+	/** A guest on this meeting's list, as the Timer's candidates read one. */
+	const guestHere = async (name: string): Promise<string> => {
 		const [g] = await testDb
 			.insert(guests)
 			.values(
 				await withGuestPerson(
-					{ clubId: club.clubId, name: "Gia Guest", stage: "prospect" },
+					{ clubId: club.clubId, name, stage: "prospect" },
 					testDb,
 				),
 			)
@@ -1595,6 +1599,66 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 		await testDb
 			.insert(meetingAttendance)
 			.values({ meetingId: club.meetingId, guestId, status: "present" });
+		return guestId;
+	};
+
+	it("does not offer a guest who holds the Table Topics Master slot (#1898)", async () => {
+		// protects=a guest assigned as Table Topics Master is not a guest candidate, while another guest on the list still is; fails_when=only member holders are excluded; no_claim=member holders (the TTM member test)
+		const master = await guestHere("Gus Master");
+		await guestHere("Gia Guest");
+		await addSlot(club, {
+			name: "Table Topics Master",
+			key: "table_topics_master",
+			category: "leadership",
+			assignedGuestId: master,
+		});
+		const listed = await listTableTopicsSpeakersForTimer({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+		});
+		expect(listed.candidates.guests.map((g) => g.name)).toEqual(["Gia Guest"]);
+	});
+
+	it("a guest speaker carries guestId, stays a candidate, and its timing has only the documented keys (#1898)", async () => {
+		// protects=a guest speaker row names its guest (so the client can drop that chip) and exposes no extra key on the row or its timing; fails_when=guestId is null or missing, or a field is added to a timed speaker; no_claim=member speakers (the key-set test)
+		const guestId = await guestHere("Gia Guest");
+		const [row] = await testDb
+			.insert(tableTopicsSpeakers)
+			.values({ meetingId: club.meetingId, guestId, sortOrder: 0 })
+			.returning({ id: tableTopicsSpeakers.id });
+		await recordMeetingTiming(
+			asTimer({
+				tableTopicsSpeakerId: row?.id as string,
+				elapsedSeconds: 75,
+			}),
+		);
+		const listed = await listTableTopicsSpeakersForTimer({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+		});
+		expect(listed.speakers[0]).toMatchObject({
+			name: "Gia Guest",
+			memberId: null,
+			guestId,
+		});
+		expect(Object.keys(listed.speakers[0]).sort()).toEqual([
+			"guestId",
+			"id",
+			"memberId",
+			"name",
+			"timing",
+		]);
+		expect(Object.keys(listed.speakers[0].timing ?? {}).sort()).toEqual([
+			"elapsedSeconds",
+			"windowMaxSeconds",
+			"windowMinSeconds",
+		]);
+		expect(listed.candidates.guests.map((g) => g.id)).toContain(guestId);
+	});
+
+	it("the list's key sets are exactly the documented ones, with no contact field (#1898)", async () => {
+		// protects=every object in the response has exactly the documented keys; fails_when=a field (email, phone, anything) is added at any level; no_claim=the values (other tests)
+		await guestHere("Gia Guest");
 		await speakerRow(club.meetingId, club.memberId);
 		const listed = await listTableTopicsSpeakersForTimer({
 			meetingId: club.meetingId,

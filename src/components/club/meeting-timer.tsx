@@ -668,7 +668,9 @@ function useTableTopicsSpeakers(
 				applied.current = seq;
 				setList(next);
 				setAppliedSeq(seq);
-				setError(null);
+				// Only the newest request may clear an error: an older success
+				// arriving after a newer failure does not have what that one asked.
+				if (seq === issued.current) setError(null);
 			} catch (err) {
 				// Only the NEWEST request's failure shows: an older one failing
 				// after a newer one was issued or applied says nothing current.
@@ -722,7 +724,7 @@ function TableTopicsSpeakers({
 					<Button
 						type="button"
 						variant="outline"
-						className="min-h-11"
+						className="min-h-11 sm:min-h-0"
 						onClick={() => speakers.refresh()}
 					>
 						Reload
@@ -790,6 +792,8 @@ function TableTopicsSpeakers({
  *  the unfiltered count, never on what a query leaves visible. */
 const CHIP_SEARCH_THRESHOLD = 12;
 
+const ADD_SPEAKER_FAILED = "Couldn't add that speaker.";
+
 type Chip = {
 	key: string;
 	kind: "member" | "guest";
@@ -827,8 +831,12 @@ function AddSpeakerControls({
 		if (sp.memberId) inList.add(`member:${sp.memberId}`);
 		if (sp.guestId) inList.add(`guest:${sp.guestId}`);
 	}
+	const byName = (a: { name: string }, b: { name: string }) =>
+		a.name.localeCompare(b.name);
+	// Guests, then members with no role tonight, then members with one; by name
+	// within each group.
 	const chips: Chip[] = [
-		...list.candidates.guests.map(
+		...[...list.candidates.guests].sort(byName).map(
 			(g): Chip => ({
 				key: `guest:${g.id}`,
 				kind: "guest",
@@ -837,26 +845,20 @@ function AddSpeakerControls({
 				label: g.name,
 			}),
 		),
-		...list.candidates.members
-			.filter((m) => m.roleTonight === null)
+		...[...list.candidates.members]
+			.sort(
+				(a, b) =>
+					Number(a.roleTonight !== null) - Number(b.roleTonight !== null) ||
+					byName(a, b),
+			)
 			.map(
 				(m): Chip => ({
 					key: `member:${m.id}`,
 					kind: "member",
 					id: m.id,
 					name: m.name,
-					label: m.name,
-				}),
-			),
-		...list.candidates.members
-			.filter((m) => m.roleTonight !== null)
-			.map(
-				(m): Chip => ({
-					key: `member:${m.id}`,
-					kind: "member",
-					id: m.id,
-					name: m.name,
-					label: `${m.name} · ${m.roleTonight}`,
+					label:
+						m.roleTonight === null ? m.name : `${m.name} · ${m.roleTonight}`,
 				}),
 			),
 	].filter(
@@ -901,8 +903,7 @@ function AddSpeakerControls({
 		} catch (err) {
 			setFailed((f) => ({
 				...f,
-				[chip.key]:
-					err instanceof Error ? err.message : "Couldn't add that speaker.",
+				[chip.key]: err instanceof Error ? err.message : ADD_SPEAKER_FAILED,
 			}));
 		} finally {
 			setPending((p) => {
@@ -941,19 +942,23 @@ function AddSpeakerControls({
 				data: { meetingId, id, actorMemberId, newGuest: { name }, newGuestId },
 			});
 			guestIds.current = null;
-			setNewName("");
+			// The field stays editable during the call: clear only what was sent.
+			setNewName((typed) => (typed.trim() === name ? "" : typed));
 			refresh();
 			nameRef.current?.focus();
 		} catch (err) {
-			setGuestError(
-				err instanceof Error ? err.message : "Couldn't add that speaker.",
-			);
+			setGuestError(err instanceof Error ? err.message : ADD_SPEAKER_FAILED);
 		} finally {
 			setGuestBusy(false);
 		}
 	};
 
-	const failedMessages = Object.values(failed);
+	// A chip that has left the list (the add landed after all) takes its error
+	// with it: there is no Retry left to offer.
+	const chipKeys = new Set(chips.map((c) => c.key));
+	const failedMessages = Object.entries(failed)
+		.filter(([key]) => chipKeys.has(key))
+		.map(([, message]) => message);
 	return (
 		<div className="space-y-3">
 			{showSearch ? (
@@ -964,7 +969,7 @@ function AddSpeakerControls({
 					<Input
 						id={searchId}
 						type="search"
-						className="min-h-11"
+						className="min-h-11 sm:min-h-0"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 					/>
@@ -977,7 +982,7 @@ function AddSpeakerControls({
 							<Button
 								type="button"
 								variant="outline"
-								className="min-h-11"
+								className="min-h-11 rounded-full sm:min-h-0"
 								disabled={chip.key in pending}
 								onClick={() => void tap(chip)}
 							>
@@ -1009,13 +1014,17 @@ function AddSpeakerControls({
 					<Input
 						id={nameId}
 						ref={nameRef}
-						className="min-h-11"
+						className="min-h-11 sm:min-h-0"
 						value={newName}
 						maxLength={SPEAKER_NAME_MAX}
 						placeholder="Name"
 						onChange={(e) => setNewName(e.target.value)}
 					/>
-					<Button type="submit" className="min-h-11" disabled={guestBusy}>
+					<Button
+						type="submit"
+						className="min-h-11 sm:min-h-0"
+						disabled={guestBusy}
+					>
 						Add
 					</Button>
 				</div>

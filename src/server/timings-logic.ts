@@ -65,7 +65,7 @@
  *
  * This module touches `db` and must never be imported by client code.
  */
-import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, or, sql } from "drizzle-orm";
 import { db } from "#/db";
 import {
 	clubs,
@@ -81,7 +81,10 @@ import {
 } from "#/db/schema";
 import { assertMeetingAccepts } from "#/lib/meeting-lifecycle";
 import { findTimerSlot, findTmodSlot } from "#/lib/meeting-roles";
-import { resolveTableTopicsLimits } from "#/lib/table-topics-limits";
+import {
+	resolveTableTopicsLimits,
+	TABLE_TOPICS_ROLE_KEY,
+} from "#/lib/table-topics-limits";
 import {
 	MAX_TABLE_TOPICS_SPEAKERS,
 	TABLE_TOPICS_CAP_MESSAGE,
@@ -717,10 +720,6 @@ export interface TimerSpeakers {
 	};
 }
 
-/** `role_definitions.key` of the Table Topics Master, who is not offered as a
- *  Table Topics speaker (#1898). */
-const TABLE_TOPICS_MASTER_KEY = "table_topics_master";
-
 /**
  * The Timer's Table Topics view (#1696): this meeting's speakers with their
  * times, and who can be added. NAMES ONLY — no email, phone or any other
@@ -768,6 +767,7 @@ export async function listTableTopicsSpeakersForTimer(args: {
 	const heldRows = await db
 		.select({
 			memberId: roleSlots.assignedMemberId,
+			guestId: roleSlots.assignedGuestId,
 			roleName: roleDefinitions.name,
 			roleKey: roleDefinitions.key,
 		})
@@ -779,7 +779,10 @@ export async function listTableTopicsSpeakersForTimer(args: {
 		.where(
 			and(
 				eq(roleSlots.meetingId, meeting.id),
-				isNotNull(roleSlots.assignedMemberId),
+				or(
+					isNotNull(roleSlots.assignedMemberId),
+					isNotNull(roleSlots.assignedGuestId),
+				),
 			),
 		)
 		.orderBy(
@@ -790,9 +793,12 @@ export async function listTableTopicsSpeakersForTimer(args: {
 		);
 	const roleByMember = new Map<string, string>();
 	const ttmMembers = new Set<string>();
+	const ttmGuests = new Set<string>();
 	for (const h of heldRows) {
+		const isMaster = h.roleKey === TABLE_TOPICS_ROLE_KEY;
+		if (isMaster && h.guestId !== null) ttmGuests.add(h.guestId);
 		if (h.memberId === null) continue;
-		if (h.roleKey === TABLE_TOPICS_MASTER_KEY) ttmMembers.add(h.memberId);
+		if (isMaster) ttmMembers.add(h.memberId);
 		if (!roleByMember.has(h.memberId)) roleByMember.set(h.memberId, h.roleName);
 	}
 	const guestRows = await db
@@ -831,7 +837,7 @@ export async function listTableTopicsSpeakersForTimer(args: {
 					name: m.name,
 					roleTonight: roleByMember.get(m.id) ?? null,
 				})),
-			guests: guestRows,
+			guests: guestRows.filter((g) => !ttmGuests.has(g.id)),
 		},
 	};
 }
