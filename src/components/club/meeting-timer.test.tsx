@@ -1126,7 +1126,13 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 	const TT_SLOTS = [
 		slot({ id: "ttm-slot", isSpeakerRole: false, category: "leadership" }),
 	];
-	const ANN = { id: "speaker-ann", name: "Ann Speaker", timing: null };
+	const ANN = {
+		id: "speaker-ann",
+		name: "Ann Speaker",
+		memberId: "member-ann",
+		guestId: null,
+		timing: null,
+	};
 
 	it("lists the speakers under the Table Topics card and records each against its own id", async () => {
 		// protects=a speaker's clock records with the speaker id (no slotId) and the TT marks; fails_when=the speaker's clock posts a slotId, no subject, or another speaker's id; no_claim=the server's meeting scope
@@ -1214,13 +1220,15 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		expect(pill?.textContent).toContain("No window set");
 	});
 
-	it("adds a club member from the picker, with a client id, then shows them", async () => {
-		// protects=Add speaker posts one member subject with a client-minted uuid and refreshes the list; fails_when=no id is sent (a retry would add twice) or the list is not refreshed; no_claim=the server's cap and gates
+	it("adds a club member from their chip, with a client id, then shows them", async () => {
+		// protects=a member chip posts one member subject with a client-minted uuid and refreshes the list; fails_when=no id is sent (a retry would add twice) or the list is not refreshed; no_claim=the server's cap and gates
 		vi.mocked(listTableTopicsSpeakersForTimerFn)
 			.mockResolvedValueOnce({
 				speakers: [],
 				candidates: {
-					members: [{ id: "member-ann", name: "Ann Speaker" }],
+					members: [
+						{ id: "member-ann", name: "Ann Speaker", roleTonight: null },
+					],
 					guests: [],
 				},
 			})
@@ -1233,13 +1241,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		});
 		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
 		await act(async () => {});
-		await tap(screen.getByRole("button", { name: "Add speaker" }));
-		await act(async () => {
-			fireEvent.change(screen.getByLabelText("Member or guest"), {
-				target: { value: "member:member-ann" },
-			});
-		});
-		await tap(screen.getByRole("button", { name: "Add" }));
+		await tap(screen.getByRole("button", { name: "Ann Speaker" }));
 		await act(async () => {});
 
 		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
@@ -1262,10 +1264,9 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		});
 		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
 		await act(async () => {});
-		await tap(screen.getByRole("button", { name: "Add speaker" }));
 		expect(screen.queryByLabelText(/email|phone/i)).toBeNull();
 		await act(async () => {
-			fireEvent.change(screen.getByLabelText("Or a new guest"), {
+			fireEvent.change(screen.getByLabelText("New guest name"), {
 				target: { value: "  Nia New " },
 			});
 		});
@@ -1295,9 +1296,8 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 		);
 		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
 		await act(async () => {});
-		await tap(screen.getByRole("button", { name: "Add speaker" }));
 		await act(async () => {
-			fireEvent.change(screen.getByLabelText("Or a new guest"), {
+			fireEvent.change(screen.getByLabelText("New guest name"), {
 				target: { value: "Nia" },
 			});
 		});
@@ -1320,7 +1320,7 @@ describe("Table Topics speakers on the Timer (#1696)", () => {
 			recording: { ...RECORDING, canRecord: false },
 		});
 		await act(async () => {});
-		expect(screen.queryByRole("button", { name: "Add speaker" })).toBeNull();
+		expect(screen.queryByLabelText("New guest name")).toBeNull();
 		expect(listTableTopicsSpeakersForTimerFn).not.toHaveBeenCalled();
 	});
 });
@@ -1445,7 +1445,15 @@ describe("retrying a failed save, and late responses (#1791)", () => {
 	it("retries a Table Topics speaker against that speaker's subject", async () => {
 		// protects=a speaker's failed save is retryable and resends the speaker id; fails_when=no button on the speaker's card or the retry posts a slotId; no_claim=the server's time window
 		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
-			speakers: [{ id: "speaker-ann", name: "Ann Speaker", timing: null }],
+			speakers: [
+				{
+					id: "speaker-ann",
+					name: "Ann Speaker",
+					memberId: "member-ann",
+					guestId: null,
+					timing: null,
+				},
+			],
 			candidates: { members: [], guests: [] },
 		});
 		vi.mocked(recordTiming).mockRejectedValueOnce(new Error(REFUSED));
@@ -1751,9 +1759,7 @@ describe("Timer sections (#1897)", () => {
 		expect(within(tt).getAllByRole("button", { name: "Start" })).toHaveLength(
 			1,
 		);
-		expect(
-			within(tt).queryByRole("button", { name: "Add speaker" }),
-		).toBeNull();
+		expect(within(tt).queryByLabelText("New guest name")).toBeNull();
 		await tap(within(tt).getByRole("button", { name: "Start" }));
 		await advance(60_000);
 		await tap(within(tt).getByRole("button", { name: "Stop" }));
@@ -1790,7 +1796,15 @@ describe("Timer sections (#1897)", () => {
 	it("titles each Table Topics speaker's clock with the name and Table Topics speaker as subtitle, under the section heading", async () => {
 		// protects=speaker clock title, subtitle and heading level h3; fails_when=subtitle is the holder/blank or clocks are h2 siblings of the section; no_claim=recording
 		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
-			speakers: [{ id: "speaker-ann", name: "Ann Speaker", timing: null }],
+			speakers: [
+				{
+					id: "speaker-ann",
+					name: "Ann Speaker",
+					memberId: "member-ann",
+					guestId: null,
+					timing: null,
+				},
+			],
 			candidates: { members: [], guests: [] },
 		});
 		await mount([ttm()], LIMITS, { slots: GSLOTS, recording: RECORDING });
@@ -1803,5 +1817,424 @@ describe("Timer sections (#1897)", () => {
 		expect(
 			within(tt).getByRole("heading", { name: "Table Topics", level: 2 }),
 		).toBeTruthy();
+	});
+});
+
+describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
+	const TT_ROW = row({
+		roleLabel: "Table Topics Master",
+		holder: "Tomas",
+		roleKey: "table_topics_master",
+		slotId: "ttm-slot",
+		marks: { green: 1, yellow: 1.5, red: 2 },
+	});
+	const TT_SLOTS = [
+		slot({ id: "ttm-slot", isSpeakerRole: false, category: "leadership" }),
+	];
+	const speakerOf = (
+		name: string,
+		memberId: string | null = null,
+		guestId: string | null = null,
+	) => ({
+		id: `sp-${name}`,
+		name,
+		memberId,
+		guestId,
+		timing: null,
+	});
+	const mem = (name: string, roleTonight: string | null = null) => ({
+		id: `m-${name}`,
+		name,
+		roleTonight,
+	});
+	const list = (
+		speakers: ReturnType<typeof speakerOf>[],
+		members: ReturnType<typeof mem>[],
+		guests: { id: string; name: string }[] = [],
+	) => ({ speakers, candidates: { members, guests } });
+	const deferred = <T,>() => {
+		let resolve!: (v: T) => void;
+		let reject!: (e: unknown) => void;
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		return { promise, resolve, reject };
+	};
+	const mountTT = async () => {
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+		return screen.getByRole("region", { name: "Table Topics" });
+	};
+	const NAMES13 = [
+		"Ana",
+		"Dan",
+		"Bo",
+		"Cy",
+		"Di",
+		"Ed",
+		"Flo",
+		"Gil",
+		"Hu",
+		"Ivy",
+		"Jo",
+		"Kit",
+		"Lee",
+	];
+	const chipNames = (panel: HTMLElement) =>
+		within(panel)
+			.getAllByRole("list", { name: "Add a speaker" })
+			.flatMap((l) =>
+				within(l)
+					.getAllByRole("button")
+					.map((b) => b.textContent?.trim()),
+			);
+	const callData = (n: number) =>
+		(
+			vi.mocked(addTableTopicsSpeakerAsTimerFn).mock.calls[n][0] as {
+				data: Record<string, unknown>;
+			}
+		).data;
+
+	it("orders chips guests, then members without a role, then members with a role", async () => {
+		// protects=10 candidates read as 3 guests, 5 role-less members, then 2 members showing their role; fails_when=a group keeps the order it arrived in instead of sorting by name, the groups interleave, or a role is not shown; no_claim=which members the server offers (integration tests)
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			list(
+				[],
+				[
+					mem("Zed", "Timer"),
+					mem("Eve"),
+					mem("Ann"),
+					mem("Bo"),
+					mem("Cy"),
+					mem("Di"),
+					mem("Yan", "Ah-Counter"),
+				],
+				[
+					{ id: "g-2", name: "Gus" },
+					{ id: "g-1", name: "Gia" },
+					{ id: "g-3", name: "Hal" },
+				],
+			),
+		);
+		const panel = await mountTT();
+		expect(chipNames(panel)).toEqual([
+			"Gia",
+			"Gus",
+			"Hal",
+			"Ann",
+			"Bo",
+			"Cy",
+			"Di",
+			"Eve",
+			"Yan · Ah-Counter",
+			"Zed · Timer",
+		]);
+		expect(
+			within(panel).queryByRole("searchbox", { name: "Find someone" }),
+		).toBeNull();
+	});
+
+	it("offers no chip for a member or guest who has already spoken", async () => {
+		// protects=someone in speakers is not offered again, though the server keeps them in candidates; fails_when=a chip shows for a listed memberId or guestId; no_claim=the server's candidate filters
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			list(
+				[speakerOf("Ann", "m-Ann"), speakerOf("Gus", null, "g-1")],
+				[mem("Ann"), mem("Bo")],
+				[
+					{ id: "g-1", name: "Gus" },
+					{ id: "g-2", name: "Hal" },
+				],
+			),
+		);
+		const panel = await mountTT();
+		expect(chipNames(panel)).toEqual(["Hal", "Bo"]);
+	});
+
+	it("makes one call per tap naming that person, then shows their clock last and drops the chip", async () => {
+		// protects=a chip tap is one addTableTopicsSpeakerAsTimerFn call with that member and no confirm; fails_when=two calls, another person named, or the chip stays after the refresh; no_claim=the server's gates
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(
+				list([speakerOf("Ann", "m-Ann")], [mem("Ann"), mem("Bo"), mem("Cy")]),
+			)
+			.mockResolvedValue(
+				list(
+					[speakerOf("Ann", "m-Ann"), speakerOf("Bo", "m-Bo")],
+					[mem("Ann"), mem("Bo"), mem("Cy")],
+				),
+			);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {});
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(callData(0)).toMatchObject({ memberId: "m-Bo" });
+		expect(within(panel).queryByRole("button", { name: "Bo" })).toBeNull();
+		const heads = within(panel)
+			.getAllByRole("heading", { level: 3 })
+			.map((h) => h.textContent);
+		expect(heads.slice(-2)).toEqual(["Ann", "Bo"]);
+	});
+
+	it("keeps a failed chip as Retry and resends the SAME id", async () => {
+		// protects=a failed chip add shows the error and Retry {name} replays the first attempt's id; fails_when=the error is swallowed, the chip vanishes, or a new id is minted; no_claim=that the server dedupes on id (integration tests)
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			list([], [mem("Bo")]),
+		);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn)
+			.mockRejectedValueOnce(new Error("Network down."))
+			.mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {});
+		expect(within(panel).getByText("Network down.")).toBeTruthy();
+		await tap(within(panel).getByRole("button", { name: "Retry Bo" }));
+		await act(async () => {});
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(2);
+		expect(callData(1).id).toBe(callData(0).id);
+	});
+
+	it("shows Find someone with 13 chips", async () => {
+		// protects=the search box appears with 13 chips; fails_when=the threshold is above 13; no_claim=filtering
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			list(
+				[],
+				NAMES13.map((n) => mem(n)),
+			),
+		);
+		const panel = await mountTT();
+		expect(
+			within(panel).getByRole("searchbox", { name: "Find someone" }),
+		).toBeTruthy();
+	});
+
+	it("shows no Find someone with 12 chips", async () => {
+		// protects=the search box is absent with exactly 12 chips; fails_when=the threshold is off by one (>= 12); no_claim=filtering
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			list(
+				[],
+				NAMES13.slice(0, 12).map((n) => mem(n)),
+			),
+		);
+		const panel = await mountTT();
+		expect(
+			within(panel).queryByRole("searchbox", { name: "Find someone" }),
+		).toBeNull();
+	});
+
+	it("filters the 13 chips case-insensitively, and the box and its query go when an add leaves 12", async () => {
+		// protects=the query filters by name substring and an add that brings the unfiltered count to 12 removes box and query; fails_when=filtering is case-sensitive, the box depends on the filtered count, or the query survives; no_claim=ordering of filtered chips
+		const names = NAMES13;
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockReset()
+			.mockResolvedValueOnce(
+				list(
+					[],
+					names.map((n) => mem(n)),
+				),
+			)
+			.mockResolvedValue(
+				list(
+					[speakerOf("Ana", "m-Ana")],
+					names.map((n) => mem(n)),
+				),
+			);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel13 = await mountTT();
+		const box = within(panel13).getByRole("searchbox", {
+			name: "Find someone",
+		}) as HTMLInputElement;
+		expect(box.type).toBe("search");
+		await act(async () => {
+			fireEvent.change(box, { target: { value: "AN" } });
+		});
+		expect(chipNames(panel13)).toEqual(["Ana", "Dan"]);
+		// Adding one person (a chip that is still visible) leaves 12: the box
+		// goes and the query with it.
+		await tap(within(panel13).getByRole("button", { name: "Ana" }));
+		await act(async () => {});
+		expect(
+			within(panel13).queryByRole("searchbox", { name: "Find someone" }),
+		).toBeNull();
+		expect(chipNames(panel13)).toHaveLength(12);
+	});
+
+	it("drops an older refresh that arrives after a newer one, and ignores a stale failure", async () => {
+		// protects=three back-to-back adds whose refreshes land newest first all end up listed, a late older success is dropped and a late older failure shows no error; fails_when=the late older response overwrites the newer list or its failure shows an error; no_claim=real network ordering
+		const r1 = deferred<ReturnType<typeof list>>();
+		const r2 = deferred<ReturnType<typeof list>>();
+		const r3 = deferred<ReturnType<typeof list>>();
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(list([], [mem("Ann"), mem("Bo"), mem("Cy")]))
+			.mockReturnValueOnce(r1.promise)
+			.mockReturnValueOnce(r2.promise)
+			.mockReturnValueOnce(r3.promise);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Ann" }));
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await tap(within(panel).getByRole("button", { name: "Cy" }));
+		const ann = speakerOf("Ann", "m-Ann");
+		const bo = speakerOf("Bo", "m-Bo");
+		const cy = speakerOf("Cy", "m-Cy");
+		await act(async () => {
+			r3.resolve(list([ann, bo, cy], []));
+		});
+		await act(async () => {
+			r1.resolve(list([ann], [mem("Bo"), mem("Cy")]));
+		});
+		await act(async () => {
+			r2.reject(new Error("stale failure"));
+		});
+		const heads = within(panel)
+			.getAllByRole("heading", { level: 3 })
+			.map((h) => h.textContent);
+		expect(heads.slice(-3)).toEqual(["Ann", "Bo", "Cy"]);
+		expect(within(panel).queryByText("stale failure")).toBeNull();
+		expect(within(panel).queryByRole("button", { name: "Reload" })).toBeNull();
+	});
+
+	it("adds a typed new guest on Enter with one call, clears the field and keeps focus", async () => {
+		// protects=Enter in the new-guest field is one call with newGuest {name} and then the field is empty and focused; fails_when=Enter does nothing, sends twice, leaves the text, or drops focus; no_claim=guest creation (integration tests)
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		const input = within(panel).getByLabelText(
+			"New guest name",
+		) as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "  Nia New " } });
+		});
+		await act(async () => {
+			fireEvent.submit(input.closest("form") as HTMLFormElement);
+		});
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(callData(0).newGuest).toEqual({ name: "Nia New" });
+		expect(input.value).toBe("");
+		expect(document.activeElement).toBe(input);
+	});
+
+	it("reuses id and newGuestId when the same text is resubmitted after a failure, and mints new ones for other text", async () => {
+		// protects=a new-guest retry with unchanged text replays both ids, other text is a different guest; fails_when=ids change on an unchanged retry or survive a text change; no_claim=server idempotency
+		vi.mocked(addTableTopicsSpeakerAsTimerFn)
+			.mockRejectedValueOnce(new Error("Lost it."))
+			.mockRejectedValueOnce(new Error("Lost it."))
+			.mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		const input = within(panel).getByLabelText("New guest name");
+		const submit = async (text: string) => {
+			await act(async () => {
+				fireEvent.change(input, { target: { value: text } });
+			});
+			await act(async () => {
+				fireEvent.submit(input.closest("form") as HTMLFormElement);
+			});
+		};
+		await submit("Nia");
+		expect(within(panel).getByText("Lost it.")).toBeTruthy();
+		expect((input as HTMLInputElement).value).toBe("Nia");
+		await submit("Nia");
+		expect(callData(1).id).toBe(callData(0).id);
+		expect(callData(1).newGuestId).toBe(callData(0).newGuestId);
+		await submit("Noa");
+		expect(callData(2).id).not.toBe(callData(0).id);
+		expect(callData(2).newGuestId).not.toBe(callData(0).newGuestId);
+	});
+
+	it("hides the person and offers Reload when the add lands but the refresh fails, then shows their clock", async () => {
+		// protects=after a landed add whose refresh fails the chip stays hidden, the load error shows with Reload and no add retry, and Reload brings the clock; fails_when=the chip returns (a second add of the same person), no Reload, or Reload does not refetch; no_claim=the add's server effect
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(list([], [mem("Bo"), mem("Cy")]))
+			.mockRejectedValueOnce(new Error("Couldn't load the speakers."))
+			.mockResolvedValue(
+				list([speakerOf("Bo", "m-Bo")], [mem("Bo"), mem("Cy")]),
+			);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {});
+		expect(within(panel).getByText("Couldn't load the speakers.")).toBeTruthy();
+		expect(within(panel).queryByRole("button", { name: "Bo" })).toBeNull();
+		expect(
+			within(panel).queryByRole("button", { name: "Retry Bo" }),
+		).toBeNull();
+		await tap(within(panel).getByRole("button", { name: "Reload" }));
+		await act(async () => {});
+		expect(
+			within(panel).getByRole("heading", { name: "Bo", level: 3 }),
+		).toBeTruthy();
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps Reload when an older refresh succeeds after a newer one failed", async () => {
+		// protects=a late older success cannot clear the newest request's error, and Reload then brings the missing clock; fails_when=the older success clears the error, leaving the added speaker with no clock and no way to fetch it; no_claim=real network ordering
+		const r2 = deferred<ReturnType<typeof list>>();
+		const members = [mem("Ann"), mem("Bo")];
+		const ann = speakerOf("Ann", "m-Ann");
+		const bo = speakerOf("Bo", "m-Bo");
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(list([], members))
+			.mockReturnValueOnce(r2.promise)
+			.mockRejectedValueOnce(new Error("Newest failed."))
+			.mockResolvedValue(list([ann, bo], members));
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Ann" }));
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {
+			r2.resolve(list([ann], members));
+		});
+		expect(within(panel).getByText("Newest failed.")).toBeTruthy();
+		await tap(within(panel).getByRole("button", { name: "Reload" }));
+		await act(async () => {});
+		expect(
+			within(panel).getByRole("heading", { name: "Bo", level: 3 }),
+		).toBeTruthy();
+		expect(within(panel).queryByText("Newest failed.")).toBeNull();
+	});
+
+	it("keeps a name typed while the previous new-guest add is in flight", async () => {
+		// protects=a successful add clears only the text it sent; fails_when=the field is wiped whatever it holds; no_claim=guest creation
+		const add = deferred<{ id: string }>();
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockReturnValue(add.promise);
+		const panel = await mountTT();
+		const input = within(panel).getByLabelText(
+			"New guest name",
+		) as HTMLInputElement;
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "Nia" } });
+		});
+		await act(async () => {
+			fireEvent.submit(input.closest("form") as HTMLFormElement);
+		});
+		await act(async () => {
+			fireEvent.change(input, { target: { value: "Noa" } });
+		});
+		await act(async () => {
+			add.resolve({ id: "x" });
+		});
+		expect(input.value).toBe("Noa");
+	});
+
+	it("drops a chip's add error once a refresh removes the chip", async () => {
+		// protects=a lost acknowledgement that landed leaves no error with no Retry; fails_when=the error outlives its chip; no_claim=the server's idempotency
+		const members = [mem("Bo"), mem("Cy")];
+		vi.mocked(listTableTopicsSpeakersForTimerFn)
+			.mockResolvedValueOnce(list([], members))
+			.mockResolvedValue(
+				list([speakerOf("Bo", "m-Bo"), speakerOf("Cy", "m-Cy")], members),
+			);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn)
+			.mockRejectedValueOnce(new Error("Ack lost."))
+			.mockResolvedValue({ id: "x" });
+		const panel = await mountTT();
+		await tap(within(panel).getByRole("button", { name: "Bo" }));
+		await act(async () => {});
+		expect(within(panel).getByText("Ack lost.")).toBeTruthy();
+		await tap(within(panel).getByRole("button", { name: "Cy" }));
+		await act(async () => {});
+		expect(
+			within(panel).queryByRole("button", { name: "Retry Bo" }),
+		).toBeNull();
+		expect(within(panel).queryByText("Ack lost.")).toBeNull();
 	});
 });

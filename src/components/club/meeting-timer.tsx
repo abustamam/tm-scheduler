@@ -28,6 +28,7 @@
 // a phone that dimmed — therefore costs a stale pixel and never a stale
 // measurement. See that module's header for why the obvious shape drifts.
 import { Link } from "@tanstack/react-router";
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
 	type RecordOutcome,
@@ -644,27 +645,47 @@ function useTableTopicsSpeakers(
 ) {
 	const [list, setList] = useState<SpeakersList>(NO_SPEAKERS);
 	const [error, setError] = useState<string | null>(null);
-	const refresh = useCallback(async () => {
-		if (!meetingId) return;
-		try {
-			const next = await listTableTopicsSpeakersForTimerFn({
-				data: {
-					meetingId,
-					...(actorMemberId ? { actorMemberId } : {}),
-				},
-			});
-			setList(next);
-			setError(null);
-		} catch (err) {
-			setError(
-				err instanceof Error ? err.message : "Couldn't load the speakers.",
-			);
-		}
+	// Each request carries an increasing number. A response is applied only when
+	// its number beats every one applied so far, so an older response arriving
+	// late never takes a speaker back out of the list (#1898). `appliedSeq` is
+	// state so a chip hidden "until the next refresh" can read it.
+	const issued = useRef(0);
+	const applied = useRef(0);
+	const [appliedSeq, setAppliedSeq] = useState(0);
+	/** Starts a refresh and returns its number. */
+	const refresh = useCallback((): number => {
+		const seq = ++issued.current;
+		if (!meetingId) return seq;
+		void (async () => {
+			try {
+				const next = await listTableTopicsSpeakersForTimerFn({
+					data: {
+						meetingId,
+						...(actorMemberId ? { actorMemberId } : {}),
+					},
+				});
+				if (seq <= applied.current) return;
+				applied.current = seq;
+				setList(next);
+				setAppliedSeq(seq);
+				// Only the newest request may clear an error: an older success
+				// arriving after a newer failure does not have what that one asked.
+				if (seq === issued.current) setError(null);
+			} catch (err) {
+				// Only the NEWEST request's failure shows: an older one failing
+				// after a newer one was issued or applied says nothing current.
+				if (seq !== issued.current || seq <= applied.current) return;
+				setError(
+					err instanceof Error ? err.message : "Couldn't load the speakers.",
+				);
+			}
+		})();
+		return seq;
 	}, [meetingId, actorMemberId]);
 	useEffect(() => {
-		void refresh();
+		refresh();
 	}, [refresh]);
-	return { list, error, refresh };
+	return { list, error, refresh, appliedSeq };
 }
 
 function TableTopicsSpeakers({
@@ -695,11 +716,20 @@ function TableTopicsSpeakers({
 	) => Promise<string | null>;
 	onRetry: (segment: SpeakerAwareSegment) => void;
 }) {
-	const [adding, setAdding] = useState(false);
 	return (
 		<div className="space-y-2">
 			{speakers.error ? (
-				<p className="text-destructive text-xs">{speakers.error}</p>
+				<div className="flex flex-wrap items-center gap-2">
+					<p className="text-destructive text-xs">{speakers.error}</p>
+					<Button
+						type="button"
+						variant="outline"
+						className="min-h-11 sm:min-h-0"
+						onClick={() => speakers.refresh()}
+					>
+						Reload
+					</Button>
+				</div>
 			) : null}
 			{segments.length === 0 && !speakers.error ? (
 				<p className="text-muted-foreground text-xs">
@@ -749,154 +779,261 @@ function TableTopicsSpeakers({
 					);
 				})}
 			</ul>
-			{adding ? (
-				<AddSpeakerForm
-					candidates={speakers.list.candidates}
-					meetingId={meetingId}
-					actorMemberId={actorMemberId}
-					onDone={async (added) => {
-						if (added) await speakers.refresh();
-						setAdding(false);
-					}}
-				/>
-			) : (
-				<Button
-					type="button"
-					variant="outline"
-					className="min-h-11"
-					onClick={() => setAdding(true)}
-				>
-					Add speaker
-				</Button>
-			)}
+			<AddSpeakerControls
+				speakers={speakers}
+				meetingId={meetingId}
+				actorMemberId={actorMemberId}
+			/>
 		</div>
 	);
 }
 
-/** The three sources the Timer may add from (#1696): a club member, a guest
- *  already on this meeting's list, or a new guest by NAME ONLY. */
-function AddSpeakerForm({
-	candidates,
+/** More chips than this and the "Find someone" box appears (#1898). Judged on
+ *  the unfiltered count, never on what a query leaves visible. */
+const CHIP_SEARCH_THRESHOLD = 12;
+
+const ADD_SPEAKER_FAILED = "Couldn't add that speaker.";
+
+type Chip = {
+	key: string;
+	kind: "member" | "guest";
+	id: string;
+	name: string;
+	label: string;
+};
+
+/** One-tap chips for everyone already known, and an always-on new-guest field
+ *  (#1898). Every add mints its ids once and keeps them across a failure, so a
+ *  replay of a lost acknowledgement adds nothing twice. */
+function AddSpeakerControls({
+	speakers,
 	meetingId,
 	actorMemberId,
-	onDone,
 }: {
-	candidates: SpeakersList["candidates"];
+	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	meetingId: string;
 	actorMemberId: string;
-	onDone: (added: boolean) => Promise<void>;
 }) {
+	const { list, appliedSeq, refresh } = speakers;
+	const searchId = useId();
 	const nameId = useId();
-	const [pick, setPick] = useState("");
-	const [newName, setNewName] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	// Minted ONCE per attempt and kept across a failure, so a retry of a lost
-	// ack replays the same ids and the server adds nothing twice.
-	const ids = useRef({
-		id: crypto.randomUUID(),
-		newGuestId: crypto.randomUUID(),
-	});
+	const [query, setQuery] = useState("");
+	const [pending, setPending] = useState<Record<string, true>>({});
+	const [failed, setFailed] = useState<Record<string, string>>({});
+	// chip key -> the number of the refresh that follows its successful add.
+	// Hidden until a refresh with that number (or a later one) is applied; from
+	// then on the server's `speakers` alone decide.
+	const [hidden, setHidden] = useState<Record<string, number>>({});
+	const chipIds = useRef(new Map<string, string>());
 
-	const submit = async () => {
-		const name = newName.trim();
-		const [kind, id] = pick.split(":");
-		if (!name && !pick) {
-			setError("Pick someone, or type a new guest's name.");
-			return;
+	const inList = new Set<string>();
+	for (const sp of list.speakers) {
+		if (sp.memberId) inList.add(`member:${sp.memberId}`);
+		if (sp.guestId) inList.add(`guest:${sp.guestId}`);
+	}
+	const byName = (a: { name: string }, b: { name: string }) =>
+		a.name.localeCompare(b.name);
+	// Guests, then members with no role tonight, then members with one; by name
+	// within each group.
+	const chips: Chip[] = [
+		...[...list.candidates.guests].sort(byName).map(
+			(g): Chip => ({
+				key: `guest:${g.id}`,
+				kind: "guest",
+				id: g.id,
+				name: g.name,
+				label: g.name,
+			}),
+		),
+		...[...list.candidates.members]
+			.sort(
+				(a, b) =>
+					Number(a.roleTonight !== null) - Number(b.roleTonight !== null) ||
+					byName(a, b),
+			)
+			.map(
+				(m): Chip => ({
+					key: `member:${m.id}`,
+					kind: "member",
+					id: m.id,
+					name: m.name,
+					label:
+						m.roleTonight === null ? m.name : `${m.name} · ${m.roleTonight}`,
+				}),
+			),
+	].filter(
+		(c) =>
+			!inList.has(c.key) && !(c.key in hidden && appliedSeq < hidden[c.key]),
+	);
+	const showSearch = chips.length > CHIP_SEARCH_THRESHOLD;
+	useEffect(() => {
+		if (!showSearch) setQuery("");
+	}, [showSearch]);
+	const needle = showSearch ? query.trim().toLowerCase() : "";
+	const visible = needle
+		? chips.filter((c) => c.name.toLowerCase().includes(needle))
+		: chips;
+
+	const tap = async (chip: Chip) => {
+		let id = chipIds.current.get(chip.key);
+		if (!id) {
+			id = crypto.randomUUID();
+			chipIds.current.set(chip.key, id);
 		}
-		if (name && pick) {
-			setError("Pick someone OR type a new guest's name, not both.");
-			return;
-		}
-		setBusy(true);
-		setError(null);
+		setPending((p) => ({ ...p, [chip.key]: true }));
+		setFailed((f) => {
+			const { [chip.key]: _drop, ...rest } = f;
+			return rest;
+		});
 		try {
 			await addTableTopicsSpeakerAsTimerFn({
 				data: {
 					meetingId,
-					id: ids.current.id,
+					id,
 					actorMemberId,
-					...(name
-						? { newGuest: { name }, newGuestId: ids.current.newGuestId }
-						: kind === "member"
-							? { memberId: id }
-							: { guestId: id }),
+					...(chip.kind === "member"
+						? { memberId: chip.id }
+						: { guestId: chip.id }),
 				},
 			});
-			await onDone(true);
+			chipIds.current.delete(chip.key);
+			setQuery("");
+			const seq = refresh();
+			setHidden((h) => ({ ...h, [chip.key]: seq }));
 		} catch (err) {
-			setError(
-				err instanceof Error ? err.message : "Couldn't add that speaker.",
-			);
-			setBusy(false);
+			setFailed((f) => ({
+				...f,
+				[chip.key]: err instanceof Error ? err.message : ADD_SPEAKER_FAILED,
+			}));
+		} finally {
+			setPending((p) => {
+				const { [chip.key]: _drop, ...rest } = p;
+				return rest;
+			});
 		}
 	};
 
+	// New guest: ids are minted for the text being sent and kept across a
+	// failure; different text is a different guest and gets fresh ones.
+	const [newName, setNewName] = useState("");
+	const [guestBusy, setGuestBusy] = useState(false);
+	const [guestError, setGuestError] = useState<string | null>(null);
+	const guestIds = useRef<{
+		name: string;
+		id: string;
+		newGuestId: string;
+	} | null>(null);
+	const nameRef = useRef<HTMLInputElement>(null);
+	const submitGuest = async () => {
+		const name = newName.trim();
+		if (!name || guestBusy) return;
+		if (guestIds.current?.name !== name) {
+			guestIds.current = {
+				name,
+				id: crypto.randomUUID(),
+				newGuestId: crypto.randomUUID(),
+			};
+		}
+		const { id, newGuestId } = guestIds.current;
+		setGuestBusy(true);
+		setGuestError(null);
+		try {
+			await addTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, actorMemberId, newGuest: { name }, newGuestId },
+			});
+			guestIds.current = null;
+			// The field stays editable during the call: clear only what was sent.
+			setNewName((typed) => (typed.trim() === name ? "" : typed));
+			refresh();
+			nameRef.current?.focus();
+		} catch (err) {
+			setGuestError(err instanceof Error ? err.message : ADD_SPEAKER_FAILED);
+		} finally {
+			setGuestBusy(false);
+		}
+	};
+
+	// A chip that has left the list (the add landed after all) takes its error
+	// with it: there is no Retry left to offer.
+	const chipKeys = new Set(chips.map((c) => c.key));
+	const failedMessages = Object.entries(failed)
+		.filter(([key]) => chipKeys.has(key))
+		.map(([, message]) => message);
 	return (
-		<form
-			className="space-y-2"
-			onSubmit={(e) => {
-				e.preventDefault();
-				void submit();
-			}}
-		>
-			<label className="block space-y-1 text-sm">
-				<span className="font-semibold">Member or guest</span>
-				<select
-					className="min-h-11 w-full rounded-md border border-input bg-background px-2 text-base"
-					value={pick}
-					disabled={busy}
-					onChange={(e) => setPick(e.target.value)}
-				>
-					<option value="">Choose…</option>
-					<optgroup label="Club members">
-						{candidates.members.map((m) => (
-							<option key={m.id} value={`member:${m.id}`}>
-								{m.name}
-							</option>
-						))}
-					</optgroup>
-					{candidates.guests.length > 0 ? (
-						<optgroup label="Guests here tonight">
-							{candidates.guests.map((g) => (
-								<option key={g.id} value={`guest:${g.id}`}>
-									{g.name}
-								</option>
-							))}
-						</optgroup>
-					) : null}
-				</select>
-			</label>
-			<div className="space-y-1 text-sm">
+		<div className="space-y-3">
+			{showSearch ? (
+				<div className="space-y-1 text-sm">
+					<label className="block font-semibold" htmlFor={searchId}>
+						Find someone
+					</label>
+					<Input
+						id={searchId}
+						type="search"
+						className="min-h-11 sm:min-h-0"
+						value={query}
+						onChange={(e) => setQuery(e.target.value)}
+					/>
+				</div>
+			) : null}
+			{chips.length > 0 ? (
+				<ul className="flex flex-wrap gap-2" aria-label="Add a speaker">
+					{visible.map((chip) => (
+						<li key={chip.key}>
+							<Button
+								type="button"
+								variant="outline"
+								className="min-h-11 rounded-full sm:min-h-0"
+								disabled={chip.key in pending}
+								onClick={() => void tap(chip)}
+							>
+								{chip.key in pending ? (
+									<Loader2 className="size-4 animate-spin" aria-hidden />
+								) : null}
+								{chip.key in failed ? `Retry ${chip.name}` : chip.label}
+							</Button>
+						</li>
+					))}
+				</ul>
+			) : null}
+			{failedMessages.length > 0 ? (
+				<p className="text-destructive text-xs" role="alert">
+					{failedMessages[failedMessages.length - 1]}
+				</p>
+			) : null}
+			<form
+				className="space-y-1 text-sm"
+				onSubmit={(e) => {
+					e.preventDefault();
+					void submitGuest();
+				}}
+			>
 				<label className="block font-semibold" htmlFor={nameId}>
-					Or a new guest
+					New guest name
 				</label>
-				<Input
-					id={nameId}
-					className="min-h-11"
-					value={newName}
-					maxLength={SPEAKER_NAME_MAX}
-					placeholder="Name"
-					disabled={busy}
-					onChange={(e) => setNewName(e.target.value)}
-				/>
-			</div>
-			{error ? <p className="text-destructive text-xs">{error}</p> : null}
-			<div className="flex gap-2">
-				<Button type="submit" className="min-h-11" disabled={busy}>
-					Add
-				</Button>
-				<Button
-					type="button"
-					variant="ghost"
-					className="min-h-11"
-					disabled={busy}
-					onClick={() => void onDone(false)}
-				>
-					Cancel
-				</Button>
-			</div>
-		</form>
+				<div className="flex gap-2">
+					<Input
+						id={nameId}
+						ref={nameRef}
+						className="min-h-11 sm:min-h-0"
+						value={newName}
+						maxLength={SPEAKER_NAME_MAX}
+						placeholder="Name"
+						onChange={(e) => setNewName(e.target.value)}
+					/>
+					<Button
+						type="submit"
+						className="min-h-11 sm:min-h-0"
+						disabled={guestBusy}
+					>
+						Add
+					</Button>
+				</div>
+				{guestError ? (
+					<p className="text-destructive text-xs" role="alert">
+						{guestError}
+					</p>
+				) : null}
+			</form>
+		</div>
 	);
 }
