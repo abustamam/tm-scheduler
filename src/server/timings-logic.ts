@@ -696,6 +696,10 @@ export interface TimerSpeakers {
 	speakers: {
 		id: string;
 		name: string;
+		/** Who the row is, so a chip can be matched against it (#1898). Row ids
+		 *  only; never a contact column. */
+		memberId: string | null;
+		guestId: string | null;
 		/** The window is the one STORED on the row when it was measured (#1771),
 		 *  never the club's current limits. Optional on the type only: an older
 		 *  cached response has none, and absent reads as null. */
@@ -706,10 +710,16 @@ export interface TimerSpeakers {
 		} | null;
 	}[];
 	candidates: {
-		members: { id: string; name: string }[];
+		/** `roleTonight` is the first role this member holds at this meeting by
+		 *  slot order, else null (#1898). */
+		members: { id: string; name: string; roleTonight: string | null }[];
 		guests: { id: string; name: string }[];
 	};
 }
+
+/** `role_definitions.key` of the Table Topics Master, who is not offered as a
+ *  Table Topics speaker (#1898). */
+const TABLE_TOPICS_MASTER_KEY = "table_topics_master";
 
 /**
  * The Timer's Table Topics view (#1696): this meeting's speakers with their
@@ -725,6 +735,8 @@ export async function listTableTopicsSpeakersForTimer(args: {
 	const speakerRows = await db
 		.select({
 			id: tableTopicsSpeakers.id,
+			memberId: tableTopicsSpeakers.memberId,
+			guestId: tableTopicsSpeakers.guestId,
 			memberName: members.name,
 			guestName: guests.name,
 			elapsedSeconds: meetingTimings.elapsedSeconds,
@@ -751,6 +763,38 @@ export async function listTableTopicsSpeakersForTimer(args: {
 			and(eq(members.clubId, meeting.clubId), eq(members.status, "active")),
 		)
 		.orderBy(asc(members.name));
+	// Role assignments are public on the meeting page, so this is not the roll
+	// (#1257). Ordered as `loadMeetingSlots` orders, so "first role" agrees.
+	const heldRows = await db
+		.select({
+			memberId: roleSlots.assignedMemberId,
+			roleName: roleDefinitions.name,
+			roleKey: roleDefinitions.key,
+		})
+		.from(roleSlots)
+		.innerJoin(
+			roleDefinitions,
+			eq(roleDefinitions.id, roleSlots.roleDefinitionId),
+		)
+		.where(
+			and(
+				eq(roleSlots.meetingId, meeting.id),
+				isNotNull(roleSlots.assignedMemberId),
+			),
+		)
+		.orderBy(
+			asc(roleDefinitions.sortOrder),
+			asc(roleDefinitions.id),
+			asc(roleSlots.slotIndex),
+			asc(roleSlots.id),
+		);
+	const roleByMember = new Map<string, string>();
+	const ttmMembers = new Set<string>();
+	for (const h of heldRows) {
+		if (h.memberId === null) continue;
+		if (h.roleKey === TABLE_TOPICS_MASTER_KEY) ttmMembers.add(h.memberId);
+		if (!roleByMember.has(h.memberId)) roleByMember.set(h.memberId, h.roleName);
+	}
 	const guestRows = await db
 		.select({ id: guests.id, name: guests.name })
 		.from(meetingAttendance)
@@ -768,6 +812,8 @@ export async function listTableTopicsSpeakersForTimer(args: {
 		speakers: speakerRows.map((r) => ({
 			id: r.id,
 			name: r.memberName ?? r.guestName ?? "Speaker",
+			memberId: r.memberId,
+			guestId: r.guestId,
 			timing:
 				r.elapsedSeconds === null
 					? null
@@ -778,7 +824,13 @@ export async function listTableTopicsSpeakersForTimer(args: {
 						},
 		})),
 		candidates: {
-			members: memberRows.filter((m) => !unavailable.has(m.id)),
+			members: memberRows
+				.filter((m) => !unavailable.has(m.id) && !ttmMembers.has(m.id))
+				.map((m) => ({
+					id: m.id,
+					name: m.name,
+					roleTonight: roleByMember.get(m.id) ?? null,
+				})),
 			guests: guestRows,
 		},
 	};
