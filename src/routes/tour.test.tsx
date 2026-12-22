@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AI_CONNECTOR_SETUP_LINE } from "#/components/marketing/tour/assistant-demo";
+import { PRESENT_DEMO_SLIDE_TITLES } from "#/components/marketing/tour/present-demo";
 import {
 	FOUNDER_BLURB,
 	PILOT_PRICING_LINE,
@@ -216,9 +220,58 @@ describe("/tour", () => {
 		const scene = (n: number) =>
 			document.querySelector(`section[data-scene="${n}"]`)?.textContent ?? "";
 		expect(scene(1)).toMatch(/before and\s+during the meeting/);
-		expect(scene(3)).toMatch(/next week's open roles with a QR\s+code/);
+		expect(scene(3)).toMatch(/next\s+week's open roles with a QR\s+code/);
 		expect(scene(5)).toMatch(/needs an experienced member to pair with/);
 		expect(scene(5)).toMatch(/WhatsApp message, an email and a flyer/);
+	});
+
+	// protects=step 3 places the open-roles slide where the demo deck has it; fails_when=the copy or the demo's slide order changes without the other
+	it("says where the open-roles slide really is in the deck", async () => {
+		await renderTour();
+		expect(PRESENT_DEMO_SLIDE_TITLES.slice(-2)).toEqual([
+			"What's on tap for next meeting",
+			"Thank You",
+		]);
+		const step3 =
+			document.querySelector('section[data-scene="3"]')?.textContent ?? "";
+		expect(step3).toMatch(
+			/Just before the closing Thank You, a slide shows next\s+week's open roles/,
+		);
+		expect(step3).not.toMatch(/last slide/i);
+	});
+
+	// protects=the cover, digital agenda and award reveal sentences; fails_when=one is dropped or moved to another stop
+	it("works the cover ask, the phone agenda and the award reveal into their stops", async () => {
+		await renderTour();
+		const scene = (n: number) =>
+			document.querySelector(`section[data-scene="${n}"]`)?.textContent ?? "";
+		expect(scene(1)).toMatch(/last 48 hours and GavelUp asks who can cover/);
+		expect(scene(1)).toMatch(/drafts the message\. You send it\./);
+		expect(scene(2)).toMatch(/run of show on their own phone/);
+		expect(scene(4)).toMatch(/not the voters/);
+		expect(scene(4)).toMatch(/drum roll first/);
+	});
+
+	// protects=each officers' shot has a phone capture below `sm` with its real size; fails_when=a source, its media query or its dimensions drift from the PNG on disk
+	it("serves the officers' stop a phone capture below sm, sized to the file", async () => {
+		await renderTour();
+		const sources = Array.from(
+			document.querySelectorAll('section[data-scene="5"] picture > source'),
+		);
+		expect(sources.map((s) => s.getAttribute("srcset"))).toEqual([
+			"/landing/tour-vpe-phone.png",
+			"/landing/tour-vpm-phone.png",
+		]);
+		for (const source of sources) {
+			// Tailwind's `sm` starts at 640px.
+			expect(source.getAttribute("media")).toBe("(max-width: 639px)");
+			// A PNG's width and height are the two words at bytes 16 and 20.
+			const png = readFileSync(
+				resolve("public", `.${source.getAttribute("srcset")}`),
+			);
+			expect(Number(source.getAttribute("width"))).toBe(png.readUInt32BE(16));
+			expect(Number(source.getAttribute("height"))).toBe(png.readUInt32BE(20));
+		}
 	});
 
 	it("closes with the pilot pricing line, the founder note and a /request-access link", async () => {

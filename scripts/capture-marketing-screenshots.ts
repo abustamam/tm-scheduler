@@ -6,6 +6,9 @@
  *                                      signed in as Harbor's VP Education
  *   public/landing/tour-vpm.png      ← /admin/vp-membership#guest-pipeline,
  *                                      signed in as Harbor's VP Membership
+ *   public/landing/tour-vp{e,m}-phone.png
+ *                                    ← the same two sections at a phone
+ *                                      viewport, cropped to the section
  *
  * Run: bun run marketing:screenshots
  *
@@ -348,7 +351,31 @@ function assertPng(out: string, url: string): void {
 
 /** The two signed-in dashboard shots, at 1600x900 with the section at the top. */
 const OFFICER_WINDOW = "1600,900";
-const OFFICER_VIEWPORT = { width: 1600, height: 900 };
+const OFFICER_VIEWPORT = {
+	width: 1600,
+	height: 900,
+	deviceScaleFactor: 1,
+	mobile: false,
+};
+/**
+ * The phone shot of the same section, which `/tour` serves below `sm`: a 1600px
+ * capture drawn 335px wide cannot be read. Taller than a phone so the app's
+ * fixed bottom bar stays outside the clip.
+ */
+const PHONE_VIEWPORT = {
+	width: 375,
+	height: 1400,
+	deviceScaleFactor: 2,
+	mobile: true,
+};
+
+/** One image taken from a signed-in page. */
+interface SectionShot {
+	out: string;
+	viewport: typeof OFFICER_VIEWPORT;
+	/** Crop to this many px from the section's top; absent shoots the viewport. */
+	clipHeight?: number;
+}
 /** After `load`: hydration, the post-mount draft links, fonts. */
 const SETTLE_MS = 1500;
 /**
@@ -362,7 +389,7 @@ const HYDRATION_POLL_MS = 250;
 const CAPTURE_TIMEOUT_MS = 60_000;
 
 /**
- * A signed-in section shot, taken over the DevTools protocol rather than with
+ * A signed-in section's shots (wide, then phone, on one sign-in), taken over the DevTools protocol rather than with
  * `--screenshot`.
  *
  * WHY NOT `--screenshot` (#901, measured on Chrome 153 and on Playwright's
@@ -386,11 +413,12 @@ const CAPTURE_TIMEOUT_MS = 60_000;
 async function captureSection(
 	chrome: string,
 	url: string,
-	out: string,
+	pageUrl: string,
+	shots: SectionShot[],
 	sectionId: string,
 	check: (html: string) => string | null,
 ): Promise<void> {
-	rmSync(out, { force: true });
+	for (const s of shots) rmSync(s.out, { force: true });
 	const profile = mkdtempSync(join(tmpdir(), "marketing-shot-"));
 	const proc = spawn(
 		chrome,
@@ -411,8 +439,8 @@ async function captureSection(
 	let socket: WebSocket | undefined;
 	let error: string | undefined;
 	try {
-		const top = await Promise.race([
-			shootSection(proc, url, out, sectionId, check, (ws) => {
+		await Promise.race([
+			shootSection(proc, url, pageUrl, shots, sectionId, check, (ws) => {
 				socket = ws;
 			}),
 			new Promise<never>((_, rej) => {
@@ -422,9 +450,6 @@ async function captureSection(
 				);
 			}),
 		]);
-		console.log(
-			`#${sectionId} framed ${Math.round(top)}px from the top of ${OFFICER_VIEWPORT.height}px`,
-		);
 	} catch (err) {
 		error = (err as Error).message;
 	} finally {
@@ -437,7 +462,7 @@ async function captureSection(
 		rmSync(profile, { recursive: true, force: true });
 	}
 	if (error !== undefined) fail(`Chrome failed on ${url}: ${error}`);
-	assertPng(out, url);
+	for (const s of shots) assertPng(s.out, url);
 }
 
 /** SIGKILL Chrome's whole process group and wait for the browser to exit. */
@@ -453,16 +478,16 @@ async function killChrome(
 	await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
 }
 
-/** The DevTools half of `captureSection`. Throws; never calls `fail`. Returns
- *  the section's measured top. */
+/** The DevTools half of `captureSection`. Throws; never calls `fail`. */
 async function shootSection(
 	proc: ReturnType<typeof spawn>,
 	url: string,
-	out: string,
+	pageUrl: string,
+	shots: SectionShot[],
 	sectionId: string,
 	check: (html: string) => string | null,
 	onSocket: (ws: WebSocket) => void,
-): Promise<number> {
+): Promise<void> {
 	const browserWs = await new Promise<string>((res, rej) => {
 		let stderr = "";
 		proc.stderr?.on("data", (chunk) => {
@@ -517,50 +542,71 @@ async function shootSection(
 	};
 
 	await send("Page.enable");
-	// New headless spends part of `--window-size` on window chrome; pin the
-	// viewport itself so the image is exactly 1600x900.
-	await send("Emulation.setDeviceMetricsOverride", {
-		...OFFICER_VIEWPORT,
-		deviceScaleFactor: 1,
-		mobile: false,
-	});
-	const loaded = new Promise<void>((res) =>
-		listeners.push((m) => {
-			if (m.method === "Page.loadEventFired") res();
-		}),
-	);
-	await send("Page.navigate", { url });
-	await loaded;
-	await new Promise((r) => setTimeout(r, SETTLE_MS));
-
 	const outerHtml = () =>
 		evaluate<string>("document.documentElement.outerHTML");
-	let problem = check(await outerHtml());
-	const waitStart = Date.now();
-	while (problem && Date.now() - waitStart < HYDRATION_WAIT_MS) {
-		await new Promise((r) => setTimeout(r, HYDRATION_POLL_MS));
-		problem = check(await outerHtml());
-	}
-	if (problem) throw new Error(problem);
-	// The dev server's TanStack devtools badge is not part of the product.
-	await evaluate(
-		`document.head.insertAdjacentHTML("beforeend", "<style>[data-testid=tanstack_devtools]{display:none!important}</style>")`,
-	);
-	const frame = await evaluate<SectionFrame | null>(`(() => {
-		const el = document.getElementById(${JSON.stringify(sectionId)});
-		if (!el) return null;
-		const r = el.getBoundingClientRect();
-		const hit = document.elementFromPoint(r.left + 4, r.top + 4);
-		return { top: r.top, viewportHeight: innerHeight, headingVisible: !!hit && el.contains(hit) };
-	})()`);
-	const framing = framingProblem(sectionId, frame);
-	if (framing || !frame) throw new Error(framing ?? "no frame");
 
-	const shot = (await send("Page.captureScreenshot", { format: "png" })) as {
-		data: string;
-	};
-	writeFileSync(out, Buffer.from(shot.data, "base64"));
-	return frame.top;
+	for (const [i, shot] of shots.entries()) {
+		// New headless spends part of `--window-size` on window chrome; pin the
+		// viewport itself so the image is exactly the size asked for.
+		await send("Emulation.setDeviceMetricsOverride", shot.viewport);
+		// A fresh load per viewport. The first goes through dev-login's
+		// single-use link; later ones reuse its session on the page itself, from
+		// a blank tab so the fragment is not a same-document navigation.
+		const load = async (to: string) => {
+			const loaded = new Promise<void>((res) =>
+				listeners.push((m) => {
+					if (m.method === "Page.loadEventFired") res();
+				}),
+			);
+			await send("Page.navigate", { url: to });
+			await loaded;
+		};
+		if (i > 0) await load("about:blank");
+		listeners.length = 0;
+		await load(i === 0 ? url : pageUrl);
+		await new Promise((r) => setTimeout(r, SETTLE_MS));
+
+		let problem = check(await outerHtml());
+		const waitStart = Date.now();
+		while (problem && Date.now() - waitStart < HYDRATION_WAIT_MS) {
+			await new Promise((r) => setTimeout(r, HYDRATION_POLL_MS));
+			problem = check(await outerHtml());
+		}
+		if (problem) throw new Error(problem);
+		// The dev server's TanStack devtools badge is not part of the product.
+		await evaluate(
+			`document.head.insertAdjacentHTML("beforeend", "<style>[data-testid=tanstack_devtools]{display:none!important}</style>")`,
+		);
+		const frame = await evaluate<(SectionFrame & { pageTop: number }) | null>(`(() => {
+			const el = document.getElementById(${JSON.stringify(sectionId)});
+			if (!el) return null;
+			const r = el.getBoundingClientRect();
+			const hit = document.elementFromPoint(r.left + 4, r.top + 4);
+			return { top: r.top, pageTop: r.top + scrollY, viewportHeight: innerHeight, headingVisible: !!hit && el.contains(hit) };
+		})()`);
+		const framing = framingProblem(sectionId, frame);
+		if (framing || !frame) throw new Error(framing ?? "no frame");
+		console.log(
+			`#${sectionId} framed ${Math.round(frame.top)}px from the top of ${shot.viewport.height}px at ${shot.viewport.width}px wide`,
+		);
+
+		const png = (await send("Page.captureScreenshot", {
+			format: "png",
+			...(shot.clipHeight
+				? {
+						clip: {
+							x: 0,
+							// A little air above the heading.
+							y: Math.max(0, frame.pageTop - 12),
+							width: shot.viewport.width,
+							height: shot.clipHeight,
+							scale: 1,
+						},
+					}
+				: {}),
+		})) as { data: string };
+		writeFileSync(shot.out, Buffer.from(png.data, "base64"));
+	}
 }
 
 interface CdpMessage {
@@ -606,7 +652,10 @@ async function main() {
 			// live page the shot is taken from and adds what appears after mount.
 			check: checkVpeDom,
 			settled: (html: string) => checkVpeDom(html) ?? checkVpeHydrated(html),
-			out: join(OUT_DIR, "tour-vpe.png"),
+			name: "tour-vpe",
+			// Through the second row. The third, with two projects left to name,
+			// is squeezed to a word per line at 375px.
+			phoneClipHeight: 336,
 		},
 		{
 			email: vpmEmail,
@@ -615,7 +664,9 @@ async function main() {
 			check: (html: string) => checkVpmDom(html) ?? checkVpmFeatures(html),
 			settled: (html: string) =>
 				checkVpmDom(html) ?? checkVpmFeatures(html) ?? checkVpmHydrated(html),
-			out: join(OUT_DIR, "tour-vpm.png"),
+			name: "tour-vpm",
+			// The Prospects and Following up lanes.
+			phoneClipHeight: 600,
 		},
 	];
 
@@ -638,7 +689,18 @@ async function main() {
 		await captureSection(
 			chrome,
 			devLoginUrl(BASE_URL, s.email, s.path),
-			s.out,
+			`${BASE_URL}${s.path}`,
+			[
+				{
+					out: join(OUT_DIR, `${s.name}.png`),
+					viewport: OFFICER_VIEWPORT,
+				},
+				{
+					out: join(OUT_DIR, `${s.name}-phone.png`),
+					viewport: PHONE_VIEWPORT,
+					clipHeight: s.phoneClipHeight,
+				},
+			],
 			s.id,
 			s.settled,
 		);

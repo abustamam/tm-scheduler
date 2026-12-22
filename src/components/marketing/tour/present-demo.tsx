@@ -31,7 +31,8 @@ import {
  * buttons, so a pointer or a screen reader has the same two moves.
  */
 const CLUB = "Harbor City Speakers";
-const FOOTER_DATE = "October 29, 2026";
+// No year in any of the sample dates, so the deck never reads as past.
+const FOOTER_DATE = "October 29";
 const QR_URL = "https://gavelup.app/tour";
 
 type Slide = {
@@ -100,7 +101,7 @@ const SLIDES: readonly Slide[] = [
 					<Muted>District 57</Muted>
 					<Muted>Club #1234567</Muted>
 					<Muted>Meeting #412</Muted>
-					<Muted>Thursday, October 29, 2026</Muted>
+					<Muted>Thursday, October 29</Muted>
 					<Muted>Start time: 7:00 PM</Muted>
 				</div>
 			</>
@@ -180,7 +181,7 @@ const SLIDES: readonly Slide[] = [
 				<div className="flex items-center gap-[3cqw]">
 					<div className="flex min-w-0 flex-1 flex-col gap-[0.7cqw]">
 						<div className="font-semibold text-[2cqw] leading-tight">
-							Thursday, November 5, 2026 · 7:00 PM · Harbor City Library
+							Thursday, November 5 · 7:00 PM · Harbor City Library
 						</div>
 						<div className="font-bold text-[2.8cqw] leading-tight">
 							<span style={{ fontWeight: 700 }}>Toastmaster:</span> Marcus Lee
@@ -236,7 +237,7 @@ const SLIDES: readonly Slide[] = [
 					<div className="h-[2.4cqw]" />
 					<div className="text-[2.5cqw] leading-snug">Next Meeting:</div>
 					<div className="font-semibold text-[2.8cqw] leading-tight">
-						Thursday, November 5, 2026
+						Thursday, November 5
 					</div>
 					<div className="font-semibold text-[2.8cqw] leading-tight">
 						7:00 PM
@@ -246,6 +247,9 @@ const SLIDES: readonly Slide[] = [
 		),
 	},
 ];
+
+/** The deck's order, which `/tour`'s step 3 copy describes. */
+export const PRESENT_DEMO_SLIDE_TITLES = SLIDES.map((s) => s.title);
 
 const ZONE =
 	"absolute top-0 bottom-0 z-10 w-1/4 cursor-pointer bg-transparent hover:bg-white/5 focus-visible:outline-none";

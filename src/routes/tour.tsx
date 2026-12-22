@@ -39,6 +39,7 @@ function Shot({
 	alt,
 	height = 1000,
 	sheet,
+	phone,
 }: {
 	src: string;
 	alt: string;
@@ -50,8 +51,14 @@ function Shot({
 	 * its width, anchored top-left, rather than a half-blank frame.
 	 */
 	sheet?: boolean;
+	/**
+	 * A capture of the same section at a phone viewport, served below `sm`,
+	 * where the 1600px shot is too small to read. Its own pixel size goes on the
+	 * `<source>`, so the frame is reserved before it loads.
+	 */
+	phone?: { src: string; height: number };
 }) {
-	return (
+	const img = (
 		<img
 			src={src}
 			alt={alt}
@@ -62,8 +69,20 @@ function Shot({
 				sheet
 					? "mx-auto aspect-[816/1000] max-w-md object-cover object-left-top"
 					: "h-auto"
-			}`}
+			} ${phone ? "max-sm:mx-auto max-sm:max-w-sm" : ""}`}
 		/>
+	);
+	if (!phone) return img;
+	return (
+		<picture>
+			<source
+				media="(max-width: 639px)"
+				srcSet={phone.src}
+				width={750}
+				height={phone.height}
+			/>
+			{img}
+		</picture>
 	);
 }
 
@@ -140,6 +159,11 @@ function Tour() {
 						role they want. No account to make and no password to remember.
 					</p>
 					<p>
+						Drop a role in the last 48 hours and GavelUp asks who can cover,
+						lists members likely to be there and drafts the message. You send
+						it.
+					</p>
+					<p>
 						Every role also comes with a short guide to what to do before and
 						during the meeting, so a first-timer knows where to start.
 					</p>
@@ -154,7 +178,7 @@ function Tour() {
 						<Shot
 							src="/landing/tour-agenda.png"
 							sheet
-							alt="A printed GavelUp agenda for Harbor City Speakers, a sample club: the meeting's roles laid out on one page, with each guest's name followed by · Guest."
+							alt="A printed GavelUp agenda for Harbor City Speakers, a sample club: each role with a dotted line to its name, unfilled roles marked Open, two visiting Toastmasters marked (V), and the timed run of show below."
 						/>
 					}
 				>
@@ -162,6 +186,10 @@ function Tour() {
 						Every role a member claims lands on the printed agenda: speakers,
 						evaluators, the Timer, all of it. When someone swaps out on Monday
 						night, the agenda already knows.
+					</p>
+					<p>
+						The sheet carries a QR code, and from it anyone in the room, guests
+						too, can open the run of show on their own phone.
 					</p>
 					<p>That picture is the real print page, not a mock-up.</p>
 				</Scene>
@@ -177,8 +205,9 @@ function Tour() {
 					</p>
 					<p>
 						Open it before the meeting and it keeps working when the room's
-						Wi-Fi doesn't. The last slide shows next week's open roles with a QR
-						code, so people can claim one before they leave.
+						Wi-Fi doesn't. Just before the closing Thank You, a slide shows next
+						week's open roles with a QR code, so people can claim one before
+						they leave.
 					</p>
 				</Scene>
 
@@ -196,7 +225,12 @@ function Tour() {
 					<p>
 						The Timer gets a stopwatch on their phone with this meeting's own
 						green, yellow and red. When it's time for Best Speaker, everyone
-						votes from their seat and the counter sees the tally.
+						votes from their seat. The tally is for the Vote Counter and club
+						admins, not the voters.
+					</p>
+					<p>
+						Once the winners are confirmed, a signed-in presenter can reveal
+						them one at a time on the awards slide, drum roll first.
 					</p>
 					<p>Start the clock, then cast a vote.</p>
 				</Scene>
@@ -209,12 +243,14 @@ function Tour() {
 							<Shot
 								src="/landing/tour-vpe.png"
 								height={900}
-								alt="GavelUp's VP Education dashboard for Harbor City Speakers, a sample club: members close to finishing a Pathways level, with the projects they have left and a one-tap message draft for anyone not yet booked to speak."
+								phone={{ src: "/landing/tour-vpe-phone.png", height: 672 }}
+								alt="GavelUp's VP Education dashboard for Harbor City Speakers, a sample club: the Close to a level list, with one member ready for Base Camp approval and already booked to speak, and another with one project left, not scheduled, beside WhatsApp and email draft buttons."
 							/>
 							<Shot
 								src="/landing/tour-vpm.png"
 								height={900}
-								alt="GavelUp's VP Membership guest pipeline for Harbor City Speakers, a sample club: guests in lanes, a visiting Toastmaster captioned with their home club, and a one-tap invite to the next meeting, or Resend invite for a guest already asked."
+								phone={{ src: "/landing/tour-vpm-phone.png", height: 1200 }}
+								alt="GavelUp's VP Membership guest pipeline for Harbor City Speakers, a sample club: a prospect and a guest being followed up, each with who brought them and the meeting they were invited to, and buttons that draft an invite or a resend."
 							/>
 						</div>
 					}

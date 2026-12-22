@@ -59,6 +59,15 @@ describe("PresentDemo", () => {
 		expect(live()).toBe("Slide 5 of 5: Thank You");
 	});
 
+	// protects=the sample deck never reads as past; fails_when=a dated year returns to any slide
+	it("carries no year on any slide", () => {
+		render(<PresentDemo />);
+		for (let i = 0; i < 5; i++) {
+			expect(deck().textContent).not.toMatch(/20\d\d/);
+			fireEvent.click(next());
+		}
+	});
+
 	it("does not go back past slide 1", () => {
 		render(<PresentDemo />);
 		fireEvent.click(prev());
