@@ -1964,6 +1964,33 @@ describe.skipIf(!hasTestDb)("the Timer removes and moves speakers", () => {
 		expect(await order()).toEqual(ids);
 	});
 
+	it.each([
+		"remove",
+		"move",
+	] as const)("an archive committed before the lock stops the %s", async (kind) => {
+		// protects=the archive is re-read after the FOR UPDATE, so a takedown that lands between the pre-check and the lock stops the delete or reorder; fails_when=the archive gate under the lock is removed or runs ahead of the lock; no_claim=an archive committed while this request already holds the lock (the club row is not locked)
+		const writer = await openBlockingTx(async (tx) => {
+			await tx
+				.select({ id: meetings.id })
+				.from(meetings)
+				.where(eq(meetings.id, club.meetingId))
+				.for("update");
+			await tx
+				.update(clubs)
+				.set({ archivedAt: new Date() })
+				.where(eq(clubs.id, club.clubId));
+		});
+		const subject = (kind === "remove" ? remove(ids[0]) : move(ids[0], 2)).then(
+			() => null,
+			(e: unknown) => e,
+		);
+		await waitForLockWait('from "meetings"', writer.pid);
+		await writer.commit();
+		expect(String(await subject)).toContain(CLUB_ARCHIVED_MESSAGE);
+		expect(await order()).toEqual(ids);
+		expect(await audit()).toHaveLength(0);
+	});
+
 	it("accepts both on a completed meeting", async () => {
 		// protects=the Timer fixes the list after the meeting ends; fails_when=either fn borrows the plan or agenda lock; no_claim=the cancelled refusal (above)
 		await testDb
