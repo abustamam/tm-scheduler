@@ -352,6 +352,17 @@ export function formatActivity(entry: ActivityEntry): FormattedActivity {
 		case "guest_visits_record":
 			summary = "recorded guests from the guest book";
 			break;
+		// #1899 — the Timer fixes the Table Topics list. `subjectName` is the
+		// speaker (`detail.name`), and `change` carries what the sentence needs:
+		// the deleted time (absent when there was none), or the direction.
+		case "tt_speaker_remove":
+			summary = `removed ${entry.subjectName ?? "a speaker"} from Table Topics${
+				entry.change ? ` (timed ${entry.change})` : ""
+			}`;
+			break;
+		case "tt_speaker_move":
+			summary = `moved ${entry.subjectName ?? "a speaker"} ${entry.change} in Table Topics`;
+			break;
 		default:
 			summary = entry.action;
 	}

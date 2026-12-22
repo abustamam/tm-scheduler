@@ -323,8 +323,10 @@ describe("the Table Topics add and list fns run the timing gates", () => {
 	it.each([
 		"addTableTopicsSpeakerAsTimer",
 		"listTableTopicsSpeakersForTimer",
+		"removeTableTopicsSpeakerAsTimer",
+		"moveTableTopicsSpeakerAsTimer",
 	])("%s admits through the shared gate before touching a row", (name) => {
-		// protects=both Timer Table Topics fns call the shared admission before any db or tx read; fails_when=a query is added ahead of the admitTableTopicsTimer call; no_claim=what the admission refuses
+		// protects=every Timer Table Topics fn calls the shared admission before any db or tx read; fails_when=a query is added ahead of the admitTableTopicsTimer call; no_claim=what the admission refuses
 		const body = bodyOf(name);
 		const gate = body.indexOf("admitTableTopicsTimer(");
 		expect(gate).toBeGreaterThan(-1);
@@ -353,6 +355,8 @@ describe("the Table Topics add and list fns run the timing gates", () => {
 		// protects=the server fns delegate to the logic fns with the claimed actor and the new-guest schema stays strict, name-only and bounded by SPEAKER_NAME_MAX; fails_when=a contact field is added to the schema or .strict() is dropped; no_claim=the logic fns' behaviour
 		expect(FN_SOURCE).toContain("addTableTopicsSpeakerAsTimer({");
 		expect(FN_SOURCE).toContain("listTableTopicsSpeakersForTimer({");
+		expect(FN_SOURCE).toContain("removeTableTopicsSpeakerAsTimer({");
+		expect(FN_SOURCE).toContain("moveTableTopicsSpeakerAsTimer({");
 		expect(FN_SOURCE).toContain("claimedActorMemberId: data.actorMemberId");
 		expect(FN_SOURCE).toMatch(
 			/newGuest: z\s*\.object\(\{ name: z\.string\(\)\.trim\(\)\.min\(1\)\.max\(SPEAKER_NAME_MAX\) \}\)\s*\.strict\(\)/,

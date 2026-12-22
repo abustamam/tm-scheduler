@@ -20,7 +20,9 @@ import { SPEAKER_NAME_MAX } from "#/lib/table-topics-timer-speakers";
 import {
 	addTableTopicsSpeakerAsTimer,
 	listTableTopicsSpeakersForTimer,
+	moveTableTopicsSpeakerAsTimer,
 	recordMeetingTiming,
+	removeTableTopicsSpeakerAsTimer,
 } from "./timings-logic";
 
 const uuid = z.string().uuid();
@@ -159,6 +161,49 @@ export const listTableTopicsSpeakersForTimerFn = createServerFn({
 	.handler(async ({ data }) =>
 		listTableTopicsSpeakersForTimer({
 			meetingId: data.meetingId,
+			claimedActorMemberId: data.actorMemberId,
+		}),
+	);
+
+const removeSpeakerSchema = z.object({
+	meetingId: uuid,
+	/** The `table_topics_speakers` row. */
+	id: uuid,
+	actorMemberId: uuid.optional(),
+});
+
+/** Remove a Table Topics speaker from the timer page (#1899). POST and
+ *  session-less like the add; the decision is
+ *  `removeTableTopicsSpeakerAsTimer`'s. */
+export const removeTableTopicsSpeakerAsTimerFn = createServerFn({
+	method: "POST",
+})
+	.validator((input: unknown) => removeSpeakerSchema.parse(input))
+	.handler(async ({ data }) =>
+		removeTableTopicsSpeakerAsTimer({
+			meetingId: data.meetingId,
+			id: data.id,
+			claimedActorMemberId: data.actorMemberId,
+		}),
+	);
+
+const moveSpeakerSchema = removeSpeakerSchema.extend({
+	/** No upper bound here: the minutes path has no cap, so a list can be longer
+	 *  than the Timer's 20. The writer's past-the-end check is the bound. */
+	toIndex: z.number().int().min(0),
+});
+
+/** Move a Table Topics speaker from the timer page (#1899). POST and
+ *  session-less; the decision is `moveTableTopicsSpeakerAsTimer`'s. */
+export const moveTableTopicsSpeakerAsTimerFn = createServerFn({
+	method: "POST",
+})
+	.validator((input: unknown) => moveSpeakerSchema.parse(input))
+	.handler(async ({ data }) =>
+		moveTableTopicsSpeakerAsTimer({
+			meetingId: data.meetingId,
+			id: data.id,
+			toIndex: data.toIndex,
 			claimedActorMemberId: data.actorMemberId,
 		}),
 	);

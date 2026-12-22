@@ -28,8 +28,9 @@
 // a phone that dimmed — therefore costs a stale pixel and never a stale
 // measurement. See that module's header for why the obvious shape drifts.
 import { Link } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
 	type RecordOutcome,
 	SegmentClock,
@@ -40,6 +41,14 @@ import {
 } from "#/components/timer/timer-clock";
 import { TimingResult } from "#/components/timer/timing-result";
 import { Button } from "#/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "#/components/ui/dialog";
 import { Input } from "#/components/ui/input";
 import { useWakeLock } from "#/hooks/use-wake-lock";
 import type { AgendaRow, AgendaSlot, TimingMarks } from "#/lib/agenda-runsheet";
@@ -52,6 +61,7 @@ import { SPEAKER_NAME_MAX } from "#/lib/table-topics-timer-speakers";
 import { isTimeableRole } from "#/lib/timeable-roles";
 import {
 	elapsedSeconds,
+	formatElapsedSeconds,
 	IDLE_TIMER,
 	type TimerAction,
 	type TimerState,
@@ -61,7 +71,9 @@ import { storedTimingPill } from "#/lib/timing-band";
 import {
 	addTableTopicsSpeakerAsTimerFn,
 	listTableTopicsSpeakersForTimerFn,
+	moveTableTopicsSpeakerAsTimerFn,
 	recordTiming,
+	removeTableTopicsSpeakerAsTimerFn,
 } from "#/server/timings";
 
 // The clock/display half lives in `#/components/timer/timer-clock` (#1248) so
@@ -275,6 +287,15 @@ export function MeetingTimer({
 	const bumpGeneration = useCallback((key: string) => {
 		generationsRef.current[key] = (generationsRef.current[key] ?? 0) + 1;
 	}, []);
+	/** Writes in flight per segment (#1899). A count, so overlapping saves are
+	 *  handled: Remove stays disabled until the last one settles. */
+	const [inFlight, setInFlight] = useState<Record<string, number>>({});
+	const countWrite = useCallback((key: string, delta: 1 | -1) => {
+		setInFlight((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + delta }));
+	}, []);
+	/** The time each save on this device stored (#1899). Reset does not clear it:
+	 *  it clears the clock, not the stored row, which a Remove would delete. */
+	const [savedSeconds, setSavedSeconds] = useState<Record<string, number>>({});
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
@@ -345,6 +366,7 @@ export function MeetingTimer({
 					[segment.key]: { status: "saving" },
 				}));
 			}
+			countWrite(segment.key, 1);
 			try {
 				const saved = await recordTiming({
 					data: {
@@ -359,6 +381,11 @@ export function MeetingTimer({
 						actorMemberId: recording.actorMemberId,
 					},
 				});
+				// Before the generation check: the row is stored either way (#1899).
+				setSavedSeconds((prev) => ({
+					...prev,
+					[segment.key]: saved.elapsedSeconds,
+				}));
 				// A response for a measurement the card has moved on from changes
 				// nothing (#1791).
 				if (!current()) return { refusal: null, applied: false };
@@ -394,10 +421,12 @@ export function MeetingTimer({
 						retry: { elapsedSeconds, marks: sentMarks },
 					},
 				}));
+			} finally {
+				countWrite(segment.key, -1);
 			}
 			return { refusal: null, applied: true };
 		},
-		[recording, bumpGeneration],
+		[recording, bumpGeneration, countWrite],
 	);
 
 	const dispatch = useCallback(
@@ -555,6 +584,9 @@ export function MeetingTimer({
 													onAction={dispatch}
 													onEnterTime={enterTime}
 													onRetry={retrySave}
+													inFlight={inFlight}
+													savedSeconds={savedSeconds}
+													countWrite={countWrite}
 												/>
 											) : readOnlySegment ? (
 												<SegmentClock
@@ -628,6 +660,7 @@ export function MeetingTimer({
 type SpeakersList = Awaited<
 	ReturnType<typeof listTableTopicsSpeakersForTimerFn>
 >;
+type Speaker = SpeakersList["speakers"][number];
 
 const NO_SPEAKERS: SpeakersList = {
 	speakers: [],
@@ -700,6 +733,9 @@ function TableTopicsSpeakers({
 	onAction,
 	onEnterTime,
 	onRetry,
+	inFlight,
+	savedSeconds,
+	countWrite,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	segments: SpeakerAwareSegment[];
@@ -715,7 +751,114 @@ function TableTopicsSpeakers({
 		seconds: number,
 	) => Promise<string | null>;
 	onRetry: (segment: SpeakerAwareSegment) => void;
+	inFlight: Record<string, number>;
+	savedSeconds: Record<string, number>;
+	countWrite: (key: string, delta: 1 | -1) => void;
 }) {
+	const { list, refresh } = speakers;
+	const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+	// Removed here and waiting for the refresh that drops them: their controls
+	// stay off, so a second tap cannot offer a second Undo (and add them twice).
+	const [removed, setRemoved] = useState<Record<string, true>>({});
+	const [confirming, setConfirming] = useState<{
+		speaker: Speaker;
+		seconds: number;
+	} | null>(null);
+
+	/** One remove or move: counted as a write on the speaker, its failure shown
+	 *  under the card, and the list refreshed either way. True on success. */
+	const write = async (
+		speakerId: string,
+		fallback: string,
+		send: () => Promise<unknown>,
+	): Promise<boolean> => {
+		const key = `tt:${speakerId}`;
+		setRowErrors((prev) => {
+			const { [speakerId]: _drop, ...rest } = prev;
+			return rest;
+		});
+		countWrite(key, 1);
+		try {
+			await send();
+			return true;
+		} catch (err) {
+			setRowErrors((prev) => ({
+				...prev,
+				[speakerId]: err instanceof Error ? err.message : fallback,
+			}));
+			return false;
+		} finally {
+			countWrite(key, -1);
+			refresh();
+		}
+	};
+
+	const move = (speakerId: string, toIndex: number) =>
+		write(speakerId, "Couldn't move that speaker.", () =>
+			moveTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id: speakerId, toIndex, actorMemberId },
+			}),
+		);
+
+	/** Put a removed speaker back: a new row, then one move to the old place. */
+	const restore = async (
+		name: string,
+		subject: { memberId: string } | { guestId: string },
+		toIndex: number,
+	) => {
+		const id = crypto.randomUUID();
+		try {
+			await addTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, actorMemberId, ...subject },
+			});
+		} catch (err) {
+			toast.error(`Couldn't restore ${name}`, {
+				description: err instanceof Error ? err.message : undefined,
+			});
+			refresh();
+			return;
+		}
+		try {
+			await moveTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, toIndex, actorMemberId },
+			});
+		} catch {
+			toast(`Restored ${name} at the end of the list`);
+		}
+		refresh();
+	};
+
+	const remove = async (speaker: Speaker, offerUndo: boolean) => {
+		const index = list.speakers.findIndex((sp) => sp.id === speaker.id);
+		// Offered only where the add would be accepted again: a member still
+		// linked, or a guest on this meeting's list.
+		const subject = speaker.memberId
+			? { memberId: speaker.memberId }
+			: speaker.guestId &&
+					list.candidates.guests.some((g) => g.id === speaker.guestId)
+				? { guestId: speaker.guestId }
+				: null;
+		const ok = await write(speaker.id, "Couldn't remove that speaker.", () =>
+			removeTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id: speaker.id, actorMemberId },
+			}),
+		);
+		if (!ok) return;
+		setRemoved((prev) => ({ ...prev, [speaker.id]: true }));
+		if (!offerUndo) return;
+		toast(`Removed ${speaker.name}`, {
+			duration: 6000,
+			...(subject
+				? {
+						action: {
+							label: "Undo",
+							onClick: () => void restore(speaker.name, subject, index),
+						},
+					}
+				: {}),
+		});
+	};
+
 	return (
 		<div className="space-y-2">
 			{speakers.error ? (
@@ -736,13 +879,21 @@ function TableTopicsSpeakers({
 					No speakers yet. Add each one as they stand up, then time them.
 				</p>
 			) : null}
-			<ul className="space-y-2">
+			<ul className="space-y-4">
 				{segments.map((segment) => {
-					const stored = speakers.list.speakers.find(
+					const index = list.speakers.findIndex(
 						(sp) => sp.id === segment.tableTopicsSpeakerId,
-					)?.timing;
+					);
+					const speaker = list.speakers[index];
+					const stored = speaker.timing;
+					const recordedSeconds =
+						savedSeconds[segment.key] ?? stored?.elapsedSeconds;
+					const gone = speaker.id in removed;
+					const busy = (inFlight[segment.key] ?? 0) > 0;
+					const running =
+						(states[segment.key] ?? IDLE_TIMER).phase === "running";
 					return (
-						<li key={segment.key}>
+						<li key={segment.key} className="space-y-2">
 							<SegmentClock
 								segment={segment}
 								state={states[segment.key] ?? IDLE_TIMER}
@@ -775,10 +926,94 @@ function TableTopicsSpeakers({
 									/>
 								</p>
 							) : null}
+							<div className="flex flex-wrap gap-2">
+								<Button
+									type="button"
+									variant="outline"
+									className="min-h-11"
+									aria-label={`Move up ${speaker.name}`}
+									disabled={gone || index === 0}
+									onClick={() => void move(speaker.id, index - 1)}
+								>
+									<ArrowUp className="size-4" aria-hidden />
+									Move up
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									className="min-h-11"
+									aria-label={`Move down ${speaker.name}`}
+									disabled={gone || index === list.speakers.length - 1}
+									onClick={() => void move(speaker.id, index + 1)}
+								>
+									<ArrowDown className="size-4" aria-hidden />
+									Move down
+								</Button>
+								<Button
+									type="button"
+									variant="ghost"
+									className="ml-auto min-h-11 text-destructive hover:text-destructive"
+									aria-label={`Remove ${speaker.name}`}
+									disabled={gone || running || busy}
+									onClick={() => {
+										if (recordedSeconds === undefined) {
+											void remove(speaker, true);
+										} else {
+											setConfirming({ speaker, seconds: recordedSeconds });
+										}
+									}}
+								>
+									Remove
+								</Button>
+							</div>
+							{rowErrors[speaker.id] ? (
+								<p className="text-destructive text-xs" role="alert">
+									{rowErrors[speaker.id]}
+								</p>
+							) : null}
 						</li>
 					);
 				})}
 			</ul>
+			<Dialog
+				open={confirming !== null}
+				onOpenChange={(open) => {
+					if (!open) setConfirming(null);
+				}}
+			>
+				{confirming ? (
+					<DialogContent>
+						<DialogHeader>
+							<DialogTitle>Remove {confirming.speaker.name}?</DialogTitle>
+							<DialogDescription>
+								Their recorded time of{" "}
+								{formatElapsedSeconds(confirming.seconds)} is deleted too.
+							</DialogDescription>
+						</DialogHeader>
+						<DialogFooter>
+							<Button
+								type="button"
+								variant="outline"
+								className="min-h-11"
+								onClick={() => setConfirming(null)}
+							>
+								Keep
+							</Button>
+							<Button
+								type="button"
+								variant="destructive"
+								className="min-h-11"
+								onClick={() => {
+									setConfirming(null);
+									void remove(confirming.speaker, false);
+								}}
+							>
+								Remove
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				) : null}
+			</Dialog>
 			<AddSpeakerControls
 				speakers={speakers}
 				meetingId={meetingId}

@@ -739,6 +739,18 @@ const WRITE_GATES: { fn: string; file: string; gate: string }[] = [
 		file: "src/server/timings-logic.ts",
 		gate: "assertClubNotArchived",
 	},
+	// #1899. The Timer's remove and move share the same admission, and re-ask
+	// under the meeting lock.
+	{
+		fn: "removeTableTopicsSpeakerAsTimerFn",
+		file: "src/server/timings-logic.ts",
+		gate: "assertClubNotArchived",
+	},
+	{
+		fn: "moveTableTopicsSpeakerAsTimerFn",
+		file: "src/server/timings-logic.ts",
+		gate: "assertClubNotArchived",
+	},
 	{
 		fn: "listTableTopicsSpeakersForTimerFn",
 		file: "src/server/timings-logic.ts",
@@ -1115,7 +1127,8 @@ describe("session-less writes carry the archive gate (#555)", () => {
 		// #984's `leaveFeedback` is the nineteenth, a genuinely new write.
 		// #982 deleted `joinBallot`, so 18. #1443's `submitGuestRsvp` is the 19th.
 		// #1712's `linkSavedSpeech` is the 20th, so 21. #1696's two Timer fns, 23.
-		expect(WRITE_GATES).toHaveLength(23);
+		// #1899's Timer remove and move, 25.
+		expect(WRITE_GATES).toHaveLength(25);
 	});
 
 	it("does not also waive a write it claims to gate", () => {

@@ -641,6 +641,16 @@ const WRITE_PROOF_EXCEPTIONS: Record<
 		reason:
 			"the Timer's Table Topics add (#1696): the same claimed-actor ladder as recordTiming, Phase 2 (#747 / #752)",
 	},
+	"timings.ts#removeTableTopicsSpeakerAsTimerFn": {
+		class: "console-asserted",
+		reason:
+			"the Timer's Table Topics remove (#1899): the same claimed-actor ladder as recordTiming, Phase 2 (#747 / #752)",
+	},
+	"timings.ts#moveTableTopicsSpeakerAsTimerFn": {
+		class: "console-asserted",
+		reason:
+			"the Timer's Table Topics move (#1899): the same claimed-actor ladder as recordTiming, Phase 2 (#747 / #752)",
+	},
 
 	// --- Public intake ------------------------------------------------------
 	// Carries no session and no asserted member id. Mints a row from a public
@@ -1290,7 +1300,7 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		).not.toContain(key);
 	});
 
-	it("holds exactly the 27 exceptions: 24 left after #762 and #752, plus #866 and #880, less #763's three, plus #1443's guest RSVP, plus #1690's meeting guest book, plus #1696's two Timer Table Topics fns", () => {
+	it("holds exactly the 31 exceptions: 24 left after #762 and #752, plus #866 and #880, less #763's three, plus #1443's guest RSVP, plus #1690's meeting guest book, plus #1696's two Timer Table Topics fns, plus #1861, #1862 and #1899's Timer remove and move", () => {
 		// The count is pinned, not just the shape. A twenty-fifth arriving
 		// silently is the thing to notice — either a new session-less write, or a
 		// child issue's row landing without its sibling being retired.
@@ -1337,6 +1347,8 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 		// #1861's sign-in request is one more `public-intake` row: 6 and 28.
 		//
 		// #1862's one-tap sign-in is one more `public-intake` row: 7 and 29.
+		//
+		// #1899's Timer remove and move are `console-asserted`: 19 and 31.
 		const byClass = (c: WriteProofClass) =>
 			Object.values(WRITE_PROOF_EXCEPTIONS).filter((v) => v.class === c).length;
 		expect({
@@ -1346,9 +1358,9 @@ describe("write-proof classification of every POST server fn (#761)", () => {
 			publicIntake: byClass("public-intake"),
 			fillBlank: byClass("fill-blank"),
 		}).toEqual({
-			total: 29,
+			total: 31,
 			pendingProof: 0,
-			consoleAsserted: 17,
+			consoleAsserted: 19,
 			publicIntake: 7,
 			fillBlank: 5,
 		});

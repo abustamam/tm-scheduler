@@ -259,7 +259,9 @@ size:
   `captureMeetingGuestVisit` (`src/server/guest-pipeline-logic.ts`, #1690) and
   `submitAccessRequestLogic` (`src/server/access-requests-logic.ts`, #866) and
   `addTableTopicsSpeakerAsTimer` (`src/server/timings-logic.ts`, #1696: a claimed Timer
-  identity can mint a name-only guest) and `requestPickedMemberSignIn`
+  identity can mint a name-only guest), `removeTableTopicsSpeakerAsTimer` and
+  `moveTableTopicsSpeakerAsTimer` (same file, #1899: a claimed Timer identity can delete a
+  speaker and their time, or reorder them) and `requestPickedMemberSignIn`
   (`src/server/picked-member-sign-in-logic.ts`, #1862: a session-less send of a sign-in
   email to the address the club holds for a picked member). Add the next public PII path here.
 
