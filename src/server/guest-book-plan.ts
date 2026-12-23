@@ -541,8 +541,13 @@ export async function plan(
 				(current.preferredName ||
 					(current.name === line.name ? null : current.name)),
 		};
+		// A lone first name must not replace a full one (the goes-by name is
+		// kept, the surname would be lost).
+		const words = (name: string) => name.trim().split(/\s+/).length;
+		const dropsFullName = words(line.name) === 1 && words(current.name) > 1;
 		const renameOffer =
 			!renamed.has(guest.id) &&
+			!dropsFullName &&
 			(target.name !== current.name ||
 				target.preferredName !== current.preferredName)
 				? target

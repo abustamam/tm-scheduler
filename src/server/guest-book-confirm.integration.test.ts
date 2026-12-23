@@ -1885,6 +1885,55 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 	});
 
 	it.each([
+		["a guest with a goes-by name", "Sasha", "Sasha"],
+		["a guest with none", undefined, "Alexander"],
+	])("offers no rename that drops the full name of %s", async (_, goesBy, lineName) => {
+		const g = await addGuest({
+			name: "Alexander Smith",
+			preferredName: goesBy,
+		});
+		const id = await preview([{ name: lineName }]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.renameOffer).toBeNull();
+		expect(view.lines[0]?.renameFrom).toBeNull();
+	});
+
+	it("renames nobody from a stored choice that would drop the full name", async () => {
+		const g = await addGuest({
+			name: "Alexander Smith",
+			preferredName: "Sasha",
+		});
+		const id = await preview([{ name: "Sasha", email: ALEX.email }]);
+		const pointed = await pointAt(id, g.id);
+		const chosen = await edit(id, {
+			kind: "rename",
+			id: pointed.entries[0]?.id as string,
+			guestId: g.id,
+		});
+		expect(chosen.entries[0]?.renameGuestId).toBe(g.id);
+		expect(chosen.lines[0]?.changes?.rename).toBeNull();
+
+		expect((await apply(id, chosen.planHash)).ok).toBe(true);
+		expect(await stored(g.id)).toMatchObject({
+			name: "Alexander Smith",
+			preferredName: "Sasha",
+			email: ALEX.email,
+		});
+		expect((await rows()).attendance).toHaveLength(1);
+	});
+
+	it.each([
+		["a full name on a one-word guest", "Sasha", "Alexander Quill"],
+		["one word on a one-word guest", "Sasha", "Sash"],
+		["a full name on a full-name guest", "Alexander Smith", "Alexander Quill"],
+	])("still offers a rename for %s", async (_, guestName, lineName) => {
+		const g = await addGuest({ name: guestName });
+		const id = await preview([{ name: lineName }]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.renameOffer?.name).toBe(lineName);
+	});
+
+	it.each([
 		["a different address", "typed@example.com", 1],
 		["the same address", "note@example.com", 0],
 	])("counts a guest-book address on a sibling row of the same Person, given %s", async (_, lineEmail, reported) => {
