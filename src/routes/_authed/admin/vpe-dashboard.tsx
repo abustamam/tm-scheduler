@@ -810,8 +810,15 @@ interface LevelNudgeContext {
  * holds the level nudge's draft links (#900), and an anchor inside an anchor
  * is invalid markup that swallows the click.
  *
- * The Speaking marker mirrors `BookedPill` / `BookedLine` exactly, for the same
- * width reasons: a pill from `sm` up, a wrapping line below it.
+ * Below `sm` the row is one column (#1905): the identity and detail, then the
+ * status and nudge links on their own line under the text. Beside them, at
+ * 375px, those links left the name two letters wide. From `sm` up they sit to
+ * the right.
+ *
+ * The Speaking marker mirrors `BookedPill` / `BookedLine` exactly: a pill from
+ * `sm` up, a wrapping line below it. A speaking row's right cell therefore has
+ * nothing to show on a phone, and is hidden there so the stacked grid does not
+ * keep a row gap for it.
  */
 function ProximityRow({
 	row,
@@ -828,8 +835,8 @@ function ProximityRow({
 	return (
 		<div
 			className={cn(
-				"grid items-center gap-3.5 border-b border-border px-5 py-3 last:border-b-0",
-				"grid-cols-[1fr_auto]",
+				"grid items-center gap-2 border-b border-border px-5 py-3 last:border-b-0",
+				"grid-cols-1 sm:grid-cols-[1fr_auto] sm:gap-3.5",
 			)}
 		>
 			<div className="min-w-0">
@@ -855,7 +862,13 @@ function ProximityRow({
 					</div>
 				) : null}
 			</div>
-			<div className="flex items-center gap-2 justify-self-end">
+			{/* Indented below `sm` to line up under the detail text. */}
+			<div
+				className={cn(
+					"flex items-center gap-2 pl-[50px] sm:justify-self-end sm:pl-0",
+					row.upcomingSpeakerAt && "max-sm:hidden",
+				)}
+			>
 				{row.upcomingSpeakerAt ? (
 					<span className="hidden shrink-0 rounded-full bg-highlight/15 px-2 py-0.5 text-xs font-bold whitespace-nowrap text-link sm:inline-block">
 						Speaking · {formatMeetingDate(row.upcomingSpeakerAt, timezone)}
@@ -864,9 +877,9 @@ function ProximityRow({
 					<span className="text-xs text-muted-foreground">Not scheduled</span>
 				)}
 				{/* OUTSIDE the member-page link above, so opening a draft never
-				    navigates to the profile (#900). Icon-only: the row's right
-				    cell is narrow at 375px, and the accessible names carry the
-				    words. GavelUp drafts; the VPE sends from their own app. */}
+				    navigates to the profile (#900). Icon-only to keep the row
+				    compact; the accessible names carry the words. GavelUp
+				    drafts; the VPE sends from their own app. */}
 				{showNudge ? (
 					<NudgeButtons
 						mode="level"
