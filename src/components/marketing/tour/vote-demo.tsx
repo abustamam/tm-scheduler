@@ -7,8 +7,9 @@ import { TEXT_BUTTON_CLASS } from "./tour-styles";
  * one vote and the ballot locks until "Vote again".
  *
  * As on the real ballot, the names carry no numbers: a voter never sees the
- * tally (`getVoteTally` is for the Vote Counter and club admins). It is drawn
- * below, apart from the ballot and labelled as the Vote Counter's.
+ * tally (`getVoteTally` is for the Vote Counter, the meeting's Toastmaster and
+ * club admins). It is drawn below, apart from the ballot and labelled as the
+ * Vote Counter's.
  *
  * Fictional speakers from the seed club (`src/db/seed.ts`, Harbor City
  * Speakers). The starting tallies are there so a single vote has something to

@@ -225,8 +225,8 @@ function Tour() {
 					<p>
 						The Timer gets a stopwatch on their phone with this meeting's own
 						green, yellow and red. When it's time for Best Speaker, everyone
-						votes from their seat. The tally is for the Vote Counter and club
-						admins, not the voters.
+						votes from their seat. The tally is for the Vote Counter, the
+						Toastmaster and club admins, not the voters.
 					</p>
 					<p>
 						Once the winners are confirmed, a signed-in presenter can reveal
