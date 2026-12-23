@@ -2006,8 +2006,16 @@ describe.skipIf(!hasTestDb)("the Timer removes and moves speakers", () => {
 		"another member",
 		"nobody",
 	] as const)("removing a speaker timed by %s deletes the time and logs whose it was", async (recorder) => {
-		// protects=the cascade removes the timing and the audit row keeps the deleted seconds and who recorded them (the Timer may delete another's), and the feed words them; fails_when=the time survives, is read after the delete, the recorder is dropped or read as the remover, or the sentence loses the time; no_claim=a time saved concurrently by a second device
+		// protects=the cascade removes the timing and the audit row keeps the deleted seconds and the NAME of who recorded them (the Timer may delete another's; a merge would orphan an id), and the feed words them; fails_when=the time survives, is read after the delete, the recorder is dropped or read as the remover, or the sentence loses the time; no_claim=a time saved concurrently by a second device
 		const recordedByMemberId = recorder === "nobody" ? null : tmodMemberId;
+		let recorderName: string | null = null;
+		if (recordedByMemberId) {
+			const [member] = await testDb
+				.select({ name: members.name })
+				.from(members)
+				.where(eq(members.id, recordedByMemberId));
+			recorderName = member.name;
+		}
 		await time(ids[1], 65);
 		await testDb
 			.update(meetingTimings)
@@ -2023,7 +2031,7 @@ describe.skipIf(!hasTestDb)("the Timer removes and moves speakers", () => {
 			tableTopicsSpeakerId: ids[1],
 			name: "Bo",
 			elapsedSeconds: 65,
-			timeRecordedByMemberId: recordedByMemberId,
+			timeRecordedByName: recorderName,
 		});
 		expect(await feed()).toEqual(["removed Bo from Table Topics (timed 1:05)"]);
 	});
@@ -2035,7 +2043,7 @@ describe.skipIf(!hasTestDb)("the Timer removes and moves speakers", () => {
 		const rows = await audit();
 		expect(rows).toHaveLength(1);
 		expect(rows[0].detail).not.toHaveProperty("elapsedSeconds");
-		expect(rows[0].detail).not.toHaveProperty("timeRecordedByMemberId");
+		expect(rows[0].detail).not.toHaveProperty("timeRecordedByName");
 		expect(await feed()).toEqual(["removed Ann from Table Topics"]);
 	});
 

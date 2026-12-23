@@ -29,7 +29,14 @@
 // measurement. See that module's header for why the obvious shape drifts.
 import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
 import {
 	type RecordOutcome,
@@ -299,9 +306,10 @@ export function MeetingTimer({
 	/** The time of a save that failed, which may be stored all the same (the
 	 *  response was lost) or may exist only on this card. */
 	const [unconfirmed, setUnconfirmed] = useState<Record<string, number>>({});
-	/** Numbers saves in the order they are SENT. */
-	const saveSeq = useRef(0);
-	const { lastListIssued } = speakers;
+	/** Saves in flight per segment, and the segments where two ran at once. */
+	const savingRef = useRef<Record<string, number>>({});
+	const overlappedRef = useRef(new Set<string>());
+	const { lastListIssued, refresh } = speakers;
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
@@ -373,7 +381,9 @@ export function MeetingTimer({
 				}));
 			}
 			countWrite(segment.key, 1);
-			const sendSeq = ++saveSeq.current;
+			const others = savingRef.current[segment.key] ?? 0;
+			savingRef.current[segment.key] = others + 1;
+			if (others > 0) overlappedRef.current.add(segment.key);
 			try {
 				const saved = await recordTiming({
 					data: {
@@ -390,18 +400,10 @@ export function MeetingTimer({
 				});
 				// Before the generation check: the row is stored either way (#1899).
 				const listAtSettle = lastListIssued();
-				setSavedTimes((prev) =>
-					(prev[segment.key]?.sendSeq ?? 0) > sendSeq
-						? prev
-						: {
-								...prev,
-								[segment.key]: {
-									seconds: saved.elapsedSeconds,
-									sendSeq,
-									listAtSettle,
-								},
-							},
-				);
+				setSavedTimes((prev) => ({
+					...prev,
+					[segment.key]: { seconds: saved.elapsedSeconds, listAtSettle },
+				}));
 				setUnconfirmed((prev) => {
 					const { [segment.key]: _drop, ...rest } = prev;
 					return rest;
@@ -447,11 +449,23 @@ export function MeetingTimer({
 					},
 				}));
 			} finally {
+				savingRef.current[segment.key] -= 1;
+				// Neither send nor response order is commit order, so after saves
+				// for one speaker overlapped, only a new list says which time is
+				// stored (#1899). Remove stays off until that list lands or fails.
+				if (
+					savingRef.current[segment.key] === 0 &&
+					overlappedRef.current.delete(segment.key) &&
+					segment.tableTopicsSpeakerId
+				) {
+					countWrite(segment.key, 1);
+					void refresh().settled.then(() => countWrite(segment.key, -1));
+				}
 				countWrite(segment.key, -1);
 			}
 			return { refusal: null, applied: true };
 		},
-		[recording, bumpGeneration, countWrite, lastListIssued],
+		[recording, bumpGeneration, countWrite, lastListIssued, refresh],
 	);
 
 	const dispatch = useCallback(
@@ -683,10 +697,10 @@ export function MeetingTimer({
 // Table Topics speakers (#1696)
 // ---------------------------------------------------------------------------
 
-/** A time this device stored: when its save was sent, and the number of the
- *  last list request issued before it settled. A list requested after that knows
- *  about the save, so its `timing` wins. */
-type SavedTime = { seconds: number; sendSeq: number; listAtSettle: number };
+/** A time this device stored, and the number of the last list request issued
+ *  before its save settled. A list requested after that knows about the save, so
+ *  its `timing` wins. */
+type SavedTime = { seconds: number; listAtSettle: number };
 
 type SpeakersList = Awaited<
 	ReturnType<typeof listTableTopicsSpeakersForTimerFn>
@@ -716,46 +730,45 @@ function useTableTopicsSpeakers(
 	const issued = useRef(0);
 	const applied = useRef(0);
 	const [appliedSeq, setAppliedSeq] = useState(0);
+	/** The last list applied, for a callback older than it (a toast's Undo). */
+	const latest = useRef(NO_SPEAKERS);
 	const lastListIssued = useCallback(() => issued.current, []);
-	/** Starts a refresh and returns its number. `onFailure` runs if that request
-	 *  fails, whether or not the failure is shown. */
-	const refresh = useCallback(
-		(onFailure?: () => void): number => {
-			const seq = ++issued.current;
-			if (!meetingId) return seq;
-			void (async () => {
-				try {
-					const next = await listTableTopicsSpeakersForTimerFn({
-						data: {
-							meetingId,
-							...(actorMemberId ? { actorMemberId } : {}),
-						},
-					});
-					if (seq <= applied.current) return;
-					applied.current = seq;
-					setList(next);
-					setAppliedSeq(seq);
-					// Only the newest request may clear an error: an older success
-					// arriving after a newer failure does not have what that one asked.
-					if (seq === issued.current) setError(null);
-				} catch (err) {
-					onFailure?.();
-					// Only the NEWEST request's failure shows: an older one failing
-					// after a newer one was issued or applied says nothing current.
-					if (seq !== issued.current || seq <= applied.current) return;
-					setError(
-						err instanceof Error ? err.message : "Couldn't load the speakers.",
-					);
-				}
-			})();
-			return seq;
-		},
-		[meetingId, actorMemberId],
-	);
+	/** Starts a refresh. `seq` is its number; `settled` resolves once it has
+	 *  been applied, superseded or has failed. */
+	const refresh = useCallback(() => {
+		const seq = ++issued.current;
+		const load = async () => {
+			if (!meetingId) return;
+			try {
+				const next = await listTableTopicsSpeakersForTimerFn({
+					data: {
+						meetingId,
+						...(actorMemberId ? { actorMemberId } : {}),
+					},
+				});
+				if (seq <= applied.current) return;
+				applied.current = seq;
+				latest.current = next;
+				setList(next);
+				setAppliedSeq(seq);
+				// Only the newest request may clear an error: an older success
+				// arriving after a newer failure does not have what that one asked.
+				if (seq === issued.current) setError(null);
+			} catch (err) {
+				// Only the NEWEST request's failure shows: an older one failing
+				// after a newer one was issued or applied says nothing current.
+				if (seq !== issued.current || seq <= applied.current) return;
+				setError(
+					err instanceof Error ? err.message : "Couldn't load the speakers.",
+				);
+			}
+		};
+		return { seq, settled: load() };
+	}, [meetingId, actorMemberId]);
 	useEffect(() => {
 		refresh();
 	}, [refresh]);
-	return { list, error, refresh, appliedSeq, lastListIssued };
+	return { list, latest, error, refresh, appliedSeq, lastListIssued };
 }
 
 function TableTopicsSpeakers({
@@ -807,21 +820,41 @@ function TableTopicsSpeakers({
 		else leavingRef.current.delete(speakerId);
 		setLeaving(new Set(leavingRef.current));
 	};
-	// A move sends an absolute index read off the rendered list, so no second
-	// move until a list requested after the last one is showing (or has failed).
-	const [movesInFlight, setMovesInFlight] = useState(0);
+	useEffect(() => {
+		// An id the list no longer has is done leaving: a row later re-created
+		// with it (a chip replaying its add) is live.
+		const listed = new Set(speakers.list.speakers.map((sp) => sp.id));
+		let changed = false;
+		for (const id of leavingRef.current) {
+			if (!listed.has(id)) changed = leavingRef.current.delete(id);
+		}
+		if (changed) setLeaving(new Set(leavingRef.current));
+	}, [speakers.list]);
+	// A move sends an absolute index read off the rendered list. So after any
+	// write here that changes who is listed or in what order, no move until a
+	// list requested AFTER that write settled has been applied. A failed refresh
+	// leaves Move off; Reload issues a newer one.
+	const [writesInFlight, setWritesInFlight] = useState(0);
 	const [awaitedSeq, setAwaitedSeq] = useState(0);
-	const movesLocked = movesInFlight > 0 || appliedSeq < awaitedSeq;
-	const refreshAndHoldMoves = () => {
-		const seq: number = refresh(() =>
-			setAwaitedSeq((held) => (held === seq ? 0 : held)),
-		);
-		setAwaitedSeq((held) => Math.max(held, seq));
+	const movesLocked = writesInFlight > 0 || appliedSeq < awaitedSeq;
+	const beginListWrite = () => setWritesInFlight((n) => n + 1);
+	/** Returns the number of the refresh that will show the write. */
+	const endListWrite = () => {
+		const { seq } = refresh();
+		setAwaitedSeq(seq);
+		setWritesInFlight((n) => n - 1);
 		return seq;
 	};
 	// Chip key of each person an Undo is putting back: null while it runs, then
 	// the number of the refresh that will show them.
 	const [restoring, setRestoring] = useState<Record<string, number | null>>({});
+	// Chip keys put back (by their chip or by Undo) since their last removal, so
+	// an older toast's Undo does not add them twice.
+	const putBackRef = useRef(new Set<string>());
+	// The Move button that had focus when tapped: disabling it drops focus.
+	const refocusRef = useRef<{ id: string; direction: "up" | "down" } | null>(
+		null,
+	);
 	const [confirming, setConfirming] = useState<{
 		speaker: Speaker;
 		key: string;
@@ -833,6 +866,24 @@ function TableTopicsSpeakers({
 	const listRef = useRef<HTMLDivElement>(null);
 	const returnFocusRef = useRef<HTMLElement | null>(null);
 
+	useEffect(() => {
+		const wanted = refocusRef.current;
+		if (movesLocked || !wanted) return;
+		refocusRef.current = null;
+		// Only if focus was lost: never taken from something focused since.
+		const active = document.activeElement;
+		if (active && active !== document.body && !active.matches(":disabled")) {
+			return;
+		}
+		const find = (direction: "up" | "down") =>
+			listRef.current?.querySelector<HTMLButtonElement>(
+				`[data-move="${wanted.id}:${direction}"]:not(:disabled)`,
+			);
+		(
+			find(wanted.direction) ?? find(wanted.direction === "up" ? "down" : "up")
+		)?.focus();
+	}, [movesLocked]);
+
 	/** One remove or move: counted as a write on the speaker, its failure shown
 	 *  under the card, and the list re-read either way. True on success. */
 	const write = async (
@@ -840,13 +891,13 @@ function TableTopicsSpeakers({
 		speakerId: string,
 		fallback: string,
 		send: () => Promise<unknown>,
-		reread: () => unknown = refresh,
 	): Promise<boolean> => {
 		setRowErrors((prev) => {
 			const { [speakerId]: _drop, ...rest } = prev;
 			return rest;
 		});
 		countWrite(key, 1);
+		beginListWrite();
 		try {
 			await send();
 			return true;
@@ -858,24 +909,16 @@ function TableTopicsSpeakers({
 			return false;
 		} finally {
 			countWrite(key, -1);
-			reread();
+			endListWrite();
 		}
 	};
 
-	const move = async (key: string, speakerId: string, toIndex: number) => {
-		setMovesInFlight((n) => n + 1);
-		await write(
-			key,
-			speakerId,
-			"Couldn't move that speaker.",
-			() =>
-				moveTableTopicsSpeakerAsTimerFn({
-					data: { meetingId, id: speakerId, toIndex, actorMemberId },
-				}),
-			refreshAndHoldMoves,
+	const move = (key: string, speakerId: string, toIndex: number) =>
+		write(key, speakerId, "Couldn't move that speaker.", () =>
+			moveTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id: speakerId, toIndex, actorMemberId },
+			}),
 		);
-		setMovesInFlight((n) => n - 1);
-	};
 
 	/** Put a removed speaker back: a new row, then one move to the old place. */
 	const restore = async (
@@ -884,45 +927,59 @@ function TableTopicsSpeakers({
 		subject: { memberId: string } | { guestId: string },
 		toIndex: number,
 	) => {
-		const chipKey =
-			"memberId" in subject
-				? `member:${subject.memberId}`
-				: `guest:${subject.guestId}`;
+		const chipKey = chipKeyOf(subject);
+		putBackRef.current.add(chipKey);
 		setRestoring((prev) => ({ ...prev, [chipKey]: null }));
-		setMovesInFlight((n) => n + 1);
+		// Counted on the new row, which another refresh may reveal early.
+		countWrite(`tt:${id}`, 1);
+		beginListWrite();
+		let added = false;
 		try {
-			try {
-				await addTableTopicsSpeakerAsTimerFn({
-					data: { meetingId, id, actorMemberId, ...subject },
-				});
-			} catch (err) {
+			await addTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, actorMemberId, ...subject },
+			});
+			added = true;
+			await moveTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, toIndex, actorMemberId },
+			});
+		} catch (err) {
+			if (added) toast(`Restored ${name} at the end of the list`);
+			else {
 				toast.error(`Couldn't restore ${name}`, {
 					description: err instanceof Error ? err.message : undefined,
 				});
-				setRestoring((prev) => {
-					const { [chipKey]: _drop, ...rest } = prev;
-					return rest;
-				});
-				refresh();
-				return;
 			}
-			try {
-				await moveTableTopicsSpeakerAsTimerFn({
-					data: { meetingId, id, toIndex, actorMemberId },
-				});
-			} catch {
-				toast(`Restored ${name} at the end of the list`);
-			}
-			const seq = refreshAndHoldMoves();
-			setRestoring((prev) => ({ ...prev, [chipKey]: seq }));
-		} finally {
-			setMovesInFlight((n) => n - 1);
+		}
+		countWrite(`tt:${id}`, -1);
+		const seq = endListWrite();
+		if (added) setRestoring((prev) => ({ ...prev, [chipKey]: seq }));
+		else {
+			putBackRef.current.delete(chipKey);
+			setRestoring((prev) => {
+				const { [chipKey]: _drop, ...rest } = prev;
+				return rest;
+			});
 		}
 	};
 
+	/** Already put back, or being: an add chip since the removal, or a row in
+	 *  the latest list. Read at Undo time, never from the toast's own render. */
+	const isBack = (subject: { memberId: string } | { guestId: string }) =>
+		putBackRef.current.has(chipKeyOf(subject)) ||
+		speakers.latest.current.speakers.some(
+			(sp) =>
+				!leavingRef.current.has(sp.id) &&
+				("memberId" in subject
+					? sp.memberId === subject.memberId
+					: sp.guestId === subject.guestId),
+		);
+
 	const remove = async (speaker: Speaker, key: string, offerUndo: boolean) => {
 		if (leavingRef.current.has(speaker.id)) return;
-		const index = list.speakers.findIndex((sp) => sp.id === speaker.id);
+		// Without the rows already leaving, which the server no longer counts.
+		const index = list.speakers
+			.filter((sp) => !leavingRef.current.has(sp.id))
+			.findIndex((sp) => sp.id === speaker.id);
 		// Offered only where the add would be accepted again: a member still
 		// linked, or a guest on this meeting's list.
 		const subject = speaker.memberId
@@ -932,6 +989,8 @@ function TableTopicsSpeakers({
 				? { guestId: speaker.guestId }
 				: null;
 		setIsLeaving(speaker.id, true);
+		refocusRef.current = null;
+		if (subject) putBackRef.current.delete(chipKeyOf(subject));
 		const ok = await write(
 			key,
 			speaker.id,
@@ -956,7 +1015,7 @@ function TableTopicsSpeakers({
 						action: {
 							label: "Undo",
 							onClick: () => {
-								if (undone) return;
+								if (undone || isBack(subject)) return;
 								undone = true;
 								void restore(restoreId, speaker.name, subject, index);
 							},
@@ -1063,8 +1122,15 @@ function TableTopicsSpeakers({
 									variant="outline"
 									className="min-h-11"
 									aria-label={`Move up ${speaker.name}`}
+									data-move={`${speaker.id}:up`}
 									disabled={gone || movesLocked || index === 0}
-									onClick={() => void move(segment.key, speaker.id, index - 1)}
+									onClick={(e) => {
+										refocusRef.current =
+											document.activeElement === e.currentTarget
+												? { id: speaker.id, direction: "up" }
+												: null;
+										void move(segment.key, speaker.id, index - 1);
+									}}
 								>
 									<ArrowUp className="size-4" aria-hidden />
 									Move up
@@ -1074,10 +1140,17 @@ function TableTopicsSpeakers({
 									variant="outline"
 									className="min-h-11"
 									aria-label={`Move down ${speaker.name}`}
+									data-move={`${speaker.id}:down`}
 									disabled={
 										gone || movesLocked || index === list.speakers.length - 1
 									}
-									onClick={() => void move(segment.key, speaker.id, index + 1)}
+									onClick={(e) => {
+										refocusRef.current =
+											document.activeElement === e.currentTarget
+												? { id: speaker.id, direction: "down" }
+												: null;
+										void move(segment.key, speaker.id, index + 1);
+									}}
 								>
 									<ArrowDown className="size-4" aria-hidden />
 									Move down
@@ -1172,10 +1245,17 @@ function TableTopicsSpeakers({
 				meetingId={meetingId}
 				actorMemberId={actorMemberId}
 				restoring={restoring}
+				putBackRef={putBackRef}
 			/>
 		</div>
 	);
 }
+
+/** The add chip's key for a member or a guest. */
+const chipKeyOf = (subject: { memberId: string } | { guestId: string }) =>
+	"memberId" in subject
+		? `member:${subject.memberId}`
+		: `guest:${subject.guestId}`;
 
 /** More chips than this and the "Find someone" box appears (#1898). Judged on
  *  the unfiltered count, never on what a query leaves visible. */
@@ -1199,10 +1279,13 @@ function AddSpeakerControls({
 	meetingId,
 	actorMemberId,
 	restoring,
+	putBackRef,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	meetingId: string;
 	actorMemberId: string;
+	/** Marked while a chip's add runs and after it succeeds. */
+	putBackRef: RefObject<Set<string>>;
 	/** People an Undo is putting back (#1899): no chip, so it cannot add them a
 	 *  second time. Same shape as `hidden`, with null while the add runs. */
 	restoring: Record<string, number | null>;
@@ -1275,6 +1358,7 @@ function AddSpeakerControls({
 			id = crypto.randomUUID();
 			chipIds.current.set(chip.key, id);
 		}
+		putBackRef.current.add(chip.key);
 		setPending((p) => ({ ...p, [chip.key]: true }));
 		setFailed((f) => {
 			const { [chip.key]: _drop, ...rest } = f;
@@ -1293,9 +1377,10 @@ function AddSpeakerControls({
 			});
 			chipIds.current.delete(chip.key);
 			setQuery("");
-			const seq = refresh();
+			const { seq } = refresh();
 			setHidden((h) => ({ ...h, [chip.key]: seq }));
 		} catch (err) {
+			putBackRef.current.delete(chip.key);
 			setFailed((f) => ({
 				...f,
 				[chip.key]: err instanceof Error ? err.message : ADD_SPEAKER_FAILED,

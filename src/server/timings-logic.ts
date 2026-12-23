@@ -742,9 +742,11 @@ async function findTimerSpeaker(
  * A session-less write that DELETES rows (the speaker, and by cascade their
  * recorded time), so it is on the `CLAUDE.md` "Which review" list. What bounds
  * it: the Timer/TMOD/officer ladder, this meeting's own speakers only, and an
- * audit row carrying the deleted time and who had recorded it
- * (`timeRecordedByMemberId`): a claimed Timer may delete a time someone else
- * recorded, so the log says whose it was.
+ * audit row carrying the deleted time and the name of who had recorded it
+ * (`timeRecordedByName`, null for nobody): a claimed Timer may delete a time
+ * someone else recorded, so the log says whose it was. The NAME, because a
+ * membership merge re-points only `memberId` / `fromMemberId` in details and
+ * deletes the absorbed member, which would orphan any other id.
  *
  * A speaker that is already gone is a success that writes nothing: a replay of
  * this remove and an earlier remove from the minutes leave the same state.
@@ -777,9 +779,10 @@ export async function removeTableTopicsSpeakerAsTimer(input: {
 		const [timing] = await tx
 			.select({
 				elapsedSeconds: meetingTimings.elapsedSeconds,
-				recordedByMemberId: meetingTimings.recordedByMemberId,
+				recordedByName: members.name,
 			})
 			.from(meetingTimings)
+			.leftJoin(members, eq(members.id, meetingTimings.recordedByMemberId))
 			.where(eq(meetingTimings.tableTopicsSpeakerId, input.id))
 			.limit(1);
 		const elapsedSeconds = timing?.elapsedSeconds ?? null;
@@ -799,7 +802,7 @@ export async function removeTableTopicsSpeakerAsTimer(input: {
 					? {}
 					: {
 							elapsedSeconds,
-							timeRecordedByMemberId: timing?.recordedByMemberId ?? null,
+							timeRecordedByName: timing?.recordedByName ?? null,
 							// What the feed words (`activity-format.ts`).
 							change: formatElapsedSeconds(elapsedSeconds),
 						}),
