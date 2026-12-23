@@ -851,6 +851,9 @@ function TableTopicsSpeakers({
 	// Chip keys put back (by their chip or by Undo) since their last removal, so
 	// an older toast's Undo does not add them twice.
 	const putBackRef = useRef(new Set<string>());
+	// Chip key -> the row id of an add not yet seen to land, shared by the chip
+	// and Undo: the server dedupes on it, so the two cannot add a person twice.
+	const addIds = useRef(new Map<string, string>());
 	// The Move button that had focus when tapped: disabling it drops focus.
 	const refocusRef = useRef<{ id: string; direction: "up" | "down" } | null>(
 		null,
@@ -920,14 +923,20 @@ function TableTopicsSpeakers({
 			}),
 		);
 
-	/** Put a removed speaker back: a new row, then one move to the old place. */
+	/** Put a removed speaker back: a new row, then one move to the old place,
+	 *  which is after the nearest of `before` still listed. */
 	const restore = async (
-		id: string,
 		name: string,
 		subject: { memberId: string } | { guestId: string },
-		toIndex: number,
+		before: string[],
 	) => {
 		const chipKey = chipKeyOf(subject);
+		const id = addIdFor(addIds.current, chipKey);
+		const keys = speakers.latest.current.speakers
+			.filter((sp) => !leavingRef.current.has(sp.id))
+			.map(speakerKey);
+		const previous = [...before].reverse().find((k) => keys.includes(k));
+		const toIndex = previous ? keys.indexOf(previous) + 1 : 0;
 		putBackRef.current.add(chipKey);
 		setRestoring((prev) => ({ ...prev, [chipKey]: null }));
 		// Counted on the new row, which another refresh may reveal early.
@@ -939,6 +948,7 @@ function TableTopicsSpeakers({
 				data: { meetingId, id, actorMemberId, ...subject },
 			});
 			added = true;
+			addIds.current.delete(chipKey);
 			await moveTableTopicsSpeakerAsTimerFn({
 				data: { meetingId, id, toIndex, actorMemberId },
 			});
@@ -976,10 +986,13 @@ function TableTopicsSpeakers({
 
 	const remove = async (speaker: Speaker, key: string, offerUndo: boolean) => {
 		if (leavingRef.current.has(speaker.id)) return;
-		// Without the rows already leaving, which the server no longer counts.
-		const index = list.speakers
-			.filter((sp) => !leavingRef.current.has(sp.id))
-			.findIndex((sp) => sp.id === speaker.id);
+		// Who was above, leaving rows included: their removal may yet fail.
+		const before = list.speakers
+			.slice(
+				0,
+				list.speakers.findIndex((sp) => sp.id === speaker.id),
+			)
+			.map(speakerKey);
 		// Offered only where the add would be accepted again: a member still
 		// linked, or a guest on this meeting's list.
 		const subject = speaker.memberId
@@ -1005,8 +1018,7 @@ function TableTopicsSpeakers({
 			return;
 		}
 		if (!offerUndo) return;
-		// One Undo per toast: one new row id, and only the first tap sends it.
-		const restoreId = crypto.randomUUID();
+		// One Undo per toast: only the first tap sends it.
 		let undone = false;
 		toast(`Removed ${speaker.name}`, {
 			duration: 6000,
@@ -1017,7 +1029,7 @@ function TableTopicsSpeakers({
 							onClick: () => {
 								if (undone || isBack(subject)) return;
 								undone = true;
-								void restore(restoreId, speaker.name, subject, index);
+								void restore(speaker.name, subject, before);
 							},
 						},
 					}
@@ -1246,6 +1258,7 @@ function TableTopicsSpeakers({
 				actorMemberId={actorMemberId}
 				restoring={restoring}
 				putBackRef={putBackRef}
+				addIds={addIds}
 			/>
 		</div>
 	);
@@ -1256,6 +1269,20 @@ const chipKeyOf = (subject: { memberId: string } | { guestId: string }) =>
 	"memberId" in subject
 		? `member:${subject.memberId}`
 		: `guest:${subject.guestId}`;
+
+/** A listed speaker's chip key; the row id when nobody is linked. */
+const speakerKey = (sp: Speaker) =>
+	sp.memberId
+		? chipKeyOf({ memberId: sp.memberId })
+		: sp.guestId
+			? chipKeyOf({ guestId: sp.guestId })
+			: sp.id;
+
+function addIdFor(ids: Map<string, string>, chipKey: string) {
+	const id = ids.get(chipKey) ?? crypto.randomUUID();
+	ids.set(chipKey, id);
+	return id;
+}
 
 /** More chips than this and the "Find someone" box appears (#1898). Judged on
  *  the unfiltered count, never on what a query leaves visible. */
@@ -1272,20 +1299,24 @@ type Chip = {
 };
 
 /** One-tap chips for everyone already known, and an always-on new-guest field
- *  (#1898). Every add mints its ids once and keeps them across a failure, so a
- *  replay of a lost acknowledgement adds nothing twice. */
+ *  (#1898). Every add mints its ids once and keeps them across a failure, until
+ *  the person is listed, so a replay of a lost acknowledgement adds nothing
+ *  twice. */
 function AddSpeakerControls({
 	speakers,
 	meetingId,
 	actorMemberId,
 	restoring,
 	putBackRef,
+	addIds,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	meetingId: string;
 	actorMemberId: string;
 	/** Marked while a chip's add runs and after it succeeds. */
 	putBackRef: RefObject<Set<string>>;
+	/** Chip key -> row id, shared with Undo. */
+	addIds: RefObject<Map<string, string>>;
 	/** People an Undo is putting back (#1899): no chip, so it cannot add them a
 	 *  second time. Same shape as `hidden`, with null while the add runs. */
 	restoring: Record<string, number | null>;
@@ -1300,7 +1331,17 @@ function AddSpeakerControls({
 	// Hidden until a refresh with that number (or a later one) is applied; from
 	// then on the server's `speakers` alone decide.
 	const [hidden, setHidden] = useState<Record<string, number>>({});
-	const chipIds = useRef(new Map<string, string>());
+	// A listed person's add has landed: a later one, after a removal, is a new
+	// row with a new id and no old error.
+	useEffect(() => {
+		const listed = list.speakers.map(speakerKey);
+		for (const key of listed) addIds.current.delete(key);
+		setFailed((f) =>
+			Object.fromEntries(
+				Object.entries(f).filter(([key]) => !listed.includes(key)),
+			),
+		);
+	}, [list.speakers, addIds]);
 
 	const inList = new Set<string>();
 	for (const sp of list.speakers) {
@@ -1353,11 +1394,7 @@ function AddSpeakerControls({
 		: chips;
 
 	const tap = async (chip: Chip) => {
-		let id = chipIds.current.get(chip.key);
-		if (!id) {
-			id = crypto.randomUUID();
-			chipIds.current.set(chip.key, id);
-		}
+		const id = addIdFor(addIds.current, chip.key);
 		putBackRef.current.add(chip.key);
 		setPending((p) => ({ ...p, [chip.key]: true }));
 		setFailed((f) => {
@@ -1375,7 +1412,7 @@ function AddSpeakerControls({
 						: { guestId: chip.id }),
 				},
 			});
-			chipIds.current.delete(chip.key);
+			addIds.current.delete(chip.key);
 			setQuery("");
 			const { seq } = refresh();
 			setHidden((h) => ({ ...h, [chip.key]: seq }));

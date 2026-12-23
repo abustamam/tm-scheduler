@@ -3041,7 +3041,7 @@ describe("removing and reordering Table Topics speakers (#1899)", () => {
 	});
 
 	it("leaves a row re-created with a removed id live", async () => {
-		// protects=a chip add that replays a removed row's id gives a usable card; fails_when=the card stays disabled because the id is still marked as leaving; no_claim=the server accepting the replayed id
+		// protects=a removed row's id coming back (another device replaying its add) gives a usable card; fails_when=the card stays disabled because the id is still marked as leaving; no_claim=the server accepting the replayed id
 		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
 			new Error("No signal."),
 		);
@@ -3057,10 +3057,137 @@ describe("removing and reordering Table Topics speakers (#1899)", () => {
 		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(without);
 		await pressRemove("Ann");
 		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(withAnn);
-		await tap(screen.getByRole("button", { name: "Retry Ann" }));
+		await tap(button("Move down Bo"));
 		await act(async () => {});
-		expect(sent(addTableTopicsSpeakerAsTimerFn)[1].id).toBe(id);
 		expect(off("Remove Ann")).toBe(false);
+	});
+
+	it("sends the chip's id again on Undo after the chip add lost its response", async () => {
+		// protects=a chip add that committed unheard and then Undo make one row; fails_when=Undo mints its own id; no_claim=the server's dedupe (integration tests)
+		await removedAnn();
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
+			new Error("No signal."),
+		);
+		await tap(annChip());
+		await act(async () => {});
+		await pressUndo();
+		const [first, second] = sent(addTableTopicsSpeakerAsTimerFn);
+		expect(second.id).toBe(first.id);
+	});
+
+	it("gives a speaker re-added after removal a new id, with no old receipt or error", async () => {
+		// protects=once the list has shown a person, a later add is a new row; fails_when=the lost add's id is reused, so the card shows the removed row's Recorded time, or the chip still says Retry; no_claim=the server's cascade
+		vi.mocked(recordTiming).mockResolvedValue(
+			saved({
+				slotId: null,
+				tableTopicsSpeakerId: "x",
+				elapsedSeconds: 61,
+				windowMinSeconds: 60,
+				windowMaxSeconds: 120,
+			}),
+		);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
+			new Error("No signal."),
+		);
+		await mountWith([sp("Bo"), sp("Cy")], [], [ANN]);
+		await tap(annChip());
+		await act(async () => {});
+		const id = sent(addTableTopicsSpeakerAsTimerFn)[0].id as string;
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Ann", { id }), sp("Bo"), sp("Cy")], [ANN]),
+		);
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		const card = () =>
+			screen.getByRole("button", { name: "Remove Ann" }).closest("li");
+		await tap(
+			within(card() as HTMLElement).getByRole("button", { name: "Start" }),
+		);
+		await advance(61_000);
+		await tap(
+			within(card() as HTMLElement).getByRole("button", { name: "Stop" }),
+		);
+		await act(async () => {});
+		expect(card()?.textContent).toContain("Recorded");
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo"), sp("Cy")], [ANN]),
+		);
+		await pressRemove("Ann");
+		await answer("Remove");
+		expect(screen.queryByRole("button", { name: "Retry Ann" })).toBeNull();
+		expect(screen.queryByText("No signal.")).toBeNull();
+		// The add's own refresh lists the new row.
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockImplementationOnce(
+			(async (arg: { data: { id: string } }) => {
+				vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+					listOf([sp("Bo"), sp("Cy"), sp("Ann", { id: arg.data.id })], [ANN]),
+				);
+				return { id: arg.data.id };
+			}) as never,
+		);
+		await tap(annChip());
+		await act(async () => {});
+		expect(sent(addTableTopicsSpeakerAsTimerFn)[1].id).not.toBe(id);
+		expect(card()?.textContent).not.toContain("Recorded");
+	});
+
+	it.each([
+		"a chip tap",
+		"Undo",
+	])("uses a new id once %s has succeeded, even if no list showed the row", async (how) => {
+		// protects=a landed add's id is not reused after the row is removed elsewhere; fails_when=a success keeps the id; no_claim=the server's handling of a replayed id
+		await removedAnn();
+		if (how === "Undo") await pressUndo();
+		else {
+			await tap(annChip());
+			await act(async () => {});
+		}
+		await tap(annChip());
+		const [first, second] = sent(addTableTopicsSpeakerAsTimerFn);
+		expect(second.id).not.toBe(first.id);
+	});
+
+	it("puts a speaker back below a row whose pending removal then failed", async () => {
+		// protects=Undo's place is read at Undo time; fails_when=a row leaving at capture is left out, so B returns above A; no_claim=the server's order
+		const gate = deferred<{ ok: true }>();
+		vi.mocked(removeTableTopicsSpeakerAsTimerFn).mockReturnValueOnce(
+			gate.promise,
+		);
+		await mountWith([sp("A"), sp("B"), sp("C")]);
+		await tap(button("Remove A"));
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("A"), sp("C")]),
+		);
+		await pressRemove("B");
+		await act(async () => gate.reject(new Error("No signal.")));
+		await act(async () => {});
+		await pressUndo();
+		expect(sent(moveTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ toIndex: 1 },
+		]);
+	});
+
+	it("restores two speakers in their old order, the first removed first", async () => {
+		// protects=Undo A then Undo B gives A, B, C; fails_when=B's place is an index fixed at removal, so B lands above A; no_claim=removals with a re-read between them
+		await mountWith([sp("A"), sp("B"), sp("C")]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(
+			new Promise(() => {}),
+		);
+		await pressRemove("A");
+		const undoA = undoAction();
+		await pressRemove("B");
+		const undoB = undoAction();
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("A", { id: "speaker-A2" }), sp("C")]),
+		);
+		await act(async () => undoA?.onClick());
+		await act(async () => {});
+		await act(async () => undoB?.onClick());
+		await act(async () => {});
+		expect(sent(moveTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ toIndex: 0 },
+			{ toIndex: 1 },
+		]);
 	});
 
 	it("keeps Remove off on a restored row until the whole Undo settles", async () => {
