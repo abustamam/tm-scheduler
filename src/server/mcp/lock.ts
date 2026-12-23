@@ -22,10 +22,10 @@
  * apply paths deriving their own would both appear to take "the club lock" and
  * would not exclude each other at all.
  *
- * NOT taken by `submitGuestBook`: a public guest-book signature can still land
- * inside an apply transaction. The transaction-scoped re-plan narrows that to
- * the transaction itself, which is the right trade for a public path that must
- * never block on an officer's batch (design open question 3).
+ * NOT taken by `submitGuestBook`, so this lock alone does not stop a public
+ * guest-book signature landing inside an apply transaction. The guest book's own
+ * apply also takes `lockClubForWrite` (`club-write-lock.ts`), which the public
+ * path takes too, so the two are serialised there.
  */
 import { sql } from "drizzle-orm";
 import type { db } from "#/db";

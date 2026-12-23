@@ -68,6 +68,10 @@ import { applyPendingPlanLocked } from "#/server/mcp-pending-apply";
 /** The tool this apply claims rows for. Matched in the `FOR UPDATE`'s WHERE. */
 const GUEST_BOOK_TOOL = RECORD_GUEST_BOOK_TOOL;
 
+/** What the officer reads when the page they approved no longer holds. */
+const PAGE_STALE_MESSAGE =
+	"The club changed since this page was loaded. Check the refreshed plan and apply again.";
+
 export interface ApplyGuestBookPlanInput {
 	pendingId: string;
 	club: { clubId: string; timezone: string };
@@ -233,10 +237,7 @@ export async function applyGuestBookPlan(
 				plan: fresh,
 			});
 			if (freshHash !== input.planHash) {
-				throw new McpError(
-					"PLAN_STALE",
-					"The club changed since this page was loaded. Check the refreshed plan and apply again.",
-				);
+				throw new McpError("PLAN_STALE", PAGE_STALE_MESSAGE);
 			}
 			if (blocking.length > 0) {
 				throw new McpError(
@@ -293,10 +294,7 @@ export async function applyGuestBookPlan(
 						value,
 					);
 					if (!filled) {
-						throw new McpError(
-							"PLAN_STALE",
-							"The club changed since this page was loaded. Check the refreshed plan and apply again.",
-						);
+						throw new McpError("PLAN_STALE", PAGE_STALE_MESSAGE);
 					}
 				}
 				if (e.changes.rename) {

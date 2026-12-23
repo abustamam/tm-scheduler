@@ -438,6 +438,23 @@ describe.skipIf(!hasTestDb)("record_attendance (#1573)", () => {
 		expect(p.plan.guests[0]?.verdict).toBe("ambiguous");
 	});
 
+	it("a newGuest matching a guest's goes-by name is ambiguous", async () => {
+		const s = await club();
+		const token = await tokenFor(s.adminUserId);
+		await createGuestRecord(testDb, {
+			clubId: s.clubId,
+			name: "Zebedee Quill",
+			preferredName: "Sasha",
+			email: null,
+			phone: null,
+		});
+		const p = await preview(token, {
+			meetingId: s.meetingId,
+			guests: [{ newGuest: { name: "Sasha" } }],
+		});
+		expect(p.plan.guests[0]?.verdict).toBe("ambiguous");
+	});
+
 	it("two newGuest lines sharing an email or phone are one person: DUPLICATE_PERSON", async () => {
 		const s = await club();
 		const token = await tokenFor(s.adminUserId);

@@ -49,6 +49,7 @@ const LINES: ConfirmLine[] = [
 		changes: null,
 		notSaved: [],
 		renameOffer: null,
+		renameFrom: null,
 	},
 	{
 		entryId: "e2",
@@ -60,6 +61,7 @@ const LINES: ConfirmLine[] = [
 		changes: null,
 		notSaved: [],
 		renameOffer: null,
+		renameFrom: null,
 	},
 ];
 
@@ -270,6 +272,7 @@ describe("a line for a guest already on file (#1895)", () => {
 			},
 		],
 		renameOffer: { name: "Vera Real", preferredName: "Sasha" },
+		renameFrom: { name: "Sasha", preferredName: null },
 	};
 
 	function show(line: ConfirmLine, entry: PendingEntry, onEdit = vi.fn()) {
@@ -328,6 +331,45 @@ describe("a line for a guest already on file (#1895)", () => {
 			"Email a@x.com will not be saved.",
 		);
 		expect(document.body.textContent).toContain(text);
+	});
+
+	it("says which goes-by name a rename replaces", () => {
+		show(
+			{ ...onFile, renameFrom: { name: "Sasha", preferredName: "Sash" } },
+			entry,
+		);
+		expect(document.body.textContent).toContain("Replaces goes by Sash.");
+	});
+
+	it("names no goes-by replacement when the rename keeps it", () => {
+		show(
+			{ ...onFile, renameFrom: { name: "Old", preferredName: "Sasha" } },
+			entry,
+		);
+		expect(document.body.textContent).not.toContain("Replaces goes by");
+	});
+
+	it("says an earlier line saves the value a later line differs from", () => {
+		show(
+			{
+				...onFile,
+				changes: null,
+				notSaved: [
+					{
+						field: "email",
+						value: "b@x.com",
+						reason: "different",
+						onFile: "a@x.com",
+						fromEarlierLine: true,
+					},
+				],
+			},
+			entry,
+		);
+		expect(document.body.textContent).toContain(
+			"An earlier line on this page saves email a@x.com. This line says b@x.com. Not changed.",
+		);
+		expect(document.body.textContent).not.toContain("on file is");
 	});
 
 	it("offers the rename off by default, and reports choosing and undoing it", () => {

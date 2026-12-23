@@ -26,9 +26,10 @@ import { ConfirmEntriesTable } from "#/components/guest-book/confirm-entries-tab
 import { PageContainer } from "#/components/page-container";
 import { Button } from "#/components/ui/button";
 import { formatMeetingDate } from "#/lib/format";
-import type {
-	PendingEntryEdit,
-	PendingEntryField,
+import {
+	type PendingEntryEdit,
+	type PendingEntryField,
+	recordedToast,
 } from "#/lib/guest-book-pending";
 import { workspaceTitle } from "#/lib/page-title";
 import { loadClubTimezoneSettings } from "#/server/clubs";
@@ -119,23 +120,7 @@ function GuestBookConfirm() {
 			});
 			setView(result.view);
 			if (result.ok && result.applied) {
-				const {
-					newGuestIds,
-					matchedGuestIds,
-					updatedGuestIds,
-					attendanceRecorded,
-				} = result.applied;
-				const updated =
-					updatedGuestIds.length > 0
-						? ` Updated ${updatedGuestIds.length} guest${
-								updatedGuestIds.length === 1 ? "" : "s"
-							} on file.`
-						: "";
-				toast.success(
-					`Recorded ${attendanceRecorded} visitor${
-						attendanceRecorded === 1 ? "" : "s"
-					} — ${newGuestIds.length} new, ${matchedGuestIds.length} already on file.${updated}`,
-				);
+				toast.success(recordedToast(result.applied));
 			} else if (result.message) {
 				// A refusal comes back as data with a fresh plan beside it, never as
 				// a thrown error — see `applyPendingPlan`.

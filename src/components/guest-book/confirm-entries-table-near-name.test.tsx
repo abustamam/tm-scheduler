@@ -46,6 +46,7 @@ const line = (entryId: string): ConfirmLine => ({
 	changes: null,
 	notSaved: [],
 	renameOffer: null,
+	renameFrom: null,
 });
 const item = (
 	entryId: string,

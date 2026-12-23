@@ -58,6 +58,7 @@ import {
 	meetingDateReached,
 } from "#/lib/meeting-lifecycle";
 import { deriveMeetingNumber } from "#/lib/meeting-number";
+import { matchTier } from "#/lib/person-search";
 import { toStoredPhone } from "#/lib/phone";
 import { guestContactRefusalSql } from "#/server/account-link-logic";
 import {
@@ -115,8 +116,11 @@ export type GuestBookOutcome =
 export type ContactField = "email" | "phone";
 
 /** A detail on a line that an existing guest will NOT be given, and why. */
-export type ContactNotSaved = { field: ContactField; value: string } & (
-	| { reason: "different"; onFile: string }
+export type ContactNotSaved = {
+	field: ContactField;
+	value: string;
+} /** `fromEarlierLine`: `onFile` is not stored yet, an earlier line saves it. */ & (
+	| { reason: "different"; onFile: string; fromEarlierLine?: true }
 	| { reason: "locked"; refusal: GuestContactRefusal }
 	| { reason: "held_by_other" }
 );
@@ -185,6 +189,12 @@ export interface PlannedEntry {
 	notSaved: ContactNotSaved[];
 	/** The name the guest WOULD take if the officer chose to rename them. */
 	renameOffer: GuestName | null;
+	/**
+	 * The stored name and goes-by name a rename would replace; set with
+	 * `renameOffer`. In the HASHED plan so a correction made after the page
+	 * rendered is `PLAN_STALE`, and never projected to an MCP caller.
+	 */
+	renameFrom: GuestName | null;
 	/** What was written on the page, for the projections and for the page. */
 	source: { name: string; email: string | null; phone: string | null };
 }
@@ -462,10 +472,19 @@ export async function plan(
 			const value = offered[field];
 			if (!value) continue;
 			const key = contactKey(field, value);
-			// An unconfirmed guest-book address is a value on file, never a blank.
+			// An unconfirmed guest-book address is a value on file, never a blank,
+			// on whichever of the Person's guest rows holds it.
+			const pending = fills.get(guest.personId)?.[field];
 			const onFile = [
-				fills.get(guest.personId)?.[field],
-				...(field === "email" ? [guest.email, guest.bookEmail] : [guest.phone]),
+				pending,
+				...(field === "email"
+					? [
+							guest.email,
+							...[guest, ...candidates]
+								.filter((c) => c.personId === guest.personId)
+								.map((c) => c.bookEmail),
+						]
+					: [guest.phone]),
 			].filter((v): v is string => Boolean(v?.trim()));
 			if (onFile.length > 0) {
 				if (!onFile.some((v) => contactKey(field, v) === key)) {
@@ -474,6 +493,7 @@ export async function plan(
 						value,
 						reason: "different",
 						onFile: onFile[0] as string,
+						...(pending ? { fromEarlierLine: true as const } : {}),
 					});
 				}
 				continue;
@@ -529,7 +549,8 @@ export async function plan(
 			saved.email || saved.phone || rename
 				? { personId: guest.personId, ...saved, rename }
 				: null;
-		return { changes, notSaved, renameOffer };
+		const renameFrom = renameOffer ? current : null;
+		return { changes, notSaved, renameOffer, renameFrom };
 	};
 
 	const entries: PlannedEntry[] = args.entries.map((raw, index) => {
@@ -588,6 +609,7 @@ export async function plan(
 			changes: null as GuestLineChanges | null,
 			notSaved: [] as ContactNotSaved[],
 			renameOffer: null as GuestName | null,
+			renameFrom: null as GuestName | null,
 		};
 
 		// Goes-by names count for near-name matching, in both directions (#1895).
@@ -603,6 +625,20 @@ export async function plan(
 			);
 		const isNear = (p: { name: string; preferredName?: string | null }) =>
 			nearName(raw.name, p) || goesByHit(p);
+		// A goes-by or full-name hit ranks ahead of a single shared word, so the
+		// cap cannot cut it. The sort is stable: ties keep the oldest first.
+		const looseness = (p: { name: string; preferredName?: string | null }) =>
+			goesByHit(p) ||
+			(nameIsMatchable(raw.name) &&
+				(matchTier(raw.name, p) !== null ||
+					matchTier(p.name, { name: raw.name }) !== null))
+				? 0
+				: 1;
+		const strongestFirst = <
+			T extends { name: string; preferredName?: string | null },
+		>(
+			list: T[],
+		) => [...list].sort((a, b) => looseness(a) - looseness(b));
 
 		/** A line that resolves to a guest already on file. */
 		const onFileGuest = (
@@ -671,8 +707,13 @@ export async function plan(
 			return onFileGuest(chosen, "resolved");
 		}
 
+		// Matched against what this page is already saving, so a later line cannot
+		// give a second guest a value an earlier line gives this one.
 		const m = matchGuest(
-			[...candidates, ...plannedNew],
+			[
+				...candidates.map((c) => ({ ...c, ...fills.get(c.personId) })),
+				...plannedNew,
+			],
 			{ name: raw.name, email, phone },
 			// MCP planning asks about a name-only line whose name matches someone
 			// already on file; the public guest book keeps creating a new guest
@@ -696,7 +737,8 @@ export async function plan(
 					reason: m.reason,
 					// A goes-by hit is offered beside what the contact rule found.
 					candidates: [
-						...m.candidates,
+						// As on file, not with the values this page is saving.
+						...m.candidates.map((c) => byId.get(c.id) ?? c),
 						...candidates.filter(
 							(c) => goesByHit(c) && !m.candidates.some((x) => x.id === c.id),
 						),
@@ -723,20 +765,20 @@ export async function plan(
 			// Guests first: they are the only selectable answers. The FULL list
 			// decides ambiguity; only the display is capped.
 			const allClose: GuestBookCandidate[] = [
-				...candidates.filter(isNear).map(guestCandidateOf),
-				...memberRows
-					.filter(
+				...strongestFirst(candidates.filter(isNear)).map(guestCandidateOf),
+				...strongestFirst(
+					memberRows.filter(
 						(p) => isNear(p) || sharesContact(p, { email, phone }, countryCode),
-					)
-					.map(
-						(p): GuestBookCandidate => ({
-							kind: "member",
-							memberId: p.id,
-							name: p.name,
-							email: p.email ?? null,
-							phone: p.phone ?? null,
-						}),
 					),
+				).map(
+					(p): GuestBookCandidate => ({
+						kind: "member",
+						memberId: p.id,
+						name: p.name,
+						email: p.email ?? null,
+						phone: p.phone ?? null,
+					}),
+				),
 			];
 			const close = allClose.slice(0, MAX_NEAR_NAME_CANDIDATES);
 			if (allClose.length === 0) return asNew();

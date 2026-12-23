@@ -90,6 +90,9 @@ const FIELD_LABEL = { email: "Email", phone: "Phone" } as const;
 export function notSavedText(n: ContactNotSaved): string {
 	const label = FIELD_LABEL[n.field];
 	if (n.reason === "different") {
+		if (n.fromEarlierLine) {
+			return `An earlier line on this page saves ${label.toLowerCase()} ${n.onFile}. This line says ${n.value}. Not changed.`;
+		}
 		return `${label} on file is ${n.onFile}. This line says ${n.value}. Not changed.`;
 	}
 	const why =
@@ -294,7 +297,17 @@ export function ConfirmEntriesTable({
 																})
 															}
 														/>
-														<span>{renameText(line.renameOffer)}</span>
+														<span>
+															{renameText(line.renameOffer)}
+															{line.renameFrom?.preferredName &&
+															line.renameFrom.preferredName !==
+																line.renameOffer.preferredName ? (
+																<span className="block text-muted-foreground">
+																	Replaces goes by{" "}
+																	{line.renameFrom.preferredName}.
+																</span>
+															) : null}
+														</span>
 													</label>
 												) : null}
 												{problems.map((p) => (
@@ -348,10 +361,7 @@ export function ConfirmEntriesTable({
 														key={c.memberId}
 														className="mt-1 block text-xs text-muted-foreground"
 													>
-														Possibly member{" "}
-														{[c.name, c.email, c.phone]
-															.filter(Boolean)
-															.join(" · ")}
+														Possibly member {optionText(c)}
 													</span>
 												))}
 											</>

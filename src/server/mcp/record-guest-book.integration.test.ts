@@ -281,6 +281,9 @@ describe.skipIf(!hasTestDb)(
 				entries: [
 					{
 						name: "Rita Vance",
+						// A different goes-by name: a rename is offered, so the plan
+						// holds the stored one. It still must not leave the server.
+						preferredName: "Reet",
 						email: "rita@example.com",
 						phone: "+15550001234",
 					},

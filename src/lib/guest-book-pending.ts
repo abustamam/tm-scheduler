@@ -242,3 +242,23 @@ export function guestBookConfirmPath(pendingId: string): string {
 export function guestBookConfirmUrl(origin: string, pendingId: string): string {
 	return `${origin.replace(/\/+$/, "")}${guestBookConfirmPath(pendingId)}`;
 }
+
+/** The toast after a page is recorded; no visitor sentence when none was. */
+export function recordedToast(applied: {
+	attendanceRecorded: number;
+	newGuestIds: string[];
+	matchedGuestIds: string[];
+	updatedGuestIds: string[];
+}): string {
+	const { attendanceRecorded: visitors } = applied;
+	const updated = applied.updatedGuestIds.length;
+	const sentences = [
+		visitors > 0
+			? `Recorded ${visitors} visitor${visitors === 1 ? "" : "s"} — ${applied.newGuestIds.length} new, ${applied.matchedGuestIds.length} already on file.`
+			: null,
+		updated > 0
+			? `Updated ${updated} guest${updated === 1 ? "" : "s"} on file.`
+			: null,
+	].filter(Boolean);
+	return sentences.join(" ") || "Nothing new to record.";
+}

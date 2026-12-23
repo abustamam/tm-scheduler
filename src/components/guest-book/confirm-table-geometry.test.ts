@@ -279,7 +279,14 @@ describe.skipIf(!hasChrome)(
 			renderToStaticMarkup(
 				createElement(ConfirmEntriesTable, {
 					entries: [
-						{ id: "e1", name: "Alexander Smith", email, phone: "+15552223333" },
+						{
+							id: "e1",
+							name: "Alexander Smith",
+							email,
+							phone: "+15552223333",
+							// An answered line: the one that renders the guest picker.
+							resolve: { kind: "existing", guestId: "g1" },
+						},
 					],
 					lines: [
 						{
@@ -299,6 +306,7 @@ describe.skipIf(!hasChrome)(
 								},
 							],
 							renameOffer: { name: "Alexander Smith", preferredName: "Sasha" },
+							renameFrom: { name: "Sasha", preferredName: "Bartholomew" },
 						},
 					],
 					blocking: [],
@@ -319,6 +327,7 @@ describe.skipIf(!hasChrome)(
 			);
 
 		it("fits a phone's scroll box, and leaves the table inside the desktop box", async () => {
+			expect(markup()).toContain("<select");
 			const body = `<div class="${classLiteralContaining(CONTAINER, "max-w-workspace")}">${markup()}</div>`;
 			const title = renderAndReadTitle({
 				bodyHtml: body,

@@ -51,6 +51,24 @@ import {
 
 vi.mock("#/db", async () => ({ db: (await import("#/test/db")).testDb }));
 
+// Lets one case hand the page's error mapping a driver failure; every other
+// case runs the real apply.
+const applyFailure = vi.hoisted(() => ({ error: null as Error | null }));
+vi.mock("#/server/guest-book-apply", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("#/server/guest-book-apply")>();
+	return {
+		...actual,
+		applyGuestBookPlan: (
+			input: Parameters<typeof actual.applyGuestBookPlan>[0],
+		) =>
+			applyFailure.error
+				? Promise.reject(applyFailure.error)
+				: actual.applyGuestBookPlan(input),
+	};
+});
+
+const { CLUB_BUSY_MESSAGE } = await import("#/server/club-write-lock");
 const { recordGuestBookTool } = await import(
 	"#/server/mcp/tools/record-guest-book"
 );
@@ -1594,6 +1612,7 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 				value: "second@example.com",
 				reason: "different",
 				onFile: "first@example.com",
+				fromEarlierLine: true,
 			},
 		]);
 		const result = await apply(id, view.planHash);
@@ -1746,6 +1765,229 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 			expect((await stored(filled.id)).phone).toBe("+15551110000");
 		} finally {
 			await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+		}
+	});
+
+	it.each([
+		["email", "alex@example.com"],
+		["phone", "+15552223333"],
+	] as const)("does not put one %s on two guests when the earlier line is pointed at a guest", async (field, value) => {
+		const sasha = await addGuest({ name: "Sasha" });
+		const line = { name: "Alexander Smith", [field]: value };
+		const id = await preview([line, line]);
+		const view = await pointAt(id, sasha.id, 0);
+		expect(view.lines[0]?.changes?.[field]).toBe(value);
+		// The second line is matched against the value the first one is saving.
+		expect(view.lines[1]?.outcome).toBe(
+			field === "email" ? "matched" : "ambiguous",
+		);
+
+		// "Someone new" stays an explicit answer: a new guest holding the value,
+		// with no warning, as for a value another guest already has on file.
+		const asNew = await edit(id, {
+			kind: "resolve",
+			id: view.entries[1]?.id as string,
+			resolve: { kind: "new" },
+		});
+		expect(asNew.lines[1]?.outcome).toBe("new");
+		expect(asNew.blocking).toEqual([]);
+
+		let last = await edit(id, {
+			kind: "resolve",
+			id: view.entries[1]?.id as string,
+			resolve: null,
+		});
+		if (field === "phone") {
+			// The candidate shows what is on file, not the value still pending.
+			expect(last.blocking[0]?.candidates).toEqual([
+				expect.objectContaining({ guestId: sasha.id, phone: null }),
+			]);
+			last = await pointAt(id, sasha.id, 1);
+		}
+		expect((await apply(id, last.planHash)).ok).toBe(true);
+		expect((await stored(sasha.id))[field]).toBe(value);
+		const after = await rows();
+		expect(after.guests).toHaveLength(1);
+		expect(after.attendance).toHaveLength(1);
+	});
+
+	it.each([
+		["email", "alex@example.com"],
+		["phone", "+15552223333"],
+	] as const)("does not put one %s on two guests when the later line is pointed at a guest", async (field, value) => {
+		const sasha = await addGuest({ name: "Sasha" });
+		const line = { name: "Alexander Smith", [field]: value };
+		const id = await preview([line, line]);
+		const view = await pointAt(id, sasha.id, 1);
+		expect(view.lines[0]?.outcome).toBe("new");
+		expect(view.lines[1]?.notSaved).toEqual([
+			{ field, value, reason: "held_by_other" },
+		]);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await stored(sasha.id))[field]).toBeNull();
+	});
+
+	it("is stale when the goes-by name a rename would replace changes before the click", async () => {
+		const g = await addGuest({ name: "Sasha", preferredName: "Sash" });
+		const id = await preview([
+			{ name: "Alexander Smith", preferredName: "Alex" },
+		]);
+		const pointed = await pointAt(id, g.id);
+		expect(pointed.lines[0]?.renameFrom).toEqual({
+			name: "Sasha",
+			preferredName: "Sash",
+		});
+		const chosen = await edit(id, {
+			kind: "rename",
+			id: pointed.entries[0]?.id as string,
+			guestId: g.id,
+		});
+		await testDb
+			.update(guests)
+			.set({ preferredName: "Corrected" })
+			.where(eq(guests.id, g.id));
+
+		const result = await apply(id, chosen.planHash);
+		expect(result.ok).toBe(false);
+		expect(result.message).toMatch(/changed since/i);
+		expect(await stored(g.id)).toMatchObject({
+			name: "Sasha",
+			preferredName: "Corrected",
+		});
+		expect((await rows()).attendance).toHaveLength(0);
+	});
+
+	it("lets only the first of two lines rename a guest", async () => {
+		const g = await addGuest({ name: "Sasha" });
+		const id = await preview([
+			{ name: "Alexander Smith" },
+			{ name: "Alexandra Smythe" },
+		]);
+		await pointAt(id, g.id, 0);
+		let view = await pointAt(id, g.id, 1);
+		for (const entry of view.entries) {
+			view = await edit(id, { kind: "rename", id: entry.id, guestId: g.id });
+		}
+		expect(view.lines.map((l) => l.changes?.rename?.name ?? null)).toEqual([
+			"Alexander Smith",
+			null,
+		]);
+		expect(view.lines[1]?.renameOffer).toBeNull();
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await stored(g.id)).name).toBe("Alexander Smith");
+	});
+
+	it.each([
+		["a different address", "typed@example.com", 1],
+		["the same address", "note@example.com", 0],
+	])("counts a guest-book address on a sibling row of the same Person, given %s", async (_, lineEmail, reported) => {
+		const noted = await addGuest({
+			name: "Older Card",
+			bookEmail: "note@example.com",
+		});
+		const g = await addGuest({ name: "Sasha", personId: noted.personId });
+		const id = await preview([{ name: "Alexander Smith", email: lineEmail }]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.changes).toBeNull();
+		expect(view.lines[0]?.notSaved).toHaveLength(reported);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await stored(g.id)).email).toBeNull();
+		expect((await stored(noted.id)).bookEmail).toBe("note@example.com");
+	});
+
+	it("lists a goes-by hit ahead of looser ones, so the cap cannot hide it", async () => {
+		for (const name of ["Alexander Ames", "Alexander Boyd", "Alexander Cole"]) {
+			await addGuest({ name });
+		}
+		const sasha = await addGuest({ name: "Sasha" });
+		const view = editable(
+			await load(
+				await preview([{ name: "Alexander Smith", preferredName: "Sasha" }]),
+			),
+		);
+		const candidates = view.blocking[0]?.candidates ?? [];
+		expect(candidates).toHaveLength(3);
+		expect(candidates[0]).toMatchObject({ guestId: sasha.id });
+		// The looser hits keep their order, oldest first.
+		expect(candidates.slice(1).map((c) => c.name)).toEqual([
+			"Alexander Ames",
+			"Alexander Boyd",
+		]);
+	});
+
+	it("offers a goes-by hit beside a phone on file under another name", async () => {
+		const holder = await addGuest({ name: "Bo Vance", phone: ALEX.phone });
+		const sasha = await addGuest({ name: "Sasha" });
+		const view = editable(
+			await load(
+				await preview([
+					{ name: ALEX.name, preferredName: "Sasha", phone: ALEX.phone },
+				]),
+			),
+		);
+		expect(view.blocking[0]?.message).toMatch(/different name/);
+		expect(
+			view.blocking[0]?.candidates.map((c) => c.kind === "guest" && c.guestId),
+		).toEqual([holder.id, sasha.id]);
+	});
+
+	it("blocks a malformed address or number on a line for a guest on file", async () => {
+		const g = await addGuest({ name: "Sasha" });
+		const id = await preview([
+			{ name: "Sasha", email: "not-an-address", phone: "call me" },
+		]);
+		const view = await pointAt(id, g.id);
+		expect(view.blocking.map((b) => b.code).sort()).toEqual([
+			"INVALID_EMAIL",
+			"INVALID_PHONE",
+		]);
+		expect(view.lines[0]?.changes).toBeNull();
+		expect((await apply(id, view.planHash)).ok).toBe(false);
+		expect(await stored(g.id)).toMatchObject({ email: null, phone: null });
+	});
+
+	it("reports a locked EMAIL as not saved", async () => {
+		const [member] = await testDb
+			.select({ personId: members.personId })
+			.from(members)
+			.where(eq(members.id, seed.memberId));
+		await testDb
+			.update(people)
+			.set({ email: null })
+			.where(eq(people.id, member?.personId as string));
+		const g = await addGuest({
+			name: "Alexander Smith",
+			personId: member?.personId,
+		});
+		const id = await preview([{ name: ALEX.name, email: ALEX.email }]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.changes).toBeNull();
+		expect(view.lines[0]?.notSaved).toEqual([
+			{
+				field: "email",
+				value: ALEX.email,
+				reason: "locked",
+				refusal: "signed_in",
+			},
+		]);
+	});
+
+	it.each([
+		["a deadlock", "40P01"],
+		["a lock timeout", "55P03"],
+	])("answers %s with the busy sentence, not the failed query", async (_, code) => {
+		const id = await preview([ALEX]);
+		const view = editable(await load(id));
+		applyFailure.error = new Error(
+			`Failed query: update "people" params: ${ALEX.email}`,
+			{ cause: Object.assign(new Error("driver"), { code }) },
+		);
+		try {
+			await expect(apply(id, view.planHash)).rejects.toThrow(
+				new Error(CLUB_BUSY_MESSAGE),
+			);
+		} finally {
+			applyFailure.error = null;
 		}
 	});
 

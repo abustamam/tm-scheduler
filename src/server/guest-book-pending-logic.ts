@@ -48,6 +48,7 @@ import {
 	pendingPlanArgs,
 } from "#/lib/guest-book-pending";
 import { RECORD_GUEST_BOOK_TOOL } from "#/lib/pending-plan";
+import { CLUB_BUSY_MESSAGE } from "#/server/club-write-lock";
 import { loadClubDefaultCountryCode } from "#/server/clubs-logic";
 import { NO_PERMISSION_MESSAGE, NOT_A_MEMBER_MESSAGE } from "#/server/guards";
 import {
@@ -77,6 +78,7 @@ import {
 	type PendingPlanRow,
 	resolvePending,
 } from "#/server/mcp-pending-logic";
+import { isDeadlock, isLockTimeout } from "#/server/pg-errors";
 
 /** The tool every read and write in this module names. See `resolvePending`. */
 export const GUEST_BOOK_TOOL = RECORD_GUEST_BOOK_TOOL;
@@ -129,6 +131,8 @@ export interface ConfirmLine {
 	notSaved: ContactNotSaved[];
 	/** The name the guest would take; the officer's choice, off by default. */
 	renameOffer: GuestName | null;
+	/** What is stored now, which the offered rename would replace. */
+	renameFrom: GuestName | null;
 }
 
 /** A guest of the club a line can be pointed at. UNMASKED, like the rest. */
@@ -404,6 +408,7 @@ async function renderPendingPlan(
 					: null,
 				notSaved: p?.notSaved ?? [],
 				renameOffer: p?.renameOffer ?? null,
+				renameFrom: p?.renameFrom ?? null,
 			};
 		}),
 		guests: (await loadGuestMatchCandidates(db, row.clubId))
@@ -627,6 +632,12 @@ export async function applyPendingPlan(input: {
 					applied: null,
 				};
 			}
+		}
+		// A row lock or a deadlock lost inside the apply arrives as the driver's
+		// `Failed query: … params: …`, which holds visitors' contact details and
+		// would be shown to the officer. Nothing was written, so say "try again".
+		if (isDeadlock(err) || isLockTimeout(err)) {
+			throw new Error(CLUB_BUSY_MESSAGE, { cause: err });
 		}
 		if (!(err instanceof McpError)) throw err;
 		// No `ARCHIVED` arm, for the same reason as the render path: the archive
