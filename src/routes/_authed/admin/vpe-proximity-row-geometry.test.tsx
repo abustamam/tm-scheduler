@@ -255,6 +255,8 @@ describe.skipIf(!hasChrome)(
 				expect(b.top).toBeLessThan(r.text.bottom);
 				expect(b.bottom).toBeGreaterThan(r.text.top);
 			}
+			// The 14px column gap and nothing more: a leaked phone indent adds 50px.
+			expect(status.left - r.text.right).toBeCloseTo(14, 0);
 			expect(Math.max(...all.map((b) => b.right))).toBeCloseTo(
 				r.content.right,
 				0,
