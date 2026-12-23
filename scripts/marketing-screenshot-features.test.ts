@@ -53,29 +53,36 @@ describe("checkVpeHydrated", () => {
 
 interface VpmOptions {
 	lane?: boolean;
+	laneCaptions?: string[];
 	more?: boolean;
 	resend?: boolean;
 	captions?: string[];
 }
 
-/** A guest-pipeline section with the controls and captions `opts` asks for. */
+/**
+ * A guest-pipeline section with the controls `opts` asks for, and the visiting
+ * Toastmasters section after it. `captions` are the visiting section's,
+ * `laneCaptions` the follow-up lanes'.
+ */
 function vpm(opts: VpmOptions = {}): string {
-	const { lane = true, more = true, resend = true } = opts;
+	const { lane = true, more = true, resend = true, laneCaptions = [] } = opts;
 	const captions = opts.captions ?? [
 		"Visiting Toastmaster, Bayview",
 		"Visiting Toastmaster, Seaport Speakers",
 	];
-	return `<main><div id="guest-pipeline">${captions
-		.map((c) => `<div data-slot="guest-kind-caption" class="x">${c}</div>`)
-		.join(
-			"",
-		)}${lane ? '<button aria-label="Lane for Lucia Moreno: Prospect"></button>' : ""}${
-		more ? '<button aria-label="More actions for Lucia Moreno"></button>' : ""
-	}${resend ? '<fieldset aria-label="Resend invite"></fieldset>' : ""}</div></main>`;
+	const draw = (list: string[]) =>
+		list
+			.map((c) => `<div data-slot="guest-kind-caption" class="x">${c}</div>`)
+			.join("");
+	return `<main><div id="guest-pipeline">${draw(laneCaptions)}${
+		lane ? '<button aria-label="Lane for Lucia Moreno: Prospect"></button>' : ""
+	}${more ? '<button aria-label="More actions for Lucia Moreno"></button>' : ""}${
+		resend ? '<fieldset aria-label="Resend invite"></fieldset>' : ""
+	}</div><details data-testid="visiting-toastmasters">${draw(captions)}</details></main>`;
 }
 
 describe("checkVpmFeatures", () => {
-	it("passes a pipeline with both captions and every control", () => {
+	it("passes a pipeline with every control and the visiting section", () => {
 		expect(checkVpmFeatures(vpm())).toBeNull();
 	});
 
@@ -93,16 +100,31 @@ describe("checkVpmFeatures", () => {
 		);
 	});
 
-	it("fails when a guest kind has no caption, naming it", () => {
+	it("fails when a visiting Toastmaster is in a follow-up lane", () => {
 		expect(
-			checkVpmFeatures(vpm({ captions: ["Guest"] })),
-		).toMatch(/"Visiting Toastmaster" caption/);
+			checkVpmFeatures(
+				vpm({ laneCaptions: ["Visiting Toastmaster, Bayview"] }),
+			),
+		).toMatch(/in its follow-up lanes/);
+	});
+
+	it("fails when the visiting section is missing", () => {
+		const html = vpm().replace(/<details.*<\/details>/, "");
+		expect(checkVpmFeatures(html)).toMatch(
+			/no "Visiting Toastmasters" section/,
+		);
+	});
+
+	it("fails when the visiting section has no caption", () => {
+		expect(checkVpmFeatures(vpm({ captions: [] }))).toMatch(
+			/shows no "Visiting Toastmaster" caption/,
+		);
 	});
 
 	it("does not take the label in prose for a caption", () => {
 		const html = vpm({ captions: [] }).replace(
-			"</div></main>",
-			"<p>Visiting Toastmaster, Seaport Speakers</p></div></main>",
+			"</details>",
+			"<p>Visiting Toastmaster, Seaport Speakers</p></details>",
 		);
 		expect(checkVpmFeatures(html)).toMatch(/shows no "Visiting Toastmaster"/);
 	});
@@ -152,25 +174,23 @@ describe("checkVpmHydrated", () => {
 });
 
 describe("checkAgendaFeatures", () => {
-	it("passes a roster naming a guest among members", () => {
+	const KEY = "<p>(V) Visiting Toastmaster</p>";
+
+	it("passes a roster naming a visiting Toastmaster, with its key", () => {
 		expect(
-			checkAgendaFeatures(
-				"<span>Ana Ruiz</span><span>Theo Marchetti · Guest</span>",
-			),
+			checkAgendaFeatures(`<span>Imani Clarke (V)</span>${KEY}`),
 		).toBeNull();
 	});
 
-	it("passes a roster naming a visiting Toastmaster", () => {
-		expect(
-			checkAgendaFeatures(
-				"<span>Imani Clarke · Guest</span>",
-			),
-		).toBeNull();
+	it("fails on the key alone: no guest holds a role", () => {
+		expect(checkAgendaFeatures(`<span>Ben Carter</span>${KEY}`)).toMatch(
+			/shows no visiting Toastmaster/,
+		);
 	});
 
-	it("fails when no guest is on the agenda", () => {
-		expect(
-			checkAgendaFeatures("<span>Ben Carter</span><p>Guest speaker</p>"),
-		).toMatch(/no guest marker/);
+	it("fails on a marked name with no key", () => {
+		expect(checkAgendaFeatures("<span>Imani Clarke (V)</span>")).toMatch(
+			/shows no visiting Toastmaster/,
+		);
 	});
 });

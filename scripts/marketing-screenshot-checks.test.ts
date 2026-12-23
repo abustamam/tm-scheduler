@@ -7,6 +7,7 @@ import {
 	framingProblem,
 	isLocalBaseUrl,
 	sliceById,
+	sliceByTestId,
 } from "./marketing-screenshot-checks";
 
 describe("isLocalBaseUrl", () => {
@@ -64,6 +65,17 @@ describe("devLoginPreflightError", () => {
 
 	it("refuses anything else", () => {
 		expect(devLoginPreflightError(200, "<html>")).toMatch(/200, not 302/);
+	});
+});
+
+describe("sliceByTestId", () => {
+	// protects=an id lookup and a test-id lookup never match each other; fails_when=the attribute match loses its leading space
+	it("finds a data-testid, which sliceById does not take for an id", () => {
+		const html = '<main><details data-testid="x"><p>in</p></details></main>';
+		expect(sliceByTestId(html, "x")).toBe(
+			'<details data-testid="x"><p>in</p></details>',
+		);
+		expect(sliceById(html, "x")).toBeNull();
 	});
 });
 

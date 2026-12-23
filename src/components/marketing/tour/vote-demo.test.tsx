@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { VOTE_DEMO_SPEAKERS, VoteDemo } from "./vote-demo";
 
@@ -23,6 +29,20 @@ describe("VoteDemo", () => {
 		expect(tallies()).toEqual(VOTE_DEMO_SPEAKERS.map((s) => s.start));
 		expect(ballot().every((b) => !b.disabled)).toBe(true);
 		expect(screen.queryByRole("button", { name: "Vote again" })).toBeNull();
+	});
+
+	// protects=the voter's buttons carry no tally, as the real ballot; fails_when=a count is drawn on a candidate button or the tallies lose their Vote Counter label
+	it("shows tallies only in the Vote Counter's view, never on the ballot", () => {
+		render(<VoteDemo />);
+		fireEvent.click(ballot()[1]);
+		for (const [i, button] of ballot().entries()) {
+			expect(button.textContent).toBe(VOTE_DEMO_SPEAKERS[i].name);
+		}
+		const view = screen.getByTestId("counter-view");
+		expect(within(view).getByText("What the Vote Counter sees")).toBeTruthy();
+		for (const i of VOTE_DEMO_SPEAKERS.keys()) {
+			expect(view.contains(screen.getByTestId(`tally-${i}`))).toBe(true);
+		}
 	});
 
 	it("one tap adds exactly one to that speaker's tally and locks the ballot", () => {

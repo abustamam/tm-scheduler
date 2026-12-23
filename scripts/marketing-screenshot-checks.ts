@@ -58,7 +58,17 @@ export function devLoginPreflightError(
  * tree needs; it is not a general HTML parser.
  */
 export function sliceById(html: string, id: string): string | null {
-	const attr = html.indexOf(`id="${id}"`);
+	return sliceByAttribute(html, `id="${id}"`);
+}
+
+/** `sliceById` for an element found by its `data-testid`. */
+export function sliceByTestId(html: string, testId: string): string | null {
+	return sliceByAttribute(html, `data-testid="${testId}"`);
+}
+
+function sliceByAttribute(html: string, attribute: string): string | null {
+	// The leading space keeps `id="x"` from matching `data-testid="x"`.
+	const attr = html.indexOf(` ${attribute}`);
 	if (attr === -1) return null;
 	const start = html.lastIndexOf("<", attr);
 	if (start === -1) return null;

@@ -15,13 +15,20 @@
  *     the screenshot is taken from. `NudgeButtons` renders nothing until it
  *     has mounted and the dashboard knows the browser's origin.
  */
-import { GUEST_MARKER } from "#/lib/agenda";
+import {
+	VISITING_TOASTMASTER_LEGEND,
+	VISITING_TOASTMASTER_MARKER,
+} from "#/lib/agenda";
 import { GUEST_KIND_LABELS } from "#/lib/guest-profile";
 import {
 	sliceById,
+	sliceByTestId,
 	VPE_SECTION_ID,
 	VPM_SECTION_ID,
 } from "./marketing-screenshot-checks";
+
+/** The collapsible section `vp-membership.tsx` lists visiting Toastmasters in. */
+const VISITING_SECTION_TEST_ID = "visiting-toastmasters";
 
 /** The `aria-label` of every element in `html` that has one. */
 function ariaLabels(html: string): string[] {
@@ -72,7 +79,8 @@ export function checkVpeHydrated(html: string): string | null {
 /**
  * The VPM shot, server-drawn parts: the lane dropdown and the ⋯ menu (#1042),
  * a "Resend invite" control on a guest already invited to the next meeting
- * (#1041), and a caption for each non-visitor guest kind (#1050).
+ * (#1041), and visiting Toastmasters listed in their own section, captioned,
+ * and kept out of the follow-up lanes (#1050, #1608).
  */
 export function checkVpmFeatures(html: string): string | null {
 	const section = sliceById(html, VPM_SECTION_ID);
@@ -89,12 +97,20 @@ export function checkVpmFeatures(html: string): string | null {
 	if (!labels.includes("Resend invite")) {
 		return `#${VPM_SECTION_ID} has no "Resend invite" control: no guest is invited to the next meeting. Re-seed (bun run db:seed).`;
 	}
-	const captions = [
-		...section.matchAll(/data-slot="guest-kind-caption"[^>]*>([^<]*)</g),
-	].map((m) => m[1] ?? "");
 	const label = GUEST_KIND_LABELS.visiting_toastmaster;
-	if (!captions.some((c) => c.startsWith(label))) {
-		return `#${VPM_SECTION_ID} shows no "${label}" caption. Re-seed (bun run db:seed).`;
+	const captioned = (part: string) =>
+		[
+			...part.matchAll(/data-slot="guest-kind-caption"[^>]*>([^<]*)</g),
+		].some((m) => m[1]?.startsWith(label));
+	if (captioned(section)) {
+		return `#${VPM_SECTION_ID} has a "${label}" in its follow-up lanes; they belong in their own section.`;
+	}
+	const visiting = sliceByTestId(html, VISITING_SECTION_TEST_ID);
+	if (visiting === null) {
+		return `no "${label}s" section on the VP Membership page. Re-seed (bun run db:seed).`;
+	}
+	if (!captioned(visiting)) {
+		return `the "${label}s" section shows no "${label}" caption. Re-seed (bun run db:seed).`;
 	}
 	return null;
 }
@@ -119,13 +135,15 @@ export function checkVpmHydrated(html: string): string | null {
 }
 
 /**
- * The printed agenda: a guest who holds a role is marked "Name · Guest" (#151).
- * Since #1208 every guest, a visiting Toastmaster included, reads that way, so
- * the marker is what this looks for. Read from the fetched HTML of `/print`.
+ * The printed agenda: a visiting Toastmaster who holds a role is marked
+ * "Name (V)" and the sheet carries the key for it (#1164). The seed's role-holding
+ * guests are both visiting Toastmasters, so this is what the shot shows; any
+ * other guest would read "Name · Guest". Read from the fetched HTML of `/print`.
  */
 export function checkAgendaFeatures(html: string): string | null {
-	if (!html.includes(` · ${GUEST_MARKER}`)) {
-		return `the printed agenda shows no guest marker ("Name · ${GUEST_MARKER}"): no guest holds a role on it. Re-seed (bun run db:seed).`;
+	const named = html.includes(` ${VISITING_TOASTMASTER_MARKER}<`);
+	if (!named || !html.includes(VISITING_TOASTMASTER_LEGEND)) {
+		return `the printed agenda shows no visiting Toastmaster ("Name ${VISITING_TOASTMASTER_MARKER}" and its key): none holds a role on it. Re-seed (bun run db:seed).`;
 	}
 	return null;
 }
