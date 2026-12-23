@@ -7,8 +7,8 @@ import { TEXT_BUTTON_CLASS } from "./tour-styles";
  * one vote and the ballot locks until "Vote again".
  *
  * As on the real ballot, the names carry no numbers: a voter never sees the
- * tally (`getVoteTally` is for the Vote Counter, the meeting's Toastmaster and
- * club admins). It is drawn below, apart from the ballot and labelled as the
+ * tally (`getVoteTally` is for the Vote Counter, the meeting's Toastmaster,
+ * club officers and admins). It is drawn below, apart from the ballot and labelled as the
  * Vote Counter's.
  *
  * Fictional speakers from the seed club (`src/db/seed.ts`, Harbor City
@@ -47,7 +47,7 @@ export function VoteDemo() {
 								setTallies((t) => t.map((n, j) => (j === idx ? n + 1 : n)));
 								setVotedFor(idx);
 							}}
-							className={`flex w-full items-center gap-2 rounded-xl border px-3 py-2.5 text-left font-bold text-sm motion-safe:transition-colors motion-safe:duration-200 motion-safe:ease-out enabled:cursor-pointer enabled:hover:border-link-fill disabled:cursor-default ${
+							className={`flex min-h-11 w-full items-center gap-2 rounded-xl border px-3 py-2.5 text-left font-bold text-sm motion-safe:transition-colors motion-safe:duration-200 motion-safe:ease-out enabled:cursor-pointer enabled:hover:border-link-fill disabled:cursor-default ${
 								votedFor === idx
 									? "border-success bg-success text-success-foreground"
 									: "border-border"

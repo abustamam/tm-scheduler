@@ -43,7 +43,7 @@ function Shot({
 }: {
 	src: string;
 	alt: string;
-	/** The capture's pixel height; every capture is 1600 wide. */
+	/** The wide capture's pixel height; every wide capture is 1600 across. */
 	height?: number;
 	/**
 	 * The print page draws one letter-width sheet (816px) at the left of a
@@ -159,9 +159,9 @@ function Tour() {
 						role they want. No account to make and no password to remember.
 					</p>
 					<p>
-						Drop a role in the last 48 hours and GavelUp asks who can cover,
-						lists members likely to be there and drafts the message. You send
-						it.
+						Signed in and dropping a role in the last 48 hours? GavelUp asks who
+						can cover, lists members likely to be there and drafts the message.
+						You send it.
 					</p>
 					<p>
 						Every role also comes with a short guide to what to do before and
@@ -226,7 +226,7 @@ function Tour() {
 						The Timer gets a stopwatch on their phone with this meeting's own
 						green, yellow and red. When it's time for Best Speaker, everyone
 						votes from their seat. The tally is for the Vote Counter, the
-						Toastmaster and club admins, not the voters.
+						Toastmaster and club officers, not the voters.
 					</p>
 					<p>
 						Once the winners are confirmed, a signed-in presenter can reveal

@@ -389,8 +389,8 @@ const HYDRATION_POLL_MS = 250;
 const CAPTURE_TIMEOUT_MS = 60_000;
 
 /**
- * A signed-in section's shots (wide, then phone, on one sign-in), taken over the DevTools protocol rather than with
- * `--screenshot`.
+ * A signed-in section's shots (wide, then phone, on one sign-in),
+ * taken over the DevTools protocol rather than with `--screenshot`.
  *
  * WHY NOT `--screenshot` (#901, measured on Chrome 153 and on Playwright's
  * chrome-headless-shell 1234): when the page is SCROLLED — which is exactly
@@ -398,7 +398,8 @@ const CAPTURE_TIMEOUT_MS = 60_000;
  * background with no content. A static 120-paragraph file with `#t` in the
  * middle reproduces it with no app involved: 6303 bytes of flat colour, while
  * `Page.captureScreenshot` of the same tab shows the target. So the fragment
- * still does the positioning and nothing is cropped; only the shutter differs.
+ * still does the positioning; only the shutter differs. The wide shot is the whole
+ * viewport, and the phone shot is clipped to `clipHeight` from the section's top.
  *
  * No new dependency: Chrome prints its DevTools WebSocket URL on stderr, and
  * Bun has a WebSocket client. Also measured here, not assumed: the section's

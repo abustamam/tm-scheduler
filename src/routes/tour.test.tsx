@@ -245,7 +245,9 @@ describe("/tour", () => {
 		await renderTour();
 		const scene = (n: number) =>
 			document.querySelector(`section[data-scene="${n}"]`)?.textContent ?? "";
-		expect(scene(1)).toMatch(/last 48 hours and GavelUp asks who can cover/);
+		expect(scene(1)).toMatch(
+			/Signed in and dropping a role in the last 48 hours\? GavelUp asks who can cover/,
+		);
 		expect(scene(1)).toMatch(/drafts the message\. You send it\./);
 		expect(scene(2)).toMatch(/run of show on their own phone/);
 		expect(scene(4)).toMatch(/not the voters/);

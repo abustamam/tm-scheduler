@@ -59,11 +59,13 @@ describe("PresentDemo", () => {
 		expect(live()).toBe("Slide 5 of 5: Thank You");
 	});
 
-	// protects=the sample deck never reads as past; fails_when=a dated year returns to any slide
-	it("carries no year on any slide", () => {
+	// protects=the sample deck never reads as past; fails_when=a month or a year returns to any slide
+	it("carries no calendar date on any slide", () => {
 		render(<PresentDemo />);
 		for (let i = 0; i < 5; i++) {
-			expect(deck().textContent).not.toMatch(/20\d\d/);
+			expect(deck().textContent).not.toMatch(
+				/20\d\d|January|February|March|April|May|June|July|August|September|October|November|December/,
+			);
 			fireEvent.click(next());
 		}
 	});
