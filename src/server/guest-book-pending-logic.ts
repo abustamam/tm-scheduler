@@ -60,13 +60,16 @@ import {
 } from "#/server/guest-book-pending-schemas";
 import {
 	type AmbiguousGuestDetail,
+	type ContactNotSaved,
 	type GuestBookCandidate,
 	type GuestBookOutcome,
+	type GuestName,
 	guestBookPlanHash,
 	plan,
 	planSummary,
 } from "#/server/guest-book-plan";
 import { assertGuestBookMeetingRecordable } from "#/server/guest-book-recordable";
+import { loadGuestMatchCandidates } from "#/server/guest-pipeline-logic";
 import { type McpBlockingCode, McpError } from "#/server/mcp/errors";
 import {
 	PENDING_ARCHIVED,
@@ -117,6 +120,24 @@ export interface ConfirmLine {
 	/** The existing guest's name, when it differs from what is written down. */
 	matchedName: string | null;
 	minutesRecipient: boolean;
+	/** What recording writes onto the existing guest; null when nothing. */
+	changes: {
+		email: string | null;
+		phone: string | null;
+		rename: GuestName | null;
+	} | null;
+	notSaved: ContactNotSaved[];
+	/** The name the guest would take; the officer's choice, off by default. */
+	renameOffer: GuestName | null;
+}
+
+/** A guest of the club a line can be pointed at. UNMASKED, like the rest. */
+export interface ConfirmGuestOption {
+	guestId: string;
+	name: string;
+	preferredName: string | null;
+	email: string | null;
+	phone: string | null;
 }
 
 export interface PendingPlanHeader {
@@ -165,6 +186,7 @@ export type PendingPlanView =
 			meetingNumber: number | null;
 			summary: ReturnType<typeof planSummary>;
 			lines: ConfirmLine[];
+			guests: ConfirmGuestOption[];
 			blocking: ConfirmBlockingItem[];
 			planHash: string;
 	  } & PendingPlanHeader);
@@ -373,8 +395,26 @@ async function renderPendingPlan(
 				via: p?.via ?? null,
 				matchedName: p?.matchedName ?? null,
 				minutesRecipient: p?.minutesRecipient ?? false,
+				changes: p?.changes
+					? {
+							email: p.changes.email,
+							phone: p.changes.phone,
+							rename: p.changes.rename,
+						}
+					: null,
+				notSaved: p?.notSaved ?? [],
+				renameOffer: p?.renameOffer ?? null,
 			};
 		}),
+		guests: (await loadGuestMatchCandidates(db, row.clubId))
+			.map((g) => ({
+				guestId: g.id,
+				name: g.name,
+				preferredName: g.preferredName ?? null,
+				email: g.email ?? g.bookEmail ?? null,
+				phone: g.phone ?? null,
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name)),
 		blocking: planned.blocking.map((item): ConfirmBlockingItem => {
 			const detail =
 				item.code === "AMBIGUOUS_GUEST"

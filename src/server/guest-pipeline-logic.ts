@@ -284,6 +284,9 @@ type GuestContactRow = GuestKeys & { personId: string };
  */
 export interface GuestMatchCandidate extends GuestKeys {
 	createdAt: Date;
+	/** The guest row's goes-by name (#1895): `near-name` reads it, `matchGuest`
+	 *  never does, so a goes-by name can suggest a guest but not match one. */
+	preferredName?: string | null;
 }
 
 /** The name a caller is presenting, with whatever contact came with it. */
@@ -542,6 +545,7 @@ export async function loadGuestMatchCandidates(
 		.select({
 			id: guests.id,
 			name: guests.name,
+			preferredName: guests.preferredName,
 			// The Person's contact (#1125), and the card's own unconfirmed note.
 			email: people.email,
 			bookEmail: guests.bookEmail,

@@ -44,6 +44,7 @@ import {
 	hasTestDb,
 	type SeededClub,
 	seedClub,
+	setGuestContact,
 	testDb,
 	withGuestPerson,
 } from "#/test/db";
@@ -58,6 +59,8 @@ const { applyPendingPlan, loadPendingPlan, patchPendingPlan } = await import(
 	"#/server/guest-book-pending-logic"
 );
 // The sweep is the LIFECYCLE's, not this tool's, since #812.
+const { fillBlankGuestBookContact } = await import("#/server/guest-book-apply");
+const { matchGuest } = await import("#/server/guest-pipeline-logic");
 const { resolvePending, sweepExpiredPendingPlans } = await import(
 	"#/server/mcp-pending-logic"
 );
@@ -1254,5 +1257,511 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 		// The row inside the window still explains itself, which is what stops
 		// AC11 and AC12 racing.
 		expect((await load(inside)).status).toBe("expired");
+	});
+
+	// --- #1895: a line for a guest already on file -------------------------
+
+	/** A guest on file, with its Person. */
+	async function addGuest(g: {
+		name: string;
+		preferredName?: string;
+		email?: string;
+		phone?: string;
+		bookEmail?: string;
+		personId?: string;
+		attended?: boolean;
+	}) {
+		const { attended, ...row } = g;
+		const [out] = await testDb
+			.insert(guests)
+			.values(
+				await withGuestPerson(
+					{ clubId: seed.clubId, stage: "prospect", ...row },
+					testDb,
+				),
+			)
+			.returning({ id: guests.id, personId: guests.personId });
+		if (!out) throw new Error("insert returned nothing");
+		if (attended) {
+			await testDb.insert(meetingAttendance).values({
+				meetingId: pastMeetingId,
+				guestId: out.id,
+				status: "present",
+			});
+		}
+		return out;
+	}
+
+	async function stored(guestId: string) {
+		const [row] = await testDb
+			.select({
+				name: guests.name,
+				preferredName: guests.preferredName,
+				bookEmail: guests.bookEmail,
+				email: people.email,
+				phone: people.phone,
+			})
+			.from(guests)
+			.innerJoin(people, eq(people.id, guests.personId))
+			.where(eq(guests.id, guestId));
+		if (!row) throw new Error("guest is gone");
+		return row;
+	}
+
+	async function edit(
+		pendingId: string,
+		change: Parameters<typeof patchPendingPlan>[0]["edit"],
+	) {
+		return editable(
+			await patchPendingPlan({
+				pendingId,
+				userId: seed.adminUserId,
+				edit: change,
+			}),
+		);
+	}
+
+	/** Point line `index` at a guest, the way the page's picker does. */
+	async function pointAt(pendingId: string, guestId: string, index = 0) {
+		const view = editable(await load(pendingId));
+		return edit(pendingId, {
+			kind: "resolve",
+			id: view.entries[index]?.id as string,
+			resolve: { kind: "existing", guestId },
+		});
+	}
+
+	function apply(pendingId: string, planHash: string) {
+		return applyPendingPlan({
+			pendingId,
+			userId: seed.adminUserId,
+			planHash,
+		});
+	}
+
+	const ALEX = {
+		name: "Alexander Smith",
+		email: "alex@example.com",
+		phone: "+15552223333",
+	};
+
+	it.each([
+		["not yet recorded", false],
+		["already recorded", true],
+	])("saves the missing details of a guest %s, keeping the name", async (_, attended) => {
+		const sasha = await addGuest({ name: "Sasha", attended });
+		const id = await preview([ALEX]);
+		const view = await pointAt(id, sasha.id);
+		expect(view.lines[0]).toMatchObject({
+			outcome: attended ? "already_present" : "matched",
+			changes: { email: ALEX.email, phone: ALEX.phone, rename: null },
+			notSaved: [],
+		});
+		// The delta: saving an address is what puts them on the minutes email.
+		expect(view.lines[0]?.minutesRecipient).toBe(true);
+		// This page writes something, so it is not "transcribed before".
+		expect(view.summary.probablyAlreadyTranscribed).toBe(false);
+
+		const result = await apply(id, view.planHash);
+		expect(result.ok).toBe(true);
+		expect(result.applied?.updatedGuestIds).toEqual([sasha.id]);
+		expect(await stored(sasha.id)).toMatchObject({
+			name: "Sasha",
+			preferredName: null,
+			email: ALEX.email,
+			phone: ALEX.phone,
+		});
+		const after = await rows();
+		expect(after.guests).toHaveLength(1);
+		expect(after.attendance).toHaveLength(1);
+	});
+
+	it("renames only when the officer chooses it, survives a reload, and can be undone", async () => {
+		const sasha = await addGuest({ name: "Sasha" });
+		const id = await preview([ALEX]);
+		const pointed = await pointAt(id, sasha.id);
+		expect(pointed.lines[0]?.renameOffer).toEqual({
+			name: "Alexander Smith",
+			preferredName: "Sasha",
+		});
+		expect(pointed.lines[0]?.changes?.rename).toBeNull();
+		const entryId = pointed.entries[0]?.id as string;
+
+		await edit(id, { kind: "rename", id: entryId, guestId: sasha.id });
+		const reloaded = editable(await load(id));
+		expect(reloaded.entries[0]?.renameGuestId).toBe(sasha.id);
+		expect(reloaded.lines[0]?.changes?.rename).not.toBeNull();
+
+		const undone = await edit(id, {
+			kind: "rename",
+			id: entryId,
+			guestId: null,
+		});
+		expect(undone.entries[0]).not.toHaveProperty("renameGuestId");
+		expect(undone.lines[0]?.changes?.rename).toBeNull();
+
+		const chosen = await edit(id, {
+			kind: "rename",
+			id: entryId,
+			guestId: sasha.id,
+		});
+		expect((await apply(id, chosen.planHash)).ok).toBe(true);
+		expect(await stored(sasha.id)).toMatchObject({
+			name: "Alexander Smith",
+			preferredName: "Sasha",
+		});
+	});
+
+	it("takes the line's goes-by name, else keeps the guest's", async () => {
+		const own = await addGuest({ name: "Sasha", preferredName: "Sash" });
+		const id = await preview([
+			{ name: "Alexander Smith", preferredName: "Alex" },
+			{ name: "Alexander Jones" },
+		]);
+		const other = await addGuest({ name: "Zed", preferredName: "Zee" });
+		await pointAt(id, own.id, 0);
+		const view = await pointAt(id, other.id, 1);
+		expect(view.lines[0]?.renameOffer).toEqual({
+			name: "Alexander Smith",
+			preferredName: "Alex",
+		});
+		expect(view.lines[1]?.renameOffer).toEqual({
+			name: "Alexander Jones",
+			preferredName: "Zee",
+		});
+	});
+
+	it("does not apply a name choice made for a different guest", async () => {
+		const first = await addGuest({ name: "Sasha" });
+		const second = await addGuest({ name: "Misha" });
+		const id = await preview([{ name: "Alexander Smith" }]);
+		const view = await pointAt(id, first.id);
+		await edit(id, {
+			kind: "rename",
+			id: view.entries[0]?.id as string,
+			guestId: first.id,
+		});
+		const moved = await pointAt(id, second.id);
+		expect(moved.lines[0]?.changes).toBeNull();
+		expect((await apply(id, moved.planHash)).ok).toBe(true);
+		expect((await stored(second.id)).name).toBe("Misha");
+		expect((await stored(first.id)).name).toBe("Sasha");
+	});
+
+	it("keeps a different value on file, and shows both", async () => {
+		const g = await addGuest({
+			name: "Alexander Smith",
+			email: "old@example.com",
+			phone: "+15550000000",
+		});
+		const id = await preview([ALEX]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.changes).toBeNull();
+		expect(view.lines[0]?.notSaved).toEqual([
+			{
+				field: "email",
+				value: ALEX.email,
+				reason: "different",
+				onFile: "old@example.com",
+			},
+			{
+				field: "phone",
+				value: ALEX.phone,
+				reason: "different",
+				onFile: "+15550000000",
+			},
+		]);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect(await stored(g.id)).toMatchObject({
+			email: "old@example.com",
+			phone: "+15550000000",
+		});
+	});
+
+	it("treats the same value, however written, as no change", async () => {
+		await addGuest({
+			name: "Alexander Smith",
+			email: "Alex@Example.com",
+			phone: "+15552223333",
+			attended: true,
+		});
+		const id = await preview([{ ...ALEX, phone: "(555) 222-3333" }]);
+		const view = editable(await load(id));
+		expect(view.lines[0]).toMatchObject({ changes: null, notSaved: [] });
+		expect(view.summary.probablyAlreadyTranscribed).toBe(true);
+	});
+
+	it.each([
+		["a different address", "typed@example.com", 1],
+		["the same address", "note@example.com", 0],
+	])("leaves an unconfirmed guest-book address alone, given %s", async (_, lineEmail, reported) => {
+		const g = await addGuest({
+			name: "Alexander Smith",
+			bookEmail: "note@example.com",
+		});
+		const id = await preview([{ name: "Alexander Smith", email: lineEmail }]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.changes).toBeNull();
+		expect(view.lines[0]?.notSaved).toHaveLength(reported);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect(await stored(g.id)).toMatchObject({
+			bookEmail: "note@example.com",
+			email: null,
+		});
+	});
+
+	it("reports a locked contact as not saved, and records attendance", async () => {
+		// A guest card on a member's Person: the roster's contact, not the card's.
+		const [member] = await testDb
+			.select({ personId: members.personId })
+			.from(members)
+			.where(eq(members.id, seed.memberId));
+		const g = await addGuest({
+			name: "Alexander Smith",
+			personId: member?.personId,
+		});
+		const id = await preview([{ name: ALEX.name, phone: ALEX.phone }]);
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.changes).toBeNull();
+		expect(view.lines[0]?.notSaved).toEqual([
+			{
+				field: "phone",
+				value: ALEX.phone,
+				reason: "locked",
+				refusal: "signed_in",
+			},
+		]);
+		expect(view.blocking).toEqual([]);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await stored(g.id)).phone).toBeNull();
+		expect((await rows()).attendance).toHaveLength(1);
+	});
+
+	it("reports a detail another guest holds as not saved, and records attendance", async () => {
+		await addGuest({
+			name: "Holder One",
+			email: ALEX.email.toUpperCase(),
+		});
+		await addGuest({ name: "Holder Two", phone: ALEX.phone });
+		const g = await addGuest({ name: "Sasha" });
+		const id = await preview([ALEX]);
+		// The line matches the holder by email, so the officer points it.
+		const view = await pointAt(id, g.id);
+		expect(view.lines[0]?.notSaved).toEqual([
+			{ field: "email", value: ALEX.email, reason: "held_by_other" },
+			{ field: "phone", value: ALEX.phone, reason: "held_by_other" },
+		]);
+		expect(view.lines[0]?.minutesRecipient).toBe(false);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect(await stored(g.id)).toMatchObject({ email: null, phone: null });
+		expect((await rows()).attendance).toHaveLength(1);
+	});
+
+	it("does not give two guests on one page the same detail", async () => {
+		const a = await addGuest({ name: "Sasha" });
+		const b = await addGuest({ name: "Misha" });
+		const id = await preview([
+			{ name: "Line One", email: "shared@example.com" },
+			{ name: "Line Two", email: "shared@example.com" },
+		]);
+		// Line two is a duplicate of line one until both are pointed.
+		await pointAt(id, a.id, 0);
+		const view = await pointAt(id, b.id, 1);
+		expect(view.lines[1]?.notSaved[0]?.reason).toBe("held_by_other");
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await stored(b.id)).email).toBeNull();
+	});
+
+	it("fills a blank once, from the first line for a guest that has a value", async () => {
+		const g = await addGuest({ name: "Sasha" });
+		const id = await preview([
+			{ name: "Sasha" },
+			{ name: "Alexander Smith", email: "first@example.com" },
+			{ name: "Alex Smith", email: "second@example.com", phone: ALEX.phone },
+		]);
+		await pointAt(id, g.id, 0);
+		await pointAt(id, g.id, 1);
+		const view = await pointAt(id, g.id, 2);
+		expect(view.lines.map((l) => l.changes?.email ?? null)).toEqual([
+			null,
+			"first@example.com",
+			null,
+		]);
+		expect(view.lines[2]?.changes?.phone).toBe(ALEX.phone);
+		expect(view.lines[2]?.notSaved).toEqual([
+			{
+				field: "email",
+				value: "second@example.com",
+				reason: "different",
+				onFile: "first@example.com",
+			},
+		]);
+		const result = await apply(id, view.planHash);
+		expect(result.ok).toBe(true);
+		expect(result.applied?.attendanceRecorded).toBe(1);
+		expect(await stored(g.id)).toMatchObject({
+			email: "first@example.com",
+			phone: ALEX.phone,
+		});
+	});
+
+	it.each([
+		[
+			"the line's goes-by name",
+			{ name: "Sasha" },
+			{ name: "Alexander Smith", preferredName: "Sasha" },
+		],
+		[
+			"the guest's goes-by name",
+			{ name: "Alexander Smith", preferredName: "Sasha" },
+			{ name: "Sasha" },
+		],
+	])("suggests a guest matched on %s, never automatically", async (_, onFile, line) => {
+		const g = await addGuest(onFile);
+		for (const extra of [{}, { email: "new@example.com" }]) {
+			const view = editable(await load(await preview([{ ...line, ...extra }])));
+			expect(view.lines[0]?.outcome).toBe("ambiguous");
+			expect(view.blocking[0]?.candidates).toEqual([
+				expect.objectContaining({ kind: "guest", guestId: g.id }),
+			]);
+		}
+	});
+
+	it("hints at a member matched on the line's goes-by name", async () => {
+		await testDb
+			.update(members)
+			.set({ preferredName: "Sasha" })
+			.where(eq(members.id, seed.memberId));
+		const view = editable(
+			await load(await preview([{ name: "Zed Q", preferredName: "Sasha" }])),
+		);
+		expect(view.blocking[0]?.candidates).toEqual([
+			expect.objectContaining({ kind: "member", memberId: seed.memberId }),
+		]);
+	});
+
+	it("points a new line at any guest of the club, and undoes it", async () => {
+		const g = await addGuest({ name: "Bo" });
+		const id = await preview([ALEX]);
+		const before = editable(await load(id));
+		expect(before.lines[0]?.outcome).toBe("new");
+		expect(before.guests.map((x) => x.guestId)).toContain(g.id);
+
+		const pointed = await pointAt(id, g.id);
+		expect(pointed.lines[0]?.outcome).toBe("matched");
+
+		const undone = await edit(id, {
+			kind: "resolve",
+			id: before.entries[0]?.id as string,
+			resolve: null,
+		});
+		expect(undone.lines[0]?.outcome).toBe("new");
+		expect(undone.planHash).toBe(before.planHash);
+	});
+
+	it.each([
+		["an address", { email: "elsewhere@example.com" }],
+		["a number", { phone: "+15557778888" }],
+		["the goes-by name", { preferredName: "Changed" }],
+	])("is stale when %s of the guest changes between render and click", async (_, change) => {
+		const g = await addGuest({ name: "Sasha" });
+		const id = await preview([ALEX]);
+		const view = await pointAt(id, g.id);
+		if ("preferredName" in change) {
+			await testDb.update(guests).set(change).where(eq(guests.id, g.id));
+		} else {
+			await setGuestContact(g.id, change);
+		}
+		const before = await stored(g.id);
+
+		const result = await apply(id, view.planHash);
+		expect(result.ok).toBe(false);
+		expect(result.message).toMatch(/changed since/i);
+		expect(await stored(g.id)).toEqual(before);
+		expect((await rows()).attendance).toHaveLength(0);
+	});
+
+	it("opens and applies a page stored before the name choice existed", async () => {
+		const g = await addGuest({
+			name: "Alexander Smith",
+			email: ALEX.email,
+		});
+		const id = await preview([{ name: "Placeholder" }]);
+		await testDb
+			.update(mcpPendingPlans)
+			.set({
+				payload: {
+					meetingDate: pastMeetingDate,
+					entries: [{ id: "old-1", ...ALEX }],
+				},
+			})
+			.where(eq(mcpPendingPlans.id, id));
+		const view = editable(await load(id));
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await stored(g.id)).phone).toBe(ALEX.phone);
+	});
+
+	it("will not write a guest contact past the ownership and blank rules", async () => {
+		const [member] = await testDb
+			.select({ personId: members.personId })
+			.from(members)
+			.where(eq(members.id, seed.memberId));
+		const locked = await addGuest({
+			name: "Card",
+			personId: member?.personId,
+		});
+		const filled = await addGuest({
+			name: "Filled",
+			email: "kept@example.com",
+			phone: "+15551110000",
+		});
+		const blank = await addGuest({ name: "Blank" });
+		const other = await seedClub();
+		try {
+			const attempt = (
+				clubId: string,
+				personId: string,
+				field: "email" | "phone",
+			) =>
+				testDb.transaction((tx) =>
+					fillBlankGuestBookContact(
+						tx,
+						clubId,
+						personId,
+						field,
+						field === "email" ? "w@example.com" : "+15554443333",
+					),
+				);
+			for (const field of ["email", "phone"] as const) {
+				expect(await attempt(seed.clubId, locked.personId, field)).toBe(false);
+				expect(await attempt(seed.clubId, filled.personId, field)).toBe(false);
+				// No guest row of THAT club on this Person.
+				expect(await attempt(other.clubId, blank.personId, field)).toBe(false);
+				expect(await attempt(seed.clubId, blank.personId, field)).toBe(true);
+			}
+			expect((await stored(filled.id)).email).toBe("kept@example.com");
+			expect((await stored(filled.id)).phone).toBe("+15551110000");
+		} finally {
+			await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+		}
+	});
+
+	it("never suggests a goes-by name as an automatic match on the public matcher", () => {
+		// `matchGuest` is the public guest book's rule and must not read it.
+		expect(
+			matchGuest(
+				[
+					{
+						id: "g",
+						name: "Alexander Smith",
+						preferredName: "Sasha",
+						email: null,
+						phone: "+15552223333",
+						createdAt: new Date(0),
+					},
+				],
+				{ name: "Sasha", email: null, phone: "+15552223333" },
+			).outcome,
+		).toBe("ambiguous");
 	});
 });

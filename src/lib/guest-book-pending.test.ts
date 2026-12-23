@@ -202,3 +202,27 @@ describe("the confirm link", () => {
 		expect(guestBookConfirmPath("p-1")).toBe("/guest-book/p-1");
 	});
 });
+
+describe("the name choice (#1895)", () => {
+	const entries: PendingEntry[] = [{ id: "a", name: "Alexander Smith" }];
+	const chosen = applyPendingEntryEdit(entries, {
+		kind: "rename",
+		id: "a",
+		guestId: "g-1",
+	});
+
+	it("is stored on the entry, planned, and removed again when undone", () => {
+		expect(chosen[0]?.renameGuestId).toBe("g-1");
+		expect(pendingPlanArgs(chosen).entries[0]?.renameGuestId).toBe("g-1");
+		const undone = applyPendingEntryEdit(chosen, {
+			kind: "rename",
+			id: "a",
+			guestId: null,
+		});
+		expect(undone).toEqual(entries);
+		expect(undone[0]).not.toHaveProperty("renameGuestId");
+		expect(pendingPlanArgs(undone).entries[0]).not.toHaveProperty(
+			"renameGuestId",
+		);
+	});
+});

@@ -59,6 +59,12 @@ export const patchSchema = z
 					.nullable(),
 			}),
 			z.object({
+				kind: z.literal("rename"),
+				id: z.string().min(1),
+				// Null undoes the choice.
+				guestId: z.string().uuid().nullable(),
+			}),
+			z.object({
 				kind: z.literal("dropped"),
 				id: z.string().min(1),
 				dropped: z.boolean(),
@@ -111,6 +117,7 @@ const storedEntrySchema = z.object({
 	email: z.string().optional(),
 	phone: z.string().optional(),
 	dropped: z.boolean().optional(),
+	renameGuestId: z.string().min(1).optional(),
 	resolve: z
 		.discriminatedUnion("kind", [
 			z.object({ kind: z.literal("existing"), guestId: z.string().min(1) }),

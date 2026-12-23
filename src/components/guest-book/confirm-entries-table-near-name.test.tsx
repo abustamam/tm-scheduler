@@ -43,6 +43,9 @@ const line = (entryId: string): ConfirmLine => ({
 	via: null,
 	matchedName: null,
 	minutesRecipient: false,
+	changes: null,
+	notSaved: [],
+	renameOffer: null,
 });
 const item = (
 	entryId: string,
@@ -60,6 +63,7 @@ function mount(entries: PendingEntry[], blocking: ConfirmBlockingItem[]) {
 			entries={entries}
 			lines={entries.map((e) => line(e.id))}
 			blocking={blocking}
+			guests={[]}
 			busy={false}
 			onEdit={() => {}}
 			draft={() => undefined}

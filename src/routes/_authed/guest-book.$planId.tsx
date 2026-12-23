@@ -119,12 +119,22 @@ function GuestBookConfirm() {
 			});
 			setView(result.view);
 			if (result.ok && result.applied) {
-				const { newGuestIds, matchedGuestIds, attendanceRecorded } =
-					result.applied;
+				const {
+					newGuestIds,
+					matchedGuestIds,
+					updatedGuestIds,
+					attendanceRecorded,
+				} = result.applied;
+				const updated =
+					updatedGuestIds.length > 0
+						? ` Updated ${updatedGuestIds.length} guest${
+								updatedGuestIds.length === 1 ? "" : "s"
+							} on file.`
+						: "";
 				toast.success(
 					`Recorded ${attendanceRecorded} visitor${
 						attendanceRecorded === 1 ? "" : "s"
-					} — ${newGuestIds.length} new, ${matchedGuestIds.length} already on file.`,
+					} — ${newGuestIds.length} new, ${matchedGuestIds.length} already on file.${updated}`,
 				);
 			} else if (result.message) {
 				// A refusal comes back as data with a fresh plan beside it, never as
@@ -270,6 +280,7 @@ function GuestBookConfirm() {
 			<ConfirmEntriesTable
 				entries={view.entries}
 				lines={view.lines}
+				guests={view.guests}
 				blocking={view.blocking}
 				busy={busy}
 				onEdit={runEdit}

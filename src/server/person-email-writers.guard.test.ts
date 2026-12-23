@@ -166,6 +166,19 @@ const WAIVERS: Array<{
 			"fills a blank keeper-Person email from the absorbed guest-only Person (#1609)",
 		requiresGuestContactWritable: true,
 	},
+	// A guest-book page filling a BLANK on a guest already on file (#1895), from
+	// an admin's confirm click. Club-reachable. The UPDATE carries
+	// `guestContactWritable(clubId)` and the blank test in its own WHERE: an
+	// address on file is never overwritten, and a member's or signed-in Person is
+	// never written from a paper page.
+	{
+		file: "server/guest-book-apply.ts",
+		fn: "fillBlankGuestBookContact",
+		sites: 1,
+		reason:
+			"fills a blank email on a guest-only unbound Person this club holds a guest row on, from the guest-book confirm page (#1895)",
+		requiresGuestContactWritable: true,
+	},
 	// The anonymous guest book does NOT appear here since #1157: an address typed
 	// without a session is a club's note on its own guest row (`guests.book_email`),
 	// never a `people.email` write. `guest-book-email.guard.test.ts` holds that.
