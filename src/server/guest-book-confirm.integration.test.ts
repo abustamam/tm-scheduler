@@ -21,6 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import {
 	activityLog,
 	apiTokens,
@@ -2180,6 +2181,129 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 			"Aaron Boyd",
 		);
 		expect(view.blocking[0]?.candidates[0]?.name).toBe("Aaron Boyd");
+	});
+
+	// --- #1911: a line that matches an earlier NEW visitor on the page --------
+
+	const QUINN = { name: "Quinn Zed", email: HOUSEHOLD };
+
+	/** Every guest a line's question offers must be an answer the edit takes. */
+	function offeredIds(view: ReturnType<typeof editable>, line: number) {
+		const item = view.blocking.find(
+			(b) => b.entryId === view.entries[line]?.id,
+		);
+		if (!item) throw new Error(`line ${line} has no question`);
+		const ids = item.candidates.flatMap((c) =>
+			c.kind === "guest" ? [c.guestId] : [],
+		);
+		for (const id of ids) {
+			expect(z.string().uuid().safeParse(id).success).toBe(true);
+		}
+		return { ids, message: item.message };
+	}
+
+	function answerNew(pendingId: string, view: View, line: number) {
+		return edit(pendingId, {
+			kind: "resolve",
+			id: editable(view).entries[line]?.id as string,
+			resolve: { kind: "new" },
+		});
+	}
+
+	it("keeps a guest's own line when an earlier new visitor shares their email", async () => {
+		const bob = await addGuest(BOB);
+		const id = await preview([QUINN, { ...BOB, email: HOUSEHOLD }]);
+		const view = editable(await load(id));
+		expect(view.blocking).toEqual([]);
+		expect(view.lines.map((l) => [l.outcome, l.guestId])).toEqual([
+			["new", null],
+			["matched", bob.id],
+		]);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await rows()).attendance).toHaveLength(2);
+	});
+
+	it.each([
+		["email", { email: HOUSEHOLD }, "that email."],
+		["phone number", { phone: ALEX.phone }, "that phone number."],
+		[
+			"email and phone number",
+			{ email: HOUSEHOLD, phone: ALEX.phone },
+			"that email and phone number.",
+		],
+	])("asks about a second new visitor who shares a new visitor's %s", async (_, contact, what) => {
+		const id = await preview([
+			{ name: "Quinn Zed", ...contact },
+			{ name: "Jane Roe", ...contact },
+		]);
+		const view = editable(await load(id));
+		expect(view.lines.map((l) => l.outcome)).toEqual(["new", "ambiguous"]);
+		const { ids, message } = offeredIds(view, 1);
+		expect(ids).toEqual([]);
+		expect(message).toContain(`an earlier line on this page saves ${what}`);
+		expect(message).toContain("Drop this line if it is the same visitor");
+		expect(message).not.toMatch(/on file/);
+
+		const answered = await answerNew(id, view, 1);
+		expect((await apply(id, answered.planHash)).ok).toBe(true);
+		const after = await rows();
+		expect(after.guests).toHaveLength(2);
+		expect(after.attendance).toHaveLength(2);
+	});
+
+	it("says the two lines share a name when neither has any contact", async () => {
+		const id = await preview([{ name: "Jane Roe" }, { name: "Jane Roe" }]);
+		const view = editable(await load(id));
+		const { ids, message } = offeredIds(view, 1);
+		expect(ids).toEqual([]);
+		expect(message).toContain("an earlier line on this page has the same name");
+		expect(message).not.toMatch(/on file|saves that/);
+		const answered = await answerNew(id, view, 1);
+		expect((await apply(id, answered.planHash)).ok).toBe(true);
+		expect((await rows()).guests).toHaveLength(2);
+	});
+
+	it("offers the stored guest, and nothing unpickable, after a same-phone new visitor", async () => {
+		const sasha = await addGuest({ name: "Sasha" });
+		const id = await preview([
+			{ name: "Alexander Smith", phone: ALEX.phone },
+			{ name: "Jordan Vale", phone: ALEX.phone },
+			{ name: "Morgan Hale", phone: ALEX.phone },
+		]);
+		const pointed = await pointAt(id, sasha.id);
+		const view = await answerNew(id, pointed, 1);
+		expect(view.lines[2]?.outcome).toBe("ambiguous");
+		expect(offeredIds(view, 2).ids).toEqual([sasha.id]);
+		const picked = await pointAt(id, sasha.id, 2);
+		expect(picked.blocking).toEqual([]);
+	});
+
+	it("asks about a repeated visitor's line that carries a stored guest's phone", async () => {
+		const sasha = await addGuest({ name: "Sasha", phone: ALEX.phone });
+		const id = await preview([{ name: ALEX.name, email: ALEX.email }, ALEX]);
+		const view = editable(await load(id));
+		expect(view.lines.map((l) => l.outcome)).toEqual(["new", "ambiguous"]);
+		expect(offeredIds(view, 1).ids).toEqual([sasha.id]);
+	});
+
+	it("absorbs a repeated line once the earlier one answered for that phone", async () => {
+		await addGuest({ name: "Sasha", phone: ALEX.phone });
+		const id = await preview([ALEX, ALEX]);
+		const view = await answerNew(id, await load(id), 0);
+		expect(view.lines.map((l) => l.outcome)).toEqual([
+			"new",
+			"already_present",
+		]);
+	});
+
+	it("absorbs a repeated new visitor even when another guest holds their email", async () => {
+		await addGuest({ name: "Bob Tanner", email: HOUSEHOLD });
+		const id = await preview([QUINN, QUINN]);
+		const view = await answerNew(id, await load(id), 0);
+		expect(view.lines.map((l) => l.outcome)).toEqual([
+			"new",
+			"already_present",
+		]);
 	});
 
 	const queryFailure = (code: string) =>
