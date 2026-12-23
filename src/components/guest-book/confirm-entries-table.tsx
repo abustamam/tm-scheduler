@@ -34,11 +34,17 @@ import type {
 	PendingEntryEdit,
 	PendingEntryField,
 } from "#/lib/guest-book-pending";
+import { GUEST_CONTACT_REFUSAL_MESSAGES } from "#/lib/guest-contact";
 import type {
 	ConfirmBlockingItem,
+	ConfirmGuestOption,
 	ConfirmLine,
 } from "#/server/guest-book-pending-logic";
-import type { GuestBookCandidate } from "#/server/guest-book-plan";
+import type {
+	ContactNotSaved,
+	GuestBookCandidate,
+	GuestName,
+} from "#/server/guest-book-plan";
 
 /** What each outcome means, in the words a transcriber is thinking in. */
 const OUTCOME_LABEL: Record<string, string> = {
@@ -66,7 +72,7 @@ export const memberHintsOf = (candidates: GuestBookCandidate[]) =>
  */
 export function selectValue(
 	resolve: PendingEntry["resolve"],
-	options: GuestCandidate[],
+	options: { guestId: string }[],
 ): string {
 	if (resolve?.kind === "new") return "new";
 	if (
@@ -78,6 +84,43 @@ export function selectValue(
 	return "";
 }
 
+const FIELD_LABEL = { email: "Email", phone: "Phone" } as const;
+
+/** Why one detail on a line is not being saved, with both values when they differ. */
+export function notSavedText(n: ContactNotSaved): string {
+	const label = FIELD_LABEL[n.field];
+	if (n.reason === "different") {
+		if (n.fromEarlierLine) {
+			return `An earlier line on this page saves ${label.toLowerCase()} ${n.onFile}. This line says ${n.value}. Not changed.`;
+		}
+		return `${label} on file is ${n.onFile}. This line says ${n.value}. Not changed.`;
+	}
+	const why =
+		n.reason === "locked"
+			? GUEST_CONTACT_REFUSAL_MESSAGES[n.refusal]
+			: "Another guest in this club has it.";
+	return `${label} ${n.value} will not be saved. ${why}`;
+}
+
+/** The result of choosing to rename, stated in full. */
+export const renameText = (n: GuestName) =>
+	`Rename to ${n.name}${n.preferredName ? `, goes by ${n.preferredName}` : ""}`;
+
+/** One option in a guest picker: the name, goes-by name and contact. */
+const optionText = (c: {
+	name: string;
+	preferredName?: string | null;
+	email: string | null;
+	phone: string | null;
+}) =>
+	[
+		c.preferredName ? `${c.name} (${c.preferredName})` : c.name,
+		c.email,
+		c.phone,
+	]
+		.filter(Boolean)
+		.join(" · ");
+
 const CELL = "px-3 py-2 align-top";
 const HEAD =
 	"px-3 py-2 text-left text-xs font-bold tracking-[0.06em] text-muted-foreground uppercase";
@@ -86,6 +129,8 @@ export interface ConfirmEntriesTableProps {
 	entries: PendingEntry[];
 	lines: ConfirmLine[];
 	blocking: ConfirmBlockingItem[];
+	/** Every guest of the club, for pointing a `new` line at one of them. */
+	guests: ConfirmGuestOption[];
 	busy: boolean;
 	onEdit: (edit: PendingEntryEdit) => void;
 	/**
@@ -103,6 +148,7 @@ export function ConfirmEntriesTable({
 	entries,
 	lines,
 	blocking,
+	guests,
 	busy,
 	onEdit,
 	draft,
@@ -176,7 +222,14 @@ export function ConfirmEntriesTable({
 						const ambiguity = problems.find(
 							(p) => p.code === "AMBIGUOUS_GUEST",
 						);
-						const guestOptions = guestOptionsOf(ambiguity?.candidates ?? []);
+						const candidates = guestOptionsOf(ambiguity?.candidates ?? []);
+						// An unanswered ambiguity offers its own candidates. A `new`
+						// line, and an answered one (so it can be undone), offers every
+						// guest of the club.
+						const answered = Boolean(entry.resolve);
+						const showPicker =
+							Boolean(ambiguity) || answered || line?.outcome === "new";
+						const guestOptions = ambiguity && !answered ? candidates : guests;
 						const memberHints = memberHintsOf(ambiguity?.candidates ?? []);
 						return (
 							<tr
@@ -190,76 +243,130 @@ export function ConfirmEntriesTable({
 								<td className={CELL}>{field(entry, "preferredName")}</td>
 								<td className={CELL}>{field(entry, "email")}</td>
 								<td className={CELL}>{field(entry, "phone")}</td>
-								<td className={`${CELL} min-w-[14rem]`}>
-									{entry.dropped ? (
-										<span className="text-xs font-semibold text-muted-foreground">
-											Dropped — this line will not be recorded
-										</span>
-									) : (
-										<>
-											<span className="text-xs font-bold text-foreground">
-												{OUTCOME_LABEL[line?.outcome ?? ""] ?? "—"}
+								<td className={CELL}>
+									{/* A FIXED width (#1895): a long email is one unbreakable word
+									    and a `<select>` is as wide as its longest option, so an
+									    auto column outgrew the phone's scroll box. */}
+									<div className="w-64 [overflow-wrap:anywhere]">
+										{entry.dropped ? (
+											<span className="text-xs font-semibold text-muted-foreground">
+												Dropped — this line will not be recorded
 											</span>
-											{line?.matchedName ? (
-												<span className="block text-xs text-muted-foreground">
-													On file as {line.matchedName}
+										) : (
+											<>
+												<span className="text-xs font-bold text-foreground">
+													{OUTCOME_LABEL[line?.outcome ?? ""] ?? "—"}
 												</span>
-											) : null}
-											{problems.map((p) => (
-												<span
-													key={`${p.code}-${p.message}`}
-													className="mt-1 block text-xs font-semibold text-destructive"
-												>
-													{p.message}
-												</span>
-											))}
-											{ambiguity ? (
-												<select
-													aria-label={`Resolve ${entry.name}`}
-													className="mt-1.5 h-9 w-full rounded-lg border border-border bg-surface-raised px-2 text-xs"
-													disabled={busy}
-													value={selectValue(entry.resolve, guestOptions)}
-													onChange={(e) => {
-														const v = e.target.value;
-														onEdit({
-															kind: "resolve",
-															id: entry.id,
-															resolve:
-																v === ""
-																	? null
-																	: v === "new"
-																		? { kind: "new" }
-																		: { kind: "existing", guestId: v },
-														});
-													}}
-												>
-													<option value="">Who is this?</option>
-													{/* UNMASKED — see the module header. */}
-													{guestOptions.map((c) => (
-														<option key={c.guestId} value={c.guestId}>
-															{[c.name, c.email, c.phone]
-																.filter(Boolean)
-																.join(" · ")}
+												{line?.matchedName ? (
+													<span className="block text-xs text-muted-foreground">
+														On file as {line.matchedName}
+													</span>
+												) : null}
+												{line?.changes?.email ? (
+													<span className="block text-xs text-foreground">
+														Will save email {line.changes.email}
+													</span>
+												) : null}
+												{line?.changes?.phone ? (
+													<span className="block text-xs text-foreground">
+														Will save phone {line.changes.phone}
+													</span>
+												) : null}
+												{line?.notSaved.map((n) => (
+													<span
+														key={n.field}
+														className="mt-1 block text-xs text-muted-foreground"
+													>
+														{notSavedText(n)}
+													</span>
+												))}
+												{line?.renameOffer && line.guestId ? (
+													<label className="mt-1.5 flex items-start gap-2 text-xs text-foreground">
+														<input
+															type="checkbox"
+															className="mt-0.5 size-4 shrink-0"
+															disabled={busy}
+															checked={entry.renameGuestId === line.guestId}
+															onChange={(e) =>
+																onEdit({
+																	kind: "rename",
+																	id: entry.id,
+																	guestId: e.target.checked
+																		? line.guestId
+																		: null,
+																})
+															}
+														/>
+														<span>
+															{renameText(line.renameOffer)}
+															{line.renameFrom?.preferredName &&
+															line.renameFrom.preferredName !==
+																line.renameOffer.preferredName ? (
+																<span className="block text-muted-foreground">
+																	Replaces the goes-by name{" "}
+																	{line.renameFrom.preferredName}.
+																</span>
+															) : null}
+														</span>
+													</label>
+												) : null}
+												{problems.map((p) => (
+													<span
+														key={`${p.code}-${p.message}`}
+														className="mt-1 block text-xs font-semibold text-destructive"
+													>
+														{p.message}
+													</span>
+												))}
+												{showPicker ? (
+													<select
+														aria-label={`Resolve ${entry.name}`}
+														className="mt-1.5 h-9 w-full rounded-lg border border-border bg-surface-raised px-2 text-xs"
+														disabled={busy}
+														value={selectValue(entry.resolve, guestOptions)}
+														onChange={(e) => {
+															const v = e.target.value;
+															onEdit({
+																kind: "resolve",
+																id: entry.id,
+																resolve:
+																	v === ""
+																		? null
+																		: v === "new"
+																			? { kind: "new" }
+																			: { kind: "existing", guestId: v },
+															});
+														}}
+													>
+														<option value="">
+															{ambiguity
+																? "Who is this?"
+																: answered
+																	? "Undo my answer"
+																	: "Already a guest? Pick them"}
 														</option>
-													))}
-													<option value="new">Someone new</option>
-												</select>
-											) : null}
-											{/* A member is a hint, never an answer: picking one would
-											    resolve the line to someone who is not a guest. */}
-											{memberHints.map((c) => (
-												<span
-													key={c.memberId}
-													className="mt-1 block text-xs text-muted-foreground"
-												>
-													Possibly member{" "}
-													{[c.name, c.email, c.phone]
-														.filter(Boolean)
-														.join(" · ")}
-												</span>
-											))}
-										</>
-									)}
+														{/* UNMASKED — see the module header. */}
+														{guestOptions.map((c) => (
+															<option key={c.guestId} value={c.guestId}>
+																{optionText(c)}
+															</option>
+														))}
+														<option value="new">Someone new</option>
+													</select>
+												) : null}
+												{/* A member is a hint, never an answer: picking one would
+												    resolve the line to someone who is not a guest. */}
+												{memberHints.map((c) => (
+													<span
+														key={c.memberId}
+														className="mt-1 block text-xs text-muted-foreground"
+													>
+														Possibly member {optionText(c)}
+													</span>
+												))}
+											</>
+										)}
+									</div>
 								</td>
 								<td className={`${CELL} whitespace-nowrap`}>
 									<Button

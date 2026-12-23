@@ -54,6 +54,7 @@ describe("the guest-book confirm route's wiring (#806)", () => {
 		"entries={view.entries}",
 		"lines={view.lines}",
 		"blocking={view.blocking}",
+		"guests={view.guests}",
 		"busy={busy}",
 		"onEdit={runEdit}",
 	]) {

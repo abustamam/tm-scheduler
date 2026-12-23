@@ -57,6 +57,11 @@ export interface PendingEntry {
 	dropped?: boolean;
 	/** The answer to an `AMBIGUOUS_GUEST` item, carried per entry (see header). */
 	resolve?: PendingEntryResolve;
+	/**
+	 * The officer chose to rename THIS guest to this line's name (#1895). Keyed by
+	 * the guest, so a line that later resolves to somebody else renames nobody.
+	 */
+	renameGuestId?: string;
 }
 
 /**
@@ -118,6 +123,7 @@ export interface PendingPlanArgs {
 		preferredName?: string;
 		email?: string;
 		phone?: string;
+		renameGuestId?: string;
 	}[];
 	resolve: Record<string, string>;
 }
@@ -143,6 +149,7 @@ export function pendingPlanArgs(entries: PendingEntry[]): PendingPlanArgs {
 			...(e.preferredName ? { preferredName: e.preferredName } : {}),
 			...(e.email ? { email: e.email } : {}),
 			...(e.phone ? { phone: e.phone } : {}),
+			...(e.renameGuestId ? { renameGuestId: e.renameGuestId } : {}),
 		})),
 		resolve,
 	};
@@ -170,6 +177,8 @@ export type PendingEntryEdit =
 	| { kind: "field"; id: string; field: PendingEntryField; value: string }
 	/** `null` puts an answered line back to ambiguous. */
 	| { kind: "resolve"; id: string; resolve: PendingEntryResolve | null }
+	/** `null` undoes the name choice. */
+	| { kind: "rename"; id: string; guestId: string | null }
 	| { kind: "dropped"; id: string; dropped: boolean };
 
 /**
@@ -199,6 +208,12 @@ export function applyPendingEntryEdit(
 			else delete next.resolve;
 			return next;
 		}
+		if (edit.kind === "rename") {
+			const next = { ...entry };
+			if (edit.guestId) next.renameGuestId = edit.guestId;
+			else delete next.renameGuestId;
+			return next;
+		}
 		const value = edit.value.trim();
 		const next = { ...entry };
 		if (edit.field === "name") {
@@ -226,4 +241,24 @@ export function guestBookConfirmPath(pendingId: string): string {
  */
 export function guestBookConfirmUrl(origin: string, pendingId: string): string {
 	return `${origin.replace(/\/+$/, "")}${guestBookConfirmPath(pendingId)}`;
+}
+
+/** The toast after a page is recorded; no visitor sentence when none was. */
+export function recordedToast(applied: {
+	attendanceRecorded: number;
+	newGuestIds: string[];
+	matchedGuestIds: string[];
+	updatedGuestIds: string[];
+}): string {
+	const { attendanceRecorded: visitors } = applied;
+	const updated = applied.updatedGuestIds.length;
+	const sentences = [
+		visitors > 0
+			? `Recorded ${visitors} visitor${visitors === 1 ? "" : "s"} — ${applied.newGuestIds.length} new, ${applied.matchedGuestIds.length} already on file.`
+			: null,
+		updated > 0
+			? `Updated ${updated} guest${updated === 1 ? "" : "s"} on file.`
+			: null,
+	].filter(Boolean);
+	return sentences.join(" ") || "Nothing new to record.";
 }

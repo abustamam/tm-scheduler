@@ -46,6 +46,10 @@ const LINES: ConfirmLine[] = [
 		via: null,
 		matchedName: null,
 		minutesRecipient: true,
+		changes: null,
+		notSaved: [],
+		renameOffer: null,
+		renameFrom: null,
 	},
 	{
 		entryId: "e2",
@@ -54,6 +58,10 @@ const LINES: ConfirmLine[] = [
 		via: null,
 		matchedName: null,
 		minutesRecipient: false,
+		changes: null,
+		notSaved: [],
+		renameOffer: null,
+		renameFrom: null,
 	},
 ];
 
@@ -88,6 +96,7 @@ function renderTable(overrides: Partial<{ onEdit: () => void }> = {}) {
 			entries={ENTRIES}
 			lines={LINES}
 			blocking={BLOCKING}
+			guests={[]}
 			busy={false}
 			onEdit={onEdit}
 			draft={() => undefined}
@@ -148,6 +157,7 @@ describe("the confirm table shows the real values (#806)", () => {
 				entries={[{ ...ENTRIES[0], dropped: true } as PendingEntry]}
 				lines={[{ ...LINES[0], outcome: null } as ConfirmLine]}
 				blocking={[]}
+				guests={[]}
 				busy={false}
 				onEdit={() => {}}
 				draft={() => undefined}
@@ -172,6 +182,7 @@ describe("the confirm table shows the real values (#806)", () => {
 				entries={ENTRIES}
 				lines={LINES}
 				blocking={BLOCKING}
+				guests={[]}
 				busy={false}
 				onEdit={onEdit}
 				draft={() => undefined}
@@ -194,6 +205,7 @@ describe("the confirm table shows the real values (#806)", () => {
 				entries={ENTRIES}
 				lines={LINES}
 				blocking={BLOCKING}
+				guests={[]}
 				busy={false}
 				onEdit={() => {}}
 				draft={(id, field) =>
@@ -213,6 +225,7 @@ describe("the confirm table shows the real values (#806)", () => {
 				entries={ENTRIES}
 				lines={LINES}
 				blocking={BLOCKING}
+				guests={[]}
 				busy={true}
 				onEdit={() => {}}
 				draft={() => undefined}
@@ -238,5 +251,180 @@ describe("the confirm table shows the real values (#806)", () => {
 		const email = screen.getByDisplayValue("vera@example.com");
 		fireEvent.blur(email, { target: { value: "vera@example.com" } });
 		expect(onEdit).not.toHaveBeenCalled();
+	});
+});
+
+describe("a line for a guest already on file (#1895)", () => {
+	const onFile: ConfirmLine = {
+		entryId: "e1",
+		outcome: "matched",
+		guestId: "g-9",
+		via: "resolved",
+		matchedName: "Sasha",
+		minutesRecipient: false,
+		changes: { email: "vera@example.com", phone: null, rename: null },
+		notSaved: [
+			{
+				field: "phone",
+				value: "+15559876543",
+				reason: "different",
+				onFile: "+15550000000",
+			},
+		],
+		renameOffer: { name: "Vera Real", preferredName: "Sasha" },
+		renameFrom: { name: "Sasha", preferredName: null },
+	};
+
+	function show(line: ConfirmLine, entry: PendingEntry, onEdit = vi.fn()) {
+		render(
+			<ConfirmEntriesTable
+				entries={[entry]}
+				lines={[line]}
+				blocking={[]}
+				guests={[
+					{
+						guestId: "g-9",
+						name: "Sasha",
+						preferredName: null,
+						email: null,
+						phone: null,
+					},
+				]}
+				busy={false}
+				onEdit={onEdit}
+				draft={() => undefined}
+				onDraft={() => {}}
+			/>,
+		);
+		return onEdit;
+	}
+
+	const entry: PendingEntry = {
+		id: "e1",
+		name: "Vera Real",
+		resolve: { kind: "existing", guestId: "g-9" },
+	};
+
+	it("says what will be saved, and shows both values where they differ", () => {
+		show(onFile, entry);
+		expect(document.body.textContent).toContain(
+			"Will save email vera@example.com",
+		);
+		expect(document.body.textContent).toContain(
+			"Phone on file is +15550000000. This line says +15559876543.",
+		);
+	});
+
+	it.each([
+		[{ reason: "locked", refusal: "member_here" }, "They're a member here."],
+		[{ reason: "held_by_other" }, "Another guest in this club has it."],
+	] as const)("says why a detail will not be saved (%o)", (why, text) => {
+		show(
+			{
+				...onFile,
+				changes: null,
+				notSaved: [{ field: "email", value: "a@x.com", ...why }],
+			},
+			entry,
+		);
+		expect(document.body.textContent).toContain(
+			"Email a@x.com will not be saved.",
+		);
+		expect(document.body.textContent).toContain(text);
+	});
+
+	it("says which goes-by name a rename replaces", () => {
+		show(
+			{ ...onFile, renameFrom: { name: "Sasha", preferredName: "Sash" } },
+			entry,
+		);
+		expect(document.body.textContent).toContain(
+			"Replaces the goes-by name Sash.",
+		);
+	});
+
+	it("names no goes-by replacement when the rename keeps it", () => {
+		show(
+			{ ...onFile, renameFrom: { name: "Old", preferredName: "Sasha" } },
+			entry,
+		);
+		expect(document.body.textContent).not.toContain(
+			"Replaces the goes-by name",
+		);
+	});
+
+	it("says an earlier line saves the value a later line differs from", () => {
+		show(
+			{
+				...onFile,
+				changes: null,
+				notSaved: [
+					{
+						field: "email",
+						value: "b@x.com",
+						reason: "different",
+						onFile: "a@x.com",
+						fromEarlierLine: true,
+					},
+				],
+			},
+			entry,
+		);
+		expect(document.body.textContent).toContain(
+			"An earlier line on this page saves email a@x.com. This line says b@x.com. Not changed.",
+		);
+		expect(document.body.textContent).not.toContain("on file is");
+	});
+
+	it("offers the rename off by default, and reports choosing and undoing it", () => {
+		const onEdit = show(onFile, entry);
+		const box = screen.getByRole("checkbox", {
+			name: "Rename to Vera Real, goes by Sasha",
+		}) as HTMLInputElement;
+		expect(box.checked).toBe(false);
+		fireEvent.click(box);
+		expect(onEdit).toHaveBeenCalledWith({
+			kind: "rename",
+			id: "e1",
+			guestId: "g-9",
+		});
+		cleanup();
+		const undo = show(onFile, { ...entry, renameGuestId: "g-9" });
+		fireEvent.click(screen.getByRole("checkbox"));
+		expect(undo).toHaveBeenCalledWith({
+			kind: "rename",
+			id: "e1",
+			guestId: null,
+		});
+	});
+
+	it("points a new line at a guest, and can undo an answered one", () => {
+		const fresh: ConfirmLine = {
+			...onFile,
+			outcome: "new",
+			guestId: null,
+			changes: null,
+			notSaved: [],
+			renameOffer: null,
+		};
+		const onEdit = show(fresh, { id: "e1", name: "Vera Real" });
+		fireEvent.change(screen.getByLabelText("Resolve Vera Real"), {
+			target: { value: "g-9" },
+		});
+		expect(onEdit).toHaveBeenCalledWith({
+			kind: "resolve",
+			id: "e1",
+			resolve: { kind: "existing", guestId: "g-9" },
+		});
+		cleanup();
+		const undo = show(onFile, entry);
+		fireEvent.change(screen.getByLabelText("Resolve Vera Real"), {
+			target: { value: "" },
+		});
+		expect(undo).toHaveBeenCalledWith({
+			kind: "resolve",
+			id: "e1",
+			resolve: null,
+		});
 	});
 });

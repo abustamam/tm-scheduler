@@ -34,7 +34,9 @@
  * that is hashed, the plan that is executed, and the plan that is stored one
  * thing.
  */
-import { meetingAttendance } from "#/db/schema";
+import { and, eq, sql } from "drizzle-orm";
+import type { db } from "#/db";
+import { guests, meetingAttendance, people } from "#/db/schema";
 import {
 	EXPIRED_IN_LOCK_MESSAGE,
 	livePendingEntries,
@@ -43,7 +45,13 @@ import {
 	RECORDED_WHILE_OPEN_MESSAGE,
 } from "#/lib/guest-book-pending";
 import { RECORD_GUEST_BOOK_TOOL } from "#/lib/pending-plan";
+import { guestContactWritable } from "#/server/account-link-logic";
 import { logActivity } from "#/server/activity";
+import {
+	lockClubForWrite,
+	lockPersonsInOrder,
+	noKeyUpdate,
+} from "#/server/club-write-lock";
 import {
 	parseGuestBookPayload,
 	UNREADABLE_ENTRIES_MESSAGE,
@@ -59,6 +67,10 @@ import { applyPendingPlanLocked } from "#/server/mcp-pending-apply";
 
 /** The tool this apply claims rows for. Matched in the `FOR UPDATE`'s WHERE. */
 const GUEST_BOOK_TOOL = RECORD_GUEST_BOOK_TOOL;
+
+/** What the officer reads when the page they approved no longer holds. */
+const PAGE_STALE_MESSAGE =
+	"The club changed since this page was loaded. Check the refreshed plan and apply again.";
 
 export interface ApplyGuestBookPlanInput {
 	pendingId: string;
@@ -78,7 +90,49 @@ export interface ApplyGuestBookPlanResult {
 	summary: ReturnType<typeof planSummary>;
 	newGuestIds: string[];
 	matchedGuestIds: string[];
+	/** Guests already on file whose details or name this page changed. */
+	updatedGuestIds: string[];
 	attendanceRecorded: number;
+}
+
+/**
+ * Fill one BLANK contact field on a guest's Person (#1895). The officer's
+ * ownership rule and the blank test are in the UPDATE's own WHERE, so a sign-in,
+ * a membership or another writer landing after the plan was read matches nothing
+ * instead of being overwritten. False when nothing was written.
+ */
+export async function fillBlankGuestBookContact(
+	tx: Parameters<Parameters<(typeof db)["transaction"]>[0]>[0],
+	clubId: string,
+	personId: string,
+	field: "email" | "phone",
+	value: string,
+): Promise<boolean> {
+	const written =
+		field === "email"
+			? await tx
+					.update(people)
+					.set({ email: value })
+					.where(
+						and(
+							eq(people.id, personId),
+							guestContactWritable(clubId),
+							sql`coalesce(trim(${people.email}), '') = ''`,
+						),
+					)
+					.returning({ id: people.id })
+			: await tx
+					.update(people)
+					.set({ phone: value })
+					.where(
+						and(
+							eq(people.id, personId),
+							guestContactWritable(clubId),
+							sql`coalesce(trim(${people.phone}), '') = ''`,
+						),
+					)
+					.returning({ id: people.id });
+	return written.length > 0;
 }
 
 /**
@@ -130,16 +184,29 @@ export async function applyGuestBookPlan(
 			}
 
 			const args = pendingPlanArgs(entries);
-			const {
-				plan: fresh,
-				blocking,
-				meetingNumber,
-			} = await plan(
-				tx,
-				input.club,
-				{ meetingDate: payload.meetingDate, ...args },
-				input.countryCode,
-			);
+			const replan = () =>
+				plan(
+					tx,
+					input.club,
+					{ meetingDate: payload.meetingDate, ...args },
+					input.countryCode,
+				);
+
+			// The lock protocol of ADR-0031, as `applyUpdateGuest` follows it: the
+			// club's write lock before any row lock below, then every Person this
+			// page writes a contact to, in one ordered step. The plan is then read
+			// again, under those locks.
+			await lockClubForWrite(tx, input.club.clubId);
+			let planned = await replan();
+			const personIds =
+				planned.plan?.entries.flatMap((e) =>
+					e.changes?.email || e.changes?.phone ? [e.changes.personId] : [],
+				) ?? [];
+			if (personIds.length > 0) {
+				await lockPersonsInOrder(tx, noKeyUpdate(...personIds));
+				planned = await replan();
+			}
+			const { plan: fresh, blocking, meetingNumber } = planned;
 
 			// The meeting stopped being identifiable between render and click — it was
 			// rescheduled or deleted, or a second one was added to the day. Nothing is
@@ -170,10 +237,7 @@ export async function applyGuestBookPlan(
 				plan: fresh,
 			});
 			if (freshHash !== input.planHash) {
-				throw new McpError(
-					"PLAN_STALE",
-					"The club changed since this page was loaded. Check the refreshed plan and apply again.",
-				);
+				throw new McpError("PLAN_STALE", PAGE_STALE_MESSAGE);
 			}
 			if (blocking.length > 0) {
 				throw new McpError(
@@ -187,6 +251,7 @@ export async function applyGuestBookPlan(
 			const newGuestIds: string[] = [];
 			const matchedGuestIds: string[] = [];
 			const attendanceFor: string[] = [];
+			const updatedGuestIds = new Set<string>();
 
 			for (const e of fresh.entries) {
 				if (e.outcome === "new" && e.write) {
@@ -203,10 +268,47 @@ export async function applyGuestBookPlan(
 					});
 					newGuestIds.push(created.id);
 					attendanceFor.push(created.id);
-				} else if (e.outcome === "matched" && e.guestId) {
+				} else if (
+					e.outcome === "matched" &&
+					e.guestId &&
+					// Two lines for one guest are one visit.
+					!attendanceFor.includes(e.guestId)
+				) {
 					matchedGuestIds.push(e.guestId);
 					attendanceFor.push(e.guestId);
 				}
+			}
+
+			// Details and names for guests already on file, `already_present` ones
+			// included. Contact before the guest row (ADR-0031).
+			for (const e of fresh.entries) {
+				if (!e.changes || !e.guestId) continue;
+				for (const field of ["email", "phone"] as const) {
+					const value = e.changes[field];
+					if (!value) continue;
+					const filled = await fillBlankGuestBookContact(
+						tx,
+						input.club.clubId,
+						e.changes.personId,
+						field,
+						value,
+					);
+					if (!filled) {
+						throw new McpError("PLAN_STALE", PAGE_STALE_MESSAGE);
+					}
+				}
+				if (e.changes.rename) {
+					await tx
+						.update(guests)
+						.set({ ...e.changes.rename, updatedAt: new Date() })
+						.where(
+							and(
+								eq(guests.id, e.guestId),
+								eq(guests.clubId, input.club.clubId),
+							),
+						);
+				}
+				updatedGuestIds.add(e.guestId);
 			}
 
 			if (attendanceFor.length > 0) {
@@ -243,6 +345,7 @@ export async function applyGuestBookPlan(
 					meetingId: fresh.meeting.meetingId,
 					newGuestIds,
 					matchedGuestIds,
+					updatedGuestIds: [...updatedGuestIds],
 					via: "guest-book-confirm",
 				},
 			});
@@ -254,6 +357,7 @@ export async function applyGuestBookPlan(
 					summary: planSummary(fresh),
 					newGuestIds,
 					matchedGuestIds,
+					updatedGuestIds: [...updatedGuestIds],
 					attendanceRecorded: attendanceFor.length,
 				},
 				// The tombstone the skeleton writes beside `applied_at`. The

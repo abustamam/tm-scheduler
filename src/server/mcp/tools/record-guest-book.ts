@@ -161,7 +161,8 @@ export const recordGuestBookTool: McpToolDefinition = {
 		description:
 			"Transcribe a page of the paper guest book against one meeting. This " +
 			"writes NO guests and NO attendance: it returns a plan saying what each " +
-			"line would do, plus a confirmUrl. Give the user that link — they open " +
+			"line would do (for a guest already on file, which missing details it " +
+			"will save), plus a confirmUrl. Give the user that link — they open " +
 			"it signed in, check the names and contact details against the page, fix " +
 			"anything misread, and apply it there. Do not try to resolve an " +
 			"`ambiguous` line yourself; the confirm page asks about it. A date " +

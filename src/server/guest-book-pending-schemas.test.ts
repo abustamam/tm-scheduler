@@ -240,3 +240,22 @@ describe("the other two schemas (#806)", () => {
 		).toBe(false);
 	});
 });
+
+describe("the name choice (#1895)", () => {
+	it("accepts choosing and undoing it, and keeps it on a stored row", () => {
+		for (const guestId of [GUEST, null]) {
+			expect(
+				patchSchema.safeParse({
+					pendingId: PENDING,
+					edit: { kind: "rename", id: "e1", guestId },
+				}).success,
+			).toBe(true);
+		}
+		expect(
+			parseGuestBookPayload({
+				meetingDate: "2026-01-01",
+				entries: [{ id: "e1", name: "A", renameGuestId: GUEST }],
+			})?.entries?.[0]?.renameGuestId,
+		).toBe(GUEST);
+	});
+});

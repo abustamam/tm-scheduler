@@ -32,7 +32,7 @@
  * The WRITE is delegated to `guest-book-apply.ts`, which fills in the shared
  * locked skeleton with this tool's re-plan, hash comparison and inserts.
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, isNull } from "drizzle-orm";
 import { db } from "#/db";
 import { mcpPendingPlans } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
@@ -48,6 +48,7 @@ import {
 	pendingPlanArgs,
 } from "#/lib/guest-book-pending";
 import { RECORD_GUEST_BOOK_TOOL } from "#/lib/pending-plan";
+import { CLUB_BUSY_MESSAGE } from "#/server/club-write-lock";
 import { loadClubDefaultCountryCode } from "#/server/clubs-logic";
 import { NO_PERMISSION_MESSAGE, NOT_A_MEMBER_MESSAGE } from "#/server/guards";
 import {
@@ -60,13 +61,16 @@ import {
 } from "#/server/guest-book-pending-schemas";
 import {
 	type AmbiguousGuestDetail,
+	type ContactNotSaved,
 	type GuestBookCandidate,
 	type GuestBookOutcome,
+	type GuestName,
 	guestBookPlanHash,
 	plan,
 	planSummary,
 } from "#/server/guest-book-plan";
 import { assertGuestBookMeetingRecordable } from "#/server/guest-book-recordable";
+import { loadGuestMatchCandidates } from "#/server/guest-pipeline-logic";
 import { type McpBlockingCode, McpError } from "#/server/mcp/errors";
 import {
 	PENDING_ARCHIVED,
@@ -74,6 +78,7 @@ import {
 	type PendingPlanRow,
 	resolvePending,
 } from "#/server/mcp-pending-logic";
+import { isDeadlock, isLockTimeout } from "#/server/pg-errors";
 
 /** The tool every read and write in this module names. See `resolvePending`. */
 export const GUEST_BOOK_TOOL = RECORD_GUEST_BOOK_TOOL;
@@ -117,6 +122,26 @@ export interface ConfirmLine {
 	/** The existing guest's name, when it differs from what is written down. */
 	matchedName: string | null;
 	minutesRecipient: boolean;
+	/** What recording writes onto the existing guest; null when nothing. */
+	changes: {
+		email: string | null;
+		phone: string | null;
+		rename: GuestName | null;
+	} | null;
+	notSaved: ContactNotSaved[];
+	/** The name the guest would take; the officer's choice, off by default. */
+	renameOffer: GuestName | null;
+	/** What is stored now, which the offered rename would replace. */
+	renameFrom: GuestName | null;
+}
+
+/** A guest of the club a line can be pointed at. UNMASKED, like the rest. */
+export interface ConfirmGuestOption {
+	guestId: string;
+	name: string;
+	preferredName: string | null;
+	email: string | null;
+	phone: string | null;
 }
 
 export interface PendingPlanHeader {
@@ -165,6 +190,7 @@ export type PendingPlanView =
 			meetingNumber: number | null;
 			summary: ReturnType<typeof planSummary>;
 			lines: ConfirmLine[];
+			guests: ConfirmGuestOption[];
 			blocking: ConfirmBlockingItem[];
 			planHash: string;
 	  } & PendingPlanHeader);
@@ -373,8 +399,27 @@ async function renderPendingPlan(
 				via: p?.via ?? null,
 				matchedName: p?.matchedName ?? null,
 				minutesRecipient: p?.minutesRecipient ?? false,
+				changes: p?.changes
+					? {
+							email: p.changes.email,
+							phone: p.changes.phone,
+							rename: p.changes.rename,
+						}
+					: null,
+				notSaved: p?.notSaved ?? [],
+				renameOffer: p?.renameOffer ?? null,
+				renameFrom: p?.renameFrom ?? null,
 			};
 		}),
+		guests: (await loadGuestMatchCandidates(db, row.clubId))
+			.map((g) => ({
+				guestId: g.id,
+				name: g.name,
+				preferredName: g.preferredName ?? null,
+				email: g.email ?? g.bookEmail ?? null,
+				phone: g.phone ?? null,
+			}))
+			.sort((a, b) => a.name.localeCompare(b.name)),
 		blocking: planned.blocking.map((item): ConfirmBlockingItem => {
 			const detail =
 				item.code === "AMBIGUOUS_GUEST"
@@ -419,6 +464,37 @@ export async function loadPendingPlan(input: {
  * without a new hash every apply after an edit would refuse as `PLAN_STALE`.
  */
 export async function patchPendingPlan(input: {
+	pendingId: string;
+	userId: string;
+	edit: PendingEntryEdit;
+}): Promise<PendingPlanView> {
+	try {
+		return await patchPending(input);
+	} catch (err) {
+		throw withoutQueryText(err);
+	}
+}
+
+export const TRY_AGAIN_MESSAGE =
+	"Something went wrong saving that page. Please try again.";
+
+/**
+ * A driver failure arrives as `Failed query: … params: …`, which holds
+ * visitors' contact details and would be shown to the officer. Both writes here
+ * pass what they throw through this. A plain `Error` carrying a deliberate
+ * sentence is returned as it is.
+ */
+function withoutQueryText(err: unknown): unknown {
+	if (isDeadlock(err) || isLockTimeout(err)) {
+		return new Error(CLUB_BUSY_MESSAGE, { cause: err });
+	}
+	const driver =
+		err instanceof DrizzleQueryError ||
+		(err instanceof Error && err.message.startsWith("Failed query:"));
+	return driver ? new Error(TRY_AGAIN_MESSAGE, { cause: err }) : err;
+}
+
+async function patchPending(input: {
 	pendingId: string;
 	userId: string;
 	edit: PendingEntryEdit;
@@ -508,6 +584,18 @@ export async function applyPendingPlan(input: {
 	userId: string;
 	planHash: string;
 }): Promise<ApplyPendingResult> {
+	try {
+		return await applyPending(input);
+	} catch (err) {
+		throw withoutQueryText(err);
+	}
+}
+
+async function applyPending(input: {
+	pendingId: string;
+	userId: string;
+	planHash: string;
+}): Promise<ApplyPendingResult> {
 	const resolved = await resolvePending(
 		input.pendingId,
 		input.userId,
@@ -588,6 +676,7 @@ export async function applyPendingPlan(input: {
 				};
 			}
 		}
+		// A driver failure is rethrown here and reworded by `withoutQueryText`.
 		if (!(err instanceof McpError)) throw err;
 		// No `ARCHIVED` arm, for the same reason as the render path: the archive
 		// refusal inside the lock comes from `assertStillClubAdmin` as a plain

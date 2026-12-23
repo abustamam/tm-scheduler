@@ -23,6 +23,7 @@ import {
 	pendingPlanArgs,
 	pendingPlanExpiresAt,
 	pendingPlanSweepCutoff,
+	recordedToast,
 } from "./guest-book-pending";
 
 const A: PendingEntry = { id: "a", name: "Ada Lovelace", email: "ada@x.com" };
@@ -200,5 +201,61 @@ describe("the confirm link", () => {
 		// The link and the route must name one path. This is the half a unit test
 		// can hold; `guest-book.$planId.tsx` is the other.
 		expect(guestBookConfirmPath("p-1")).toBe("/guest-book/p-1");
+	});
+});
+
+describe("the name choice (#1895)", () => {
+	const entries: PendingEntry[] = [{ id: "a", name: "Alexander Smith" }];
+	const chosen = applyPendingEntryEdit(entries, {
+		kind: "rename",
+		id: "a",
+		guestId: "g-1",
+	});
+
+	it("is stored on the entry, planned, and removed again when undone", () => {
+		expect(chosen[0]?.renameGuestId).toBe("g-1");
+		expect(pendingPlanArgs(chosen).entries[0]?.renameGuestId).toBe("g-1");
+		const undone = applyPendingEntryEdit(chosen, {
+			kind: "rename",
+			id: "a",
+			guestId: null,
+		});
+		expect(undone).toEqual(entries);
+		expect(undone[0]).not.toHaveProperty("renameGuestId");
+		expect(pendingPlanArgs(undone).entries[0]).not.toHaveProperty(
+			"renameGuestId",
+		);
+	});
+});
+
+describe("the toast after a page is recorded (#1895)", () => {
+	const applied = (attendance: number, created: number, updated: number) =>
+		recordedToast({
+			attendanceRecorded: attendance,
+			newGuestIds: Array(created).fill("n"),
+			matchedGuestIds: Array(attendance - created).fill("m"),
+			updatedGuestIds: Array(updated).fill("u"),
+		});
+
+	it.each([
+		[0, "Recorded 2 visitors — 1 new, 1 already on file."],
+		[
+			1,
+			"Recorded 2 visitors — 1 new, 1 already on file. Updated 1 guest on file.",
+		],
+		[
+			3,
+			"Recorded 2 visitors — 1 new, 1 already on file. Updated 3 guests on file.",
+		],
+	])("reports %i updated guests", (updated, text) => {
+		expect(applied(2, 1, updated)).toBe(text);
+	});
+
+	it.each([
+		[0, "Nothing new to record."],
+		[1, "Updated 1 guest on file."],
+		[2, "Updated 2 guests on file."],
+	])("drops the zero-visitor sentence, with %i updated", (updated, text) => {
+		expect(applied(0, 0, updated)).toBe(text);
 	});
 });

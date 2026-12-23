@@ -45,19 +45,22 @@
  * `julia@x.com` both mask to `j•••@x.com`, so a hash over the masked form would
  * let a preview of one be applied as the other.
  */
-import { and, eq, gte, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { db } from "#/db";
-import { meetingAttendance, meetings } from "#/db/schema";
+import { meetingAttendance, meetings, people } from "#/db/schema";
 import { nextLocalDate } from "#/lib/club-local-date";
 import { utcToZonedWallTime, zonedWallTimeToUtc } from "#/lib/datetime";
+import type { GuestContactRefusal } from "#/lib/guest-contact";
 import { planHash as computePlanHash } from "#/lib/mcp-plan";
 import {
 	ATTENDANCE_BEFORE_MEETING_MESSAGE,
 	meetingDateReached,
 } from "#/lib/meeting-lifecycle";
 import { deriveMeetingNumber } from "#/lib/meeting-number";
+import { matchTier } from "#/lib/person-search";
 import { toStoredPhone } from "#/lib/phone";
+import { guestContactRefusalSql } from "#/server/account-link-logic";
 import {
 	type GuestMatchCandidate,
 	loadGuestMatchCandidates,
@@ -67,7 +70,7 @@ import {
 import { type McpBlockingItem, McpError } from "#/server/mcp/errors";
 import { maskEmail, maskPhone } from "#/server/mcp/serialize";
 import { loadClubMemberMatchRows } from "#/server/member-match-rows";
-import { nearName, sharesContact } from "#/server/near-name";
+import { nameIsMatchable, nearName, sharesContact } from "#/server/near-name";
 
 export type Conn =
 	| typeof db
@@ -93,6 +96,8 @@ export interface PlanEntryInput {
 	preferredName?: string;
 	email?: string;
 	phone?: string;
+	/** The guest the officer chose to rename to this line (#1895). */
+	renameGuestId?: string;
 }
 
 export interface PlanArgs {
@@ -107,6 +112,34 @@ export type GuestBookOutcome =
 	| "new"
 	| "ambiguous"
 	| "already_present";
+
+export type ContactField = "email" | "phone";
+
+/** A detail on a line that an existing guest will NOT be given, and why. */
+export type ContactNotSaved = {
+	field: ContactField;
+	value: string;
+} /** `fromEarlierLine`: `onFile` is not stored yet, an earlier line saves it. */ & (
+	| { reason: "different"; onFile: string; fromEarlierLine?: true }
+	| { reason: "locked"; refusal: GuestContactRefusal }
+	| { reason: "held_by_other" }
+);
+
+export interface GuestName {
+	name: string;
+	preferredName: string | null;
+}
+
+/** What an apply writes onto a guest ALREADY on file (#1895). */
+export interface GuestLineChanges {
+	/** The guest's Person, which holds the contact. Never shown to a caller. */
+	personId: string;
+	/** Fills a blank; null when this line saves no address. */
+	email: string | null;
+	phone: string | null;
+	/** Only when the officer chose it; see `renameOffer`. */
+	rename: GuestName | null;
+}
 
 /**
  * What the plan says will happen to one line of the page — the FULL form,
@@ -151,6 +184,17 @@ export interface PlannedEntry {
 		email: string | null;
 		phone: string | null;
 	} | null;
+	/** Exactly what an apply would write onto an existing guest; null when nothing. */
+	changes: GuestLineChanges | null;
+	notSaved: ContactNotSaved[];
+	/** The name the guest WOULD take if the officer chose to rename them. */
+	renameOffer: GuestName | null;
+	/**
+	 * The stored name and goes-by name a rename would replace; set with
+	 * `renameOffer`. In the HASHED plan so a correction made after the page
+	 * rendered is `PLAN_STALE`, and never projected to an MCP caller.
+	 */
+	renameFrom: GuestName | null;
 	/** What was written on the page, for the projections and for the page. */
 	source: { name: string; email: string | null; phone: string | null };
 }
@@ -187,6 +231,7 @@ export type GuestBookCandidate =
 			kind: "guest";
 			guestId: string;
 			name: string;
+			preferredName?: string;
 			email: string | null;
 			phone: string | null;
 	  }
@@ -209,12 +254,14 @@ export const MAX_NEAR_NAME_CANDIDATES = 3;
 const guestCandidateOf = (c: {
 	id: string;
 	name: string;
+	preferredName?: string | null;
 	email?: string | null;
 	phone?: string | null;
 }): GuestBookCandidate => ({
 	kind: "guest",
 	guestId: c.id,
 	name: c.name,
+	...(c.preferredName ? { preferredName: c.preferredName } : {}),
 	email: c.email ?? null,
 	phone: c.phone ?? null,
 });
@@ -353,6 +400,164 @@ export async function plan(
 	// database — an entry matching one is itself planned as a duplicate line.
 	const plannedNew: GuestMatchCandidate[] = [];
 
+	// Why an officer may not change each guest's contact (#1125), one query. Read
+	// only when a line carries a detail that could fill a blank.
+	const refusals = new Map<string, GuestContactRefusal | null>(
+		candidates.length > 0 && args.entries.some((e) => e.email || e.phone)
+			? (
+					await conn
+						.select({
+							id: people.id,
+							refusal: guestContactRefusalSql(club.clubId),
+						})
+						.from(people)
+						.where(
+							inArray(
+								people.id,
+								candidates.map((c) => c.personId),
+							),
+						)
+				).map((r) => [r.id, r.refusal])
+			: [],
+	);
+
+	// What earlier lines of this page already claim: the blank a guest's detail
+	// fills (and the guest that line resolved to), the addresses and numbers
+	// being written, and the guests renamed.
+	const fills = new Map<
+		string,
+		{ guestId: string } & Partial<Record<ContactField, string>>
+	>();
+	const claimed = {
+		email: new Map<string, string | null>(),
+		phone: new Map<string, string | null>(),
+	};
+	const renamed = new Set<string>();
+
+	const contactKey = (
+		field: ContactField,
+		value: string | null | undefined,
+	) => {
+		const v = value?.trim();
+		if (!v) return "";
+		return field === "email"
+			? v.toLowerCase()
+			: normalizePhone(toStoredPhone(v, countryCode));
+	};
+
+	/**
+	 * What one line does to the guest it resolves to (#1895): contact fills blanks
+	 * only, and a name changes only when the officer chose it.
+	 */
+	const changesFor = (
+		guest: (typeof candidates)[number],
+		line: {
+			name: string;
+			preferredName: string | null;
+			email: string | null;
+			phone: string | null;
+			renameGuestId?: string;
+		},
+	) => {
+		const notSaved: ContactNotSaved[] = [];
+		const saved: Record<ContactField, string | null> = {
+			email: null,
+			phone: null,
+		};
+		// A value the planner blocks on (malformed) is not offered as a write.
+		const offered: Record<ContactField, string | null> = {
+			email:
+				line.email && z.string().email().safeParse(line.email).success
+					? line.email
+					: null,
+			phone: line.phone && normalizePhone(line.phone) ? line.phone : null,
+		};
+		for (const field of ["email", "phone"] as const) {
+			const value = offered[field];
+			if (!value) continue;
+			const key = contactKey(field, value);
+			// An unconfirmed guest-book address is a value on file, never a blank,
+			// on whichever of the Person's guest rows holds it.
+			const pending = fills.get(guest.personId)?.[field];
+			const onFile = [
+				pending,
+				...(field === "email"
+					? [
+							guest.email,
+							...[guest, ...candidates]
+								.filter((c) => c.personId === guest.personId)
+								.map((c) => c.bookEmail),
+						]
+					: [guest.phone]),
+			].filter((v): v is string => Boolean(v?.trim()));
+			if (onFile.length > 0) {
+				if (!onFile.some((v) => contactKey(field, v) === key)) {
+					notSaved.push({
+						field,
+						value,
+						reason: "different",
+						onFile: onFile[0] as string,
+						...(pending ? { fromEarlierLine: true as const } : {}),
+					});
+				}
+				continue;
+			}
+			const refusal = refusals.get(guest.personId);
+			if (refusal) {
+				notSaved.push({ field, value, reason: "locked", refusal });
+				continue;
+			}
+			const held =
+				candidates.some(
+					(c) =>
+						c.personId !== guest.personId &&
+						(field === "email" ? [c.email, c.bookEmail] : [c.phone]).some(
+							(v) => contactKey(field, v) === key,
+						),
+				) ||
+				(claimed[field].has(key) && claimed[field].get(key) !== guest.personId);
+			if (held) {
+				notSaved.push({ field, value, reason: "held_by_other" });
+				continue;
+			}
+			saved[field] = value;
+			claimed[field].set(key, guest.personId);
+			fills.set(guest.personId, {
+				...fills.get(guest.personId),
+				guestId: guest.id,
+				[field]: value,
+			});
+		}
+
+		// The line's goes-by name; else the guest's; else the name being replaced.
+		const current: GuestName = {
+			name: guest.name,
+			preferredName: guest.preferredName ?? null,
+		};
+		const target: GuestName = {
+			name: line.name,
+			preferredName:
+				line.preferredName ??
+				(current.preferredName ||
+					(current.name === line.name ? null : current.name)),
+		};
+		const renameOffer =
+			!renamed.has(guest.id) &&
+			(target.name !== current.name ||
+				target.preferredName !== current.preferredName)
+				? target
+				: null;
+		const rename = line.renameGuestId === guest.id ? renameOffer : null;
+		if (rename) renamed.add(guest.id);
+
+		const changes: GuestLineChanges | null =
+			saved.email || saved.phone || rename
+				? { personId: guest.personId, ...saved, rename }
+				: null;
+		const renameFrom = renameOffer ? current : null;
+		return { changes, notSaved, renameOffer, renameFrom };
+	};
+
 	const entries: PlannedEntry[] = args.entries.map((raw, index) => {
 		const email = raw.email?.trim() || null;
 		const typedPhone = raw.phone?.trim() || null;
@@ -406,9 +611,69 @@ export async function plan(
 			source,
 			matchedName: null as string | null,
 			via: null as PlannedEntry["via"],
+			changes: null as GuestLineChanges | null,
+			notSaved: [] as ContactNotSaved[],
+			renameOffer: null as GuestName | null,
+			renameFrom: null as GuestName | null,
+		};
+
+		// Goes-by names count for near-name matching, in both directions (#1895).
+		// They only ever SUGGEST: `matchGuest` does not read them.
+		const goesByHit = (p: { name: string; preferredName?: string | null }) =>
+			Boolean(write.preferredName && nearName(write.preferredName, p)) ||
+			Boolean(
+				p.preferredName &&
+					nameIsMatchable(p.preferredName) &&
+					[raw.name, write.preferredName].some(
+						(n) => n && nearName(n, { name: p.preferredName as string }),
+					),
+			);
+		const isNear = (p: { name: string; preferredName?: string | null }) =>
+			nearName(raw.name, p) || goesByHit(p);
+		// A goes-by or full-name hit ranks ahead of a single shared word, so the
+		// cap cannot cut it. The sort is stable: ties keep the oldest first.
+		const looseness = (p: { name: string; preferredName?: string | null }) =>
+			goesByHit(p) ||
+			(nameIsMatchable(raw.name) &&
+				(matchTier(raw.name, p) !== null ||
+					matchTier(p.name, { name: raw.name }) !== null))
+				? 0
+				: 1;
+		const strongestFirst = <
+			T extends { name: string; preferredName?: string | null },
+		>(
+			list: T[],
+		) => [...list].sort((a, b) => looseness(a) - looseness(b));
+
+		/** A line that resolves to a guest already on file. */
+		const onFileGuest = (
+			guest: (typeof candidates)[number],
+			via: PlannedEntry["via"],
+		): PlannedEntry => {
+			const already = present.has(guest.id);
+			const planned = changesFor(guest, {
+				...write,
+				renameGuestId: raw.renameGuestId,
+			});
+			const hadAddress = Boolean(guest.email ?? guest.bookEmail);
+			return {
+				...base,
+				...planned,
+				outcome: already ? "already_present" : "matched",
+				guestId: guest.id,
+				via,
+				matchedName: guest.name === raw.name ? null : guest.name,
+				// The delta: an address this page SAVES counts, one it cannot does not.
+				minutesRecipient: already
+					? Boolean(planned.changes?.email) && !hadAddress
+					: hadAddress || Boolean(planned.changes?.email),
+				write: null,
+			};
 		};
 
 		const asNew = (): PlannedEntry => {
+			if (email) claimed.email.set(contactKey("email", email), null);
+			if (phone) claimed.phone.set(contactKey("phone", phone), null);
 			plannedNew.push({
 				id: `new:${index}`,
 				name: raw.name,
@@ -444,19 +709,12 @@ export async function plan(
 					write: null,
 				};
 			}
-			const already = present.has(chosen.id);
-			return {
-				...base,
-				outcome: already ? "already_present" : "matched",
-				guestId: chosen.id,
-				via: "resolved",
-				matchedName: chosen.name === raw.name ? null : chosen.name,
-				minutesRecipient:
-					!already && Boolean(chosen.email ?? chosen.bookEmail ?? email),
-				write: null,
-			};
+			return onFileGuest(chosen, "resolved");
 		}
 
+		// Matched against what is STORED (and the page's new guests) only. A value
+		// an earlier line is still only saving never decides a match: below, it
+		// can only raise the question.
 		const m = matchGuest(
 			[...candidates, ...plannedNew],
 			{ name: raw.name, email, phone },
@@ -466,21 +724,23 @@ export async function plan(
 			{ nameOnlyAmbiguity: true },
 		);
 
-		if (m.outcome === "ambiguous") {
+		const unresolved = (
+			reason: string,
+			message: string,
+			candidateList: GuestBookCandidate[],
+			ask = "Say which guest this is",
+		): PlannedEntry => {
 			blocking.push({
 				code: "AMBIGUOUS_GUEST",
 				entryIndex: index,
-				message:
-					m.reason === "phone_name_disagree"
-						? `Entry ${index}: that phone number is on file under a different name. Say which guest this is, or that it is someone new.`
-						: `Entry ${index}: a guest with that name is already on file and this line has no email or phone. Say which guest this is, or that it is someone new.`,
+				message: `Entry ${index}: ${message} ${ask}, or that it is someone new.`,
 				// UNMASKED, and masked by `toPublicBlocking` on the way to an MCP
 				// caller only. The confirm page needs these values: an email is
 				// routinely the only thing distinguishing two guests with one name,
 				// which is the question this item is asking.
 				detail: {
-					reason: m.reason,
-					candidates: m.candidates.map(guestCandidateOf),
+					reason,
+					candidates: candidateList,
 				} satisfies AmbiguousGuestDetail,
 			});
 			return {
@@ -490,9 +750,47 @@ export async function plan(
 				minutesRecipient: false,
 				write: null,
 			};
+		};
+		// The message is shown to an MCP caller too: no stored name or contact.
+		const EARLIER_LINE =
+			"an earlier line on this page saves that email or phone.";
+
+		if (m.outcome === "ambiguous") {
+			// A goes-by hit is offered beside what the contact rule found.
+			const offered = [
+				...m.candidates,
+				...candidates.filter(
+					(c) => goesByHit(c) && !m.candidates.some((x) => x.id === c.id),
+				),
+			].map(guestCandidateOf);
+			// A number only an earlier NEW line holds is not on file yet.
+			if (m.candidates.every((c) => c.id.startsWith("new:"))) {
+				return unresolved(m.reason, EARLIER_LINE, offered);
+			}
+			return unresolved(
+				m.reason,
+				m.reason === "phone_name_disagree"
+					? "that phone number is on file under a different name."
+					: "a guest with that name is already on file and this line has no email or phone.",
+				offered,
+			);
 		}
 
 		if (m.outcome === "new") {
+			// The guests an earlier line is giving this line's email or phone. Never
+			// an answer by itself: the two lines may be one household.
+			const lineKeys = {
+				email: contactKey("email", email),
+				phone: contactKey("phone", phone),
+			};
+			const pendingHits = [...fills.values()].flatMap((f) => {
+				const shared = (["email", "phone"] as const).some(
+					(k) => lineKeys[k] && contactKey(k, f[k]) === lineKeys[k],
+				);
+				const guest = shared ? byId.get(f.guestId) : undefined;
+				return guest ? [guest] : [];
+			});
+
 			// A line that did not resolve by contact is still a possible duplicate
 			// when its name is close to a club guest or member: the SAME rule
 			// `record_attendance` applies to a `newGuest` (#1658). `matchGuest`
@@ -502,16 +800,17 @@ export async function plan(
 			// duplicate-line case, handled above.
 			// Guests first: they are the only selectable answers. The FULL list
 			// decides ambiguity; only the display is capped.
-			const allClose: GuestBookCandidate[] = [
-				...candidates
-					.filter((c) => nearName(raw.name, c))
-					.map(guestCandidateOf),
-				...memberRows
-					.filter(
-						(p) =>
-							nearName(raw.name, p) ||
-							sharesContact(p, { email, phone }, countryCode),
-					)
+			const holdsContact = (p: (typeof memberRows)[number]) =>
+				sharesContact(p, { email, phone }, countryCode);
+			const near: GuestBookCandidate[] = [
+				...strongestFirst(
+					candidates.filter((c) => isNear(c) && !pendingHits.includes(c)),
+				).map(guestCandidateOf),
+				// The member who holds the line's contact ahead of any name hit.
+				...strongestFirst(
+					memberRows.filter((p) => isNear(p) || holdsContact(p)),
+				)
+					.sort((a, b) => Number(holdsContact(b)) - Number(holdsContact(a)))
 					.map(
 						(p): GuestBookCandidate => ({
 							kind: "member",
@@ -522,24 +821,20 @@ export async function plan(
 						}),
 					),
 			];
-			const close = allClose.slice(0, MAX_NEAR_NAME_CANDIDATES);
-			if (allClose.length === 0) return asNew();
-			blocking.push({
-				code: "AMBIGUOUS_GUEST",
-				entryIndex: index,
-				message: `Entry ${index}: that name is close to someone already on file. Say who this is, or that it is someone new.`,
-				detail: {
-					reason: "near_name",
-					candidates: close,
-				} satisfies AmbiguousGuestDetail,
-			});
-			return {
-				...base,
-				outcome: "ambiguous",
-				guestId: null,
-				minutesRecipient: false,
-				write: null,
-			};
+			// The pending holders lead, so the cap cannot cut them.
+			const close = [...pendingHits.map(guestCandidateOf), ...near].slice(
+				0,
+				MAX_NEAR_NAME_CANDIDATES,
+			);
+			if (close.length === 0) return asNew();
+			return pendingHits.length > 0
+				? unresolved("earlier_line_contact", EARLIER_LINE, close)
+				: unresolved(
+						"near_name",
+						"that name is close to someone already on file.",
+						close,
+						"Say who this is",
+					);
 		}
 
 		// Matched a guest this same page already plans to create: one guest, one
@@ -556,17 +851,9 @@ export async function plan(
 			};
 		}
 
-		const already = present.has(m.guest.id);
-		return {
-			...base,
-			outcome: already ? "already_present" : "matched",
-			guestId: m.guest.id,
-			via: m.via,
-			matchedName: m.guest.name === raw.name ? null : m.guest.name,
-			minutesRecipient:
-				!already && Boolean(m.guest.email ?? m.guest.bookEmail ?? email),
-			write: null,
-		};
+		const matched = candidates.find((c) => c.id === m.guest.id);
+		// `m.guest` is one of `candidates` once the planned-new ids are excluded.
+		return onFileGuest(matched as (typeof candidates)[number], m.via);
 	});
 
 	return {
@@ -639,8 +926,11 @@ export function planSummary(p: GuestBookPlan) {
 		// When EVERY line is already present, the likeliest explanation is that
 		// this page was transcribed before — worth saying, because the apply
 		// would otherwise succeed while writing nothing and look like it worked.
+		// A page that fills a missing detail or renames a guest writes something.
 		probablyAlreadyTranscribed:
-			p.entries.length > 0 && counts.already_present === p.entries.length,
+			p.entries.length > 0 &&
+			counts.already_present === p.entries.length &&
+			p.entries.every((e) => !e.changes),
 	};
 }
 
@@ -675,6 +965,9 @@ export function toPublicPlan(p: GuestBookPlan, meetingNumber: number | null) {
 			// question for the confirm page, which shows it unmasked.
 			matchedNameDiffers: e.matchedName !== null,
 			minutesRecipient: e.minutesRecipient,
+			// Field NAMES and reasons only: the values on file are not the caller's.
+			willChange: (["email", "phone"] as const).filter((f) => e.changes?.[f]),
+			notSaved: e.notSaved.map(({ field, reason }) => ({ field, reason })),
 		})),
 	};
 }

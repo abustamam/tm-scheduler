@@ -260,6 +260,53 @@ describe.skipIf(!hasTestDb)(
 			expect(await attendanceRows()).toHaveLength(0);
 		});
 
+		it("says which details an existing guest gets or will not, never the values on file", async () => {
+			// #1895. The goes-by name, the other address and the number on file are
+			// values the caller never sent.
+			await testDb.insert(guests).values(
+				await withGuestPerson(
+					{
+						clubId: seed.clubId,
+						name: "Rita Vance",
+						preferredName: "Ritzy",
+						phone: "+15550001234",
+						stage: "prospect",
+					},
+					testDb,
+				),
+			);
+			const result = (await call({
+				clubId: seed.clubId,
+				meetingDate: pastMeetingDate,
+				entries: [
+					{
+						name: "Rita Vance",
+						// A different goes-by name: a rename is offered, so the plan
+						// holds the stored one. It still must not leave the server.
+						preferredName: "Reet",
+						email: "rita@example.com",
+						phone: "+15550001234",
+					},
+					{
+						name: "Rita Vance",
+						email: "other@example.com",
+						phone: "+15550001234",
+					},
+				],
+			})) as { entries: unknown[] };
+			expect(result.entries).toEqual([
+				expect.objectContaining({ willChange: ["email"], notSaved: [] }),
+				expect.objectContaining({
+					willChange: [],
+					notSaved: [{ field: "email", reason: "different" }],
+				}),
+			]);
+			const text = JSON.stringify(result);
+			expect(text).not.toContain("Ritzy");
+			expect(text).not.toContain("rita@example.com");
+			expect(text).not.toContain("+15550001234");
+		});
+
 		it("masks the contact details it returns, and stores them unmasked", async () => {
 			const p = (await call({
 				clubId: seed.clubId,
