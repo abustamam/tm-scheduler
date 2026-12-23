@@ -375,6 +375,46 @@ describe("rsvp page", () => {
 		}
 	});
 
+	// protects=a picked member is never shown the /signin link and the one-tap
+	//   control together.
+	// fails_when=any DOM state the browser could paint holds both.
+	// no_claim=a real browser's paint timing.
+	it("signed out, picked: the /signin fallback and the one-tap control are never both on the page", async () => {
+		signedOutAs(true);
+		vi.mocked(getPickedMemberSignInTarget).mockResolvedValueOnce({
+			kind: "ready",
+			masked: "a•••@example.com",
+		});
+		vi.mocked(getPublicPersonalMeetingView).mockResolvedValue(
+			view({ planStatus: "coming" }),
+		);
+		let both = 0;
+		let controlSeen = 0;
+		// Looks in a later microtask: every observer callback has run by then, and
+		// a browser can paint only after the microtasks drain.
+		const look = () => {
+			const control = document.body.textContent?.includes(
+				"Email a sign-in link to",
+			);
+			if (!control) return;
+			controlSeen++;
+			if (document.querySelector('a[href^="/signin"]')) both++;
+		};
+		const probe = new MutationObserver(() => queueMicrotask(look));
+		probe.observe(document.body, { childList: true, subtree: true });
+		try {
+			await renderPage();
+			await screen.findByRole("button", { name: /Email a sign-in link to/ });
+			await waitFor(() =>
+				expect(document.querySelector('a[href^="/signin"]')).toBeNull(),
+			);
+		} finally {
+			probe.disconnect();
+		}
+		expect(controlSeen).toBeGreaterThan(0);
+		expect(both).toBe(0);
+	});
+
 	it("signed out, holding a role, Can't make it: writes NOTHING and offers the hand-off sign-in", async () => {
 		signedOutAs(true);
 		vi.mocked(getPublicPersonalMeetingView).mockResolvedValue(
