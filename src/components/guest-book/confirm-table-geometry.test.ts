@@ -31,14 +31,18 @@
  */
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { readSource } from "#/test/guard-source";
 import {
 	buildAppCss,
 	candidatesIn,
 	probeColumn,
+	renderAndReadTitle,
 } from "#/test/pinned-column-scroll";
 import { CHROME_TEST_TIMEOUT_MS, findChrome } from "#/test/print-page-count";
+import { ConfirmEntriesTable } from "./confirm-entries-table";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TABLE = resolve(HERE, "confirm-entries-table.tsx");
@@ -254,6 +258,89 @@ describe.skipIf(!hasChrome)(
 			expect(probe.overflowX).not.toBe("auto");
 			expect(probe.scrolledRightBy).toBe(0);
 			expect(probe.documentOverflowsX).toBe(true);
+		});
+	},
+);
+
+/**
+ * The "What happens" column stays readable when a line carries long values
+ * (#1895). The REAL component is rendered, with the sentences and the guest
+ * picker #1895 added: a long email is one unbreakable word, and a `<select>` is
+ * as wide as its longest option, so either one widens an auto-layout column.
+ */
+describe.skipIf(!hasChrome)(
+	"the confirm table's What happens column with long values",
+	{ timeout: CHROME_TEST_TIMEOUT_MS },
+	() => {
+		const email =
+			"alexander.smith.a.very.long.synthetic.address@subdomain.example.com";
+
+		const markup = () =>
+			renderToStaticMarkup(
+				createElement(ConfirmEntriesTable, {
+					entries: [
+						{ id: "e1", name: "Alexander Smith", email, phone: "+15552223333" },
+					],
+					lines: [
+						{
+							entryId: "e1",
+							outcome: "matched",
+							guestId: "g1",
+							via: "resolved",
+							matchedName: "Sasha",
+							minutesRecipient: true,
+							changes: { email, phone: null, rename: null },
+							notSaved: [
+								{
+									field: "phone",
+									value: "+15552223333",
+									reason: "different",
+									onFile: "+15550000000",
+								},
+							],
+							renameOffer: { name: "Alexander Smith", preferredName: "Sasha" },
+						},
+					],
+					blocking: [],
+					guests: [
+						{
+							guestId: "g1",
+							name: "Bartholomew Featherstonehaugh-Worthington",
+							preferredName: "Bartie",
+							email,
+							phone: "+15550000000",
+						},
+					],
+					busy: false,
+					onEdit: () => {},
+					draft: () => undefined,
+					onDraft: () => {},
+				}),
+			);
+
+		it("fits a phone's scroll box, and leaves the table inside the desktop box", async () => {
+			const body = `<div class="${classLiteralContaining(CONTAINER, "max-w-workspace")}">${markup()}</div>`;
+			const title = renderAndReadTitle({
+				bodyHtml: body,
+				css: await buildAppCss(candidatesIn(body)),
+				script: `<script>
+					var t = document.querySelector("table");
+					var th = t.querySelectorAll("thead th")[4];
+					document.title = "column=" + Math.ceil(th.getBoundingClientRect().width) +
+						";box=" + t.parentElement.clientWidth +
+						";table=" + t.scrollWidth;
+				</script>`,
+				viewport: VIEWPORT,
+				tmpPrefix: "confirm-table-",
+			});
+			const got = Object.fromEntries(
+				title.split(";").map((p) => p.split("=")),
+			) as Record<string, string>;
+			// The whole column can be read at once, scrolled into the box.
+			expect(Number(got.column)).toBeGreaterThan(0);
+			expect(Number(got.column)).toBeLessThanOrEqual(Number(got.box));
+			// MEASURED in the app at 1280px, sidebar showing: the box is 974px.
+			expect(Number(got.table)).toBeLessThanOrEqual(974);
 		});
 	},
 );

@@ -1663,6 +1663,9 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 		["an address", { email: "elsewhere@example.com" }],
 		["a number", { phone: "+15557778888" }],
 		["the goes-by name", { preferredName: "Changed" }],
+		// Only `changes` differs here: nothing is left to save, and the same value
+		// is neither a "not saved" line nor a different rename offer.
+		["the address, filled with the line's own", { email: "alex@example.com" }],
 	])("is stale when %s of the guest changes between render and click", async (_, change) => {
 		const g = await addGuest({ name: "Sasha" });
 		const id = await preview([ALEX]);

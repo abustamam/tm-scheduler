@@ -240,118 +240,123 @@ export function ConfirmEntriesTable({
 								<td className={CELL}>{field(entry, "preferredName")}</td>
 								<td className={CELL}>{field(entry, "email")}</td>
 								<td className={CELL}>{field(entry, "phone")}</td>
-								<td className={`${CELL} min-w-[14rem]`}>
-									{entry.dropped ? (
-										<span className="text-xs font-semibold text-muted-foreground">
-											Dropped — this line will not be recorded
-										</span>
-									) : (
-										<>
-											<span className="text-xs font-bold text-foreground">
-												{OUTCOME_LABEL[line?.outcome ?? ""] ?? "—"}
+								<td className={CELL}>
+									{/* A FIXED width (#1895): a long email is one unbreakable word
+									    and a `<select>` is as wide as its longest option, so an
+									    auto column outgrew the phone's scroll box. */}
+									<div className="w-64 [overflow-wrap:anywhere]">
+										{entry.dropped ? (
+											<span className="text-xs font-semibold text-muted-foreground">
+												Dropped — this line will not be recorded
 											</span>
-											{line?.matchedName ? (
-												<span className="block text-xs text-muted-foreground">
-													On file as {line.matchedName}
+										) : (
+											<>
+												<span className="text-xs font-bold text-foreground">
+													{OUTCOME_LABEL[line?.outcome ?? ""] ?? "—"}
 												</span>
-											) : null}
-											{line?.changes?.email ? (
-												<span className="block break-words text-xs text-foreground">
-													Will save email {line.changes.email}
-												</span>
-											) : null}
-											{line?.changes?.phone ? (
-												<span className="block break-words text-xs text-foreground">
-													Will save phone {line.changes.phone}
-												</span>
-											) : null}
-											{line?.notSaved.map((n) => (
-												<span
-													key={n.field}
-													className="mt-1 block break-words text-xs text-muted-foreground"
-												>
-													{notSavedText(n)}
-												</span>
-											))}
-											{line?.renameOffer && line.guestId ? (
-												<label className="mt-1.5 flex items-start gap-2 text-xs text-foreground">
-													<input
-														type="checkbox"
-														className="mt-0.5 size-4 shrink-0"
-														disabled={busy}
-														checked={entry.renameGuestId === line.guestId}
-														onChange={(e) =>
-															onEdit({
-																kind: "rename",
-																id: entry.id,
-																guestId: e.target.checked ? line.guestId : null,
-															})
-														}
-													/>
-													<span className="break-words">
-														{renameText(line.renameOffer)}
+												{line?.matchedName ? (
+													<span className="block text-xs text-muted-foreground">
+														On file as {line.matchedName}
 													</span>
-												</label>
-											) : null}
-											{problems.map((p) => (
-												<span
-													key={`${p.code}-${p.message}`}
-													className="mt-1 block text-xs font-semibold text-destructive"
-												>
-													{p.message}
-												</span>
-											))}
-											{showPicker ? (
-												<select
-													aria-label={`Resolve ${entry.name}`}
-													className="mt-1.5 h-9 w-full rounded-lg border border-border bg-surface-raised px-2 text-xs"
-													disabled={busy}
-													value={selectValue(entry.resolve, guestOptions)}
-													onChange={(e) => {
-														const v = e.target.value;
-														onEdit({
-															kind: "resolve",
-															id: entry.id,
-															resolve:
-																v === ""
-																	? null
-																	: v === "new"
-																		? { kind: "new" }
-																		: { kind: "existing", guestId: v },
-														});
-													}}
-												>
-													<option value="">
-														{ambiguity
-															? "Who is this?"
-															: answered
-																? "Undo my answer"
-																: "Already a guest? Pick them"}
-													</option>
-													{/* UNMASKED — see the module header. */}
-													{guestOptions.map((c) => (
-														<option key={c.guestId} value={c.guestId}>
-															{optionText(c)}
+												) : null}
+												{line?.changes?.email ? (
+													<span className="block text-xs text-foreground">
+														Will save email {line.changes.email}
+													</span>
+												) : null}
+												{line?.changes?.phone ? (
+													<span className="block text-xs text-foreground">
+														Will save phone {line.changes.phone}
+													</span>
+												) : null}
+												{line?.notSaved.map((n) => (
+													<span
+														key={n.field}
+														className="mt-1 block text-xs text-muted-foreground"
+													>
+														{notSavedText(n)}
+													</span>
+												))}
+												{line?.renameOffer && line.guestId ? (
+													<label className="mt-1.5 flex items-start gap-2 text-xs text-foreground">
+														<input
+															type="checkbox"
+															className="mt-0.5 size-4 shrink-0"
+															disabled={busy}
+															checked={entry.renameGuestId === line.guestId}
+															onChange={(e) =>
+																onEdit({
+																	kind: "rename",
+																	id: entry.id,
+																	guestId: e.target.checked
+																		? line.guestId
+																		: null,
+																})
+															}
+														/>
+														<span>{renameText(line.renameOffer)}</span>
+													</label>
+												) : null}
+												{problems.map((p) => (
+													<span
+														key={`${p.code}-${p.message}`}
+														className="mt-1 block text-xs font-semibold text-destructive"
+													>
+														{p.message}
+													</span>
+												))}
+												{showPicker ? (
+													<select
+														aria-label={`Resolve ${entry.name}`}
+														className="mt-1.5 h-9 w-full rounded-lg border border-border bg-surface-raised px-2 text-xs"
+														disabled={busy}
+														value={selectValue(entry.resolve, guestOptions)}
+														onChange={(e) => {
+															const v = e.target.value;
+															onEdit({
+																kind: "resolve",
+																id: entry.id,
+																resolve:
+																	v === ""
+																		? null
+																		: v === "new"
+																			? { kind: "new" }
+																			: { kind: "existing", guestId: v },
+															});
+														}}
+													>
+														<option value="">
+															{ambiguity
+																? "Who is this?"
+																: answered
+																	? "Undo my answer"
+																	: "Already a guest? Pick them"}
 														</option>
-													))}
-													<option value="new">Someone new</option>
-												</select>
-											) : null}
-											{/* A member is a hint, never an answer: picking one would
-											    resolve the line to someone who is not a guest. */}
-											{memberHints.map((c) => (
-												<span
-													key={c.memberId}
-													className="mt-1 block text-xs text-muted-foreground"
-												>
-													Possibly member{" "}
-													{[c.name, c.email, c.phone]
-														.filter(Boolean)
-														.join(" · ")}
-												</span>
-											))}
-										</>
-									)}
+														{/* UNMASKED — see the module header. */}
+														{guestOptions.map((c) => (
+															<option key={c.guestId} value={c.guestId}>
+																{optionText(c)}
+															</option>
+														))}
+														<option value="new">Someone new</option>
+													</select>
+												) : null}
+												{/* A member is a hint, never an answer: picking one would
+												    resolve the line to someone who is not a guest. */}
+												{memberHints.map((c) => (
+													<span
+														key={c.memberId}
+														className="mt-1 block text-xs text-muted-foreground"
+													>
+														Possibly member{" "}
+														{[c.name, c.email, c.phone]
+															.filter(Boolean)
+															.join(" · ")}
+													</span>
+												))}
+											</>
+										)}
+									</div>
 								</td>
 								<td className={`${CELL} whitespace-nowrap`}>
 									<Button
