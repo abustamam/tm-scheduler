@@ -80,7 +80,11 @@ const {
 	addTableTopicsSpeakerAsTimer,
 	listTableTopicsSpeakersForTimer,
 	MEETING_CANCELLED_MESSAGE,
+	moveTableTopicsSpeakerAsTimer,
 	recordMeetingTiming,
+	removeTableTopicsSpeakerAsTimer,
+	SPEAKER_NOT_ON_MEETING_MESSAGE,
+	SPEAKER_PAST_END_MESSAGE,
 	TIMING_NOT_PERMITTED_MESSAGE,
 	TIMING_OVERWRITE_MESSAGE,
 } = await import("./timings-logic");
@@ -89,6 +93,8 @@ const { MAX_TABLE_TOPICS_SPEAKERS, TABLE_TOPICS_CAP_MESSAGE } = await import(
 );
 const { createGuestRecord } = await import("./guests-logic");
 const { loadMinutes } = await import("./minutes-logic");
+const { loadActivity } = await import("./activity-feed-logic");
+const { formatActivity } = await import("#/lib/activity-format");
 
 const MARKS = { green: 5, yellow: 6, red: 7 };
 
@@ -1743,5 +1749,338 @@ describe.skipIf(!hasTestDb)("Table Topics speakers on the Timer", () => {
 			.delete(tableTopicsSpeakers)
 			.where(eq(tableTopicsSpeakers.id, id));
 		expect(await ttTimings()).toHaveLength(0);
+	});
+});
+
+describe.skipIf(!hasTestDb)("the Timer removes and moves speakers", () => {
+	let club: SeededClub;
+	let timerMemberId: string;
+	let tmodMemberId: string;
+	let strangerMemberId: string;
+	/** Four speakers in order: Ann, Bo, Cy, Di. */
+	let ids: string[];
+	const otherClubs: SeededClub[] = [];
+
+	const addSpeaker = async (meetingId: string, name: string, order: number) => {
+		const memberId = await addMember(club.clubId, name);
+		const [row] = await testDb
+			.insert(tableTopicsSpeakers)
+			.values({ meetingId, memberId, sortOrder: order })
+			.returning({ id: tableTopicsSpeakers.id });
+		return row.id;
+	};
+	const speakers = async () =>
+		testDb
+			.select()
+			.from(tableTopicsSpeakers)
+			.where(eq(tableTopicsSpeakers.meetingId, club.meetingId))
+			.orderBy(tableTopicsSpeakers.sortOrder, tableTopicsSpeakers.id);
+	const order = async () => (await speakers()).map((r) => r.id);
+	const timings = () =>
+		testDb
+			.select()
+			.from(meetingTimings)
+			.where(eq(meetingTimings.meetingId, club.meetingId));
+	const audit = async () =>
+		(
+			await testDb
+				.select()
+				.from(activityLog)
+				.where(eq(activityLog.clubId, club.clubId))
+		).filter((r) => r.action.startsWith("tt_speaker_"));
+	const feed = async () =>
+		(await loadActivity({ clubId: club.clubId }))
+			.filter((e) => e.action.startsWith("tt_speaker_"))
+			.map((e) => formatActivity(e).summary);
+	const by = (claimedActorMemberId: string | null, id: string) => ({
+		meetingId: club.meetingId,
+		claimedActorMemberId,
+		id,
+	});
+	const remove = (id: string) =>
+		removeTableTopicsSpeakerAsTimer(by(timerMemberId, id));
+	const move = (id: string, toIndex: number) =>
+		moveTableTopicsSpeakerAsTimer({ ...by(timerMemberId, id), toIndex });
+	const time = (tableTopicsSpeakerId: string, elapsedSeconds: number) =>
+		recordMeetingTiming({
+			meetingId: club.meetingId,
+			claimedActorMemberId: timerMemberId,
+			tableTopicsSpeakerId,
+			elapsedSeconds,
+		});
+
+	beforeEach(async () => {
+		sessionUserId = null;
+		club = await seedClub();
+		timerMemberId = await addMember(club.clubId, "Tarek the Timer");
+		tmodMemberId = await addMember(club.clubId, "Tomas the Toastmaster");
+		strangerMemberId = await addMember(club.clubId, "Sam Somebody");
+		await addSlot(club, {
+			name: "Timer",
+			key: "timer",
+			category: "functionary",
+			assignedMemberId: timerMemberId,
+			sortOrder: 60,
+		});
+		await addSlot(club, {
+			name: "Toastmaster of the Day",
+			key: "toastmaster_of_the_day",
+			category: "leadership",
+			assignedMemberId: tmodMemberId,
+			sortOrder: 10,
+		});
+		ids = [];
+		for (const [i, name] of ["Ann", "Bo", "Cy", "Di"].entries()) {
+			ids.push(await addSpeaker(club.meetingId, name, i));
+		}
+	});
+
+	afterEach(async () => {
+		await cleanup(club.clubId, [club.adminUserId, club.memberUserId]);
+		for (const other of otherClubs.splice(0)) {
+			await cleanup(other.clubId, [other.adminUserId, other.memberUserId]);
+		}
+	});
+
+	it.each([
+		["a claimed Timer", "self"],
+		["a claimed Toastmaster", "tmod"],
+		["an officer's session", "officer"],
+	] as const)("%s can remove and move", async (_name, via) => {
+		// protects=each of the three arms can reorder and delete, and the audit row names the arm; fails_when=an arm is refused or credited as another; no_claim=the server fn wrapper
+		if (via === "officer") sessionUserId = club.adminUserId;
+		const claim = { self: timerMemberId, tmod: tmodMemberId, officer: null }[
+			via
+		];
+		await expect(
+			moveTableTopicsSpeakerAsTimer({ ...by(claim, ids[1]), toIndex: 0 }),
+		).resolves.toEqual({ ok: true });
+		await expect(
+			removeTableTopicsSpeakerAsTimer(by(claim, ids[3])),
+		).resolves.toEqual({ ok: true });
+		expect(await order()).toEqual([ids[1], ids[0], ids[2]]);
+		const rows = await audit();
+		expect(rows).toHaveLength(2);
+		for (const r of rows) {
+			expect((r.detail as { grantedVia: string }).grantedVia).toBe(via);
+			expect(r.targetType).toBe("meeting");
+			expect(r.targetId).toBe(club.meetingId);
+		}
+	});
+
+	it.each([
+		["a member holding none of the roles", true],
+		["no claim and no session", false],
+	])("refuses %s, writing nothing", async (_name, claimed) => {
+		// protects=a person with no capability cannot delete or reorder; fails_when=either fn writes for them; no_claim=a claim of somebody else's id (the honour system, #317)
+		const claim = claimed ? strangerMemberId : null;
+		await expect(
+			removeTableTopicsSpeakerAsTimer(by(claim, ids[0])),
+		).rejects.toThrow(TIMING_NOT_PERMITTED_MESSAGE);
+		await expect(
+			moveTableTopicsSpeakerAsTimer({ ...by(claim, ids[0]), toIndex: 2 }),
+		).rejects.toThrow(TIMING_NOT_PERMITTED_MESSAGE);
+		expect(await order()).toEqual(ids);
+		expect(await audit()).toHaveLength(0);
+	});
+
+	it("refuses another meeting's speaker, leaving both tables unchanged", async () => {
+		// protects=this meeting's Timer cannot touch another meeting's speaker or time; fails_when=the lookup is scoped so the id reads as already gone, or the row is written; no_claim=a speaker of the same club's other meeting (same code path)
+		const other = await seedClub();
+		otherClubs.push(other);
+		const [foreign] = await testDb
+			.insert(tableTopicsSpeakers)
+			.values({ meetingId: other.meetingId, sortOrder: 0 })
+			.returning({ id: tableTopicsSpeakers.id });
+		await testDb.insert(meetingTimings).values({
+			meetingId: other.meetingId,
+			tableTopicsSpeakerId: foreign.id,
+			elapsedSeconds: 70,
+			grantedVia: "officer",
+		});
+		const snapshot = async () => ({
+			speakers: await testDb
+				.select()
+				.from(tableTopicsSpeakers)
+				.where(eq(tableTopicsSpeakers.meetingId, other.meetingId)),
+			timings: await testDb
+				.select()
+				.from(meetingTimings)
+				.where(eq(meetingTimings.meetingId, other.meetingId)),
+		});
+		const before = await snapshot();
+		await expect(remove(foreign.id)).rejects.toThrow(
+			SPEAKER_NOT_ON_MEETING_MESSAGE,
+		);
+		await expect(move(foreign.id, 0)).rejects.toThrow(
+			SPEAKER_NOT_ON_MEETING_MESSAGE,
+		);
+		expect(await snapshot()).toEqual(before);
+		expect(await audit()).toHaveLength(0);
+	});
+
+	it.each([
+		"cancelled",
+		"archived",
+	] as const)("refuses both on a %s meeting or club, writing nothing", async (state) => {
+		// protects=a cancelled meeting or a taken-down club takes no delete or reorder; fails_when=either fn skips the archive or window gate; no_claim=a status change that lands mid-request (next test)
+		if (state === "cancelled") {
+			await testDb
+				.update(meetings)
+				.set({ status: "cancelled" })
+				.where(eq(meetings.id, club.meetingId));
+		} else {
+			await testDb
+				.update(clubs)
+				.set({ archivedAt: new Date() })
+				.where(eq(clubs.id, club.clubId));
+		}
+		const message =
+			state === "cancelled" ? MEETING_CANCELLED_MESSAGE : CLUB_ARCHIVED_MESSAGE;
+		await expect(remove(ids[0])).rejects.toThrow(message);
+		await expect(move(ids[0], 2)).rejects.toThrow(message);
+		expect(await order()).toEqual(ids);
+		expect(await audit()).toHaveLength(0);
+	});
+
+	it.each([
+		"remove",
+		"move",
+	] as const)("a cancel committed before the lock stops the %s", async (kind) => {
+		// protects=the status is re-read under FOR UPDATE; fails_when=the gate under the lock is removed; no_claim=the archive re-check
+		const writer = await openBlockingTx(async (tx) => {
+			await tx
+				.update(meetings)
+				.set({ status: "cancelled" })
+				.where(eq(meetings.id, club.meetingId));
+		});
+		const subject = (kind === "remove" ? remove(ids[0]) : move(ids[0], 2)).then(
+			() => null,
+			(e: unknown) => e,
+		);
+		await waitForLockWait('from "meetings"', writer.pid);
+		await writer.commit();
+		expect(String(await subject)).toContain(MEETING_CANCELLED_MESSAGE);
+		expect(await order()).toEqual(ids);
+	});
+
+	it.each([
+		"remove",
+		"move",
+	] as const)("an archive committed before the lock stops the %s", async (kind) => {
+		// protects=the archive is re-read after the FOR UPDATE, so a takedown that lands between the pre-check and the lock stops the delete or reorder; fails_when=the archive gate under the lock is removed or runs ahead of the lock; no_claim=an archive committed while this request already holds the lock (the club row is not locked)
+		const writer = await openBlockingTx(async (tx) => {
+			await tx
+				.select({ id: meetings.id })
+				.from(meetings)
+				.where(eq(meetings.id, club.meetingId))
+				.for("update");
+			await tx
+				.update(clubs)
+				.set({ archivedAt: new Date() })
+				.where(eq(clubs.id, club.clubId));
+		});
+		const subject = (kind === "remove" ? remove(ids[0]) : move(ids[0], 2)).then(
+			() => null,
+			(e: unknown) => e,
+		);
+		await waitForLockWait('from "meetings"', writer.pid);
+		await writer.commit();
+		expect(String(await subject)).toContain(CLUB_ARCHIVED_MESSAGE);
+		expect(await order()).toEqual(ids);
+		expect(await audit()).toHaveLength(0);
+	});
+
+	it("accepts both on a completed meeting", async () => {
+		// protects=the Timer fixes the list after the meeting ends; fails_when=either fn borrows the plan or agenda lock; no_claim=the cancelled refusal (above)
+		await testDb
+			.update(meetings)
+			.set({ status: "completed" })
+			.where(eq(meetings.id, club.meetingId));
+		await move(ids[0], 1);
+		await remove(ids[3]);
+		expect(await order()).toEqual([ids[1], ids[0], ids[2]]);
+	});
+
+	it.each([
+		"another member",
+		"nobody",
+	] as const)("removing a speaker timed by %s deletes the time and logs whose it was", async (recorder) => {
+		// protects=the cascade removes the timing and the audit row keeps the deleted seconds and the NAME of who recorded them (the Timer may delete another's; a merge would orphan an id), and the feed words them; fails_when=the time survives, is read after the delete, the recorder is dropped or read as the remover, or the sentence loses the time; no_claim=a time saved concurrently by a second device
+		const recordedByMemberId = recorder === "nobody" ? null : tmodMemberId;
+		let recorderName: string | null = null;
+		if (recordedByMemberId) {
+			const [member] = await testDb
+				.select({ name: members.name })
+				.from(members)
+				.where(eq(members.id, recordedByMemberId));
+			recorderName = member.name;
+		}
+		await time(ids[1], 65);
+		await testDb
+			.update(meetingTimings)
+			.set({ recordedByMemberId })
+			.where(eq(meetingTimings.tableTopicsSpeakerId, ids[1]));
+		await remove(ids[1]);
+		expect(await timings()).toHaveLength(0);
+		const rows = await audit();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].action).toBe("tt_speaker_remove");
+		expect(rows[0].actorMemberId).toBe(timerMemberId);
+		expect(rows[0].detail).toMatchObject({
+			tableTopicsSpeakerId: ids[1],
+			name: "Bo",
+			elapsedSeconds: 65,
+			timeRecordedByName: recorderName,
+		});
+		expect(await feed()).toEqual(["removed Bo from Table Topics (timed 1:05)"]);
+	});
+
+	it("removing twice succeeds twice and logs once", async () => {
+		// protects=a replayed remove is a success that writes nothing; fails_when=the second call throws or logs again; no_claim=two concurrent removes
+		await expect(remove(ids[0])).resolves.toEqual({ ok: true });
+		await expect(remove(ids[0])).resolves.toEqual({ ok: true });
+		const rows = await audit();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].detail).not.toHaveProperty("elapsedSeconds");
+		expect(rows[0].detail).not.toHaveProperty("timeRecordedByName");
+		expect(await feed()).toEqual(["removed Ann from Table Topics"]);
+	});
+
+	it("moves the 3rd of 4 to index 1, and a replay changes nothing", async () => {
+		// protects=an absolute move renumbers densely and a replay neither moves again nor logs; fails_when=the move is relative, sortOrder has gaps or ties, or the replay logs; no_claim=the minutes path's own moves
+		await move(ids[2], 1);
+		const after = await speakers();
+		expect(after.map((r) => r.id)).toEqual([ids[0], ids[2], ids[1], ids[3]]);
+		expect(after.map((r) => r.sortOrder)).toEqual([0, 1, 2, 3]);
+		await move(ids[2], 1);
+		expect(await order()).toEqual([ids[0], ids[2], ids[1], ids[3]]);
+		const rows = await audit();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].action).toBe("tt_speaker_move");
+		expect(rows[0].detail).toMatchObject({
+			name: "Cy",
+			fromIndex: 2,
+			toIndex: 1,
+		});
+		expect(await feed()).toEqual(["moved Cy up in Table Topics"]);
+		await move(ids[2], 3);
+		expect(await order()).toEqual([ids[0], ids[1], ids[3], ids[2]]);
+		expect(await feed()).toContain("moved Cy down in Table Topics");
+	});
+
+	it("refuses a move past the end, and writes nothing for the current index", async () => {
+		// protects=a stale client's out-of-range target is an error, not a silent success; fails_when=the past-end check is dropped (the helper returns quietly and a row is logged) or a same-index move logs; no_claim=negative indexes (the server fn's zod schema)
+		await expect(move(ids[0], 4)).rejects.toThrow(SPEAKER_PAST_END_MESSAGE);
+		await expect(move(ids[2], 2)).resolves.toEqual({ ok: true });
+		expect(await order()).toEqual(ids);
+		expect(await audit()).toHaveLength(0);
+	});
+
+	it("a move of a speaker that is gone is refused", async () => {
+		// protects=move, unlike remove, cannot succeed on a missing row; fails_when=it answers ok; no_claim=the remove replay (above)
+		await expect(move(randomUUID(), 0)).rejects.toThrow(
+			SPEAKER_NOT_ON_MEETING_MESSAGE,
+		);
 	});
 });

@@ -34,13 +34,24 @@ vi.mock("#/server/timings", () => ({
 	recordTiming: vi.fn(),
 	addTableTopicsSpeakerAsTimerFn: vi.fn(),
 	listTableTopicsSpeakersForTimerFn: vi.fn(),
+	removeTableTopicsSpeakerAsTimerFn: vi.fn(),
+	moveTableTopicsSpeakerAsTimerFn: vi.fn(),
+}));
+
+// The toasts are asserted by what was asked of sonner, and Undo by calling the
+// action it was given: no `Toaster` is mounted here.
+vi.mock("sonner", () => ({
+	toast: Object.assign(vi.fn(), { error: vi.fn() }),
 }));
 
 const {
 	recordTiming,
 	addTableTopicsSpeakerAsTimerFn,
 	listTableTopicsSpeakersForTimerFn,
+	removeTableTopicsSpeakerAsTimerFn,
+	moveTableTopicsSpeakerAsTimerFn,
 } = await import("#/server/timings");
+const { toast } = await import("sonner");
 const { buildTimerSegments, MeetingTimer } = await import("./meeting-timer");
 
 const T0 = new Date("2026-09-15T18:00:00.000Z").getTime();
@@ -2236,5 +2247,1070 @@ describe("Table Topics speaker chips and the new-guest field (#1898)", () => {
 			within(panel).queryByRole("button", { name: "Retry Bo" }),
 		).toBeNull();
 		expect(within(panel).queryByText("Ack lost.")).toBeNull();
+	});
+});
+
+describe("removing and reordering Table Topics speakers (#1899)", () => {
+	const TT_ROW = row({
+		roleLabel: "Table Topics Master",
+		holder: "Tomas",
+		roleKey: "table_topics_master",
+		slotId: "ttm-slot",
+		marks: { green: 1, yellow: 1.5, red: 2 },
+	});
+	const TT_SLOTS = [
+		slot({ id: "ttm-slot", isSpeakerRole: false, category: "leadership" }),
+	];
+	type Sp = Awaited<
+		ReturnType<typeof listTableTopicsSpeakersForTimerFn>
+	>["speakers"][number];
+	const sp = (name: string, over: Partial<Sp> = {}): Sp => ({
+		id: `speaker-${name}`,
+		name,
+		memberId: `member-${name}`,
+		guestId: null,
+		timing: null,
+		...over,
+	});
+
+	async function mountWith(
+		speakers: Sp[],
+		guests: { id: string; name: string }[] = [],
+		members: { id: string; name: string; roleTonight: string | null }[] = [],
+	) {
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue({
+			speakers,
+			candidates: { members, guests },
+		});
+		await mount([TT_ROW], LIMITS, { slots: TT_SLOTS, recording: RECORDING });
+		await act(async () => {});
+	}
+
+	const button = (name: string) =>
+		screen.getByRole("button", { name }) as HTMLButtonElement;
+
+	/** Press a speaker's own Remove, then let the write and its refresh land. */
+	async function pressRemove(name: string) {
+		await tap(button(`Remove ${name}`));
+		await act(async () => {});
+	}
+
+	/** The Undo action of the last toast, if it has one. */
+	const undoAction = () =>
+		(
+			vi.mocked(toast).mock.lastCall?.[1] as {
+				action?: { label: string; onClick: () => void };
+			}
+		).action;
+
+	async function pressUndo() {
+		const action = undoAction();
+		expect(action?.label).toBe("Undo");
+		await act(async () => {
+			action?.onClick();
+		});
+		await act(async () => {});
+	}
+
+	/** The `data` of each call to a mocked server fn. */
+	const sent = (fn: unknown) =>
+		vi
+			.mocked(fn as (arg: { data: Record<string, unknown> }) => unknown)
+			.mock.calls.map((c) => c[0].data);
+
+	beforeEach(() => {
+		vi.mocked(removeTableTopicsSpeakerAsTimerFn).mockReset();
+		vi.mocked(removeTableTopicsSpeakerAsTimerFn).mockResolvedValue({
+			ok: true,
+		});
+		vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockReset();
+		vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockResolvedValue({ ok: true });
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockResolvedValue({ id: "new" });
+		vi.mocked(toast).mockReset();
+		vi.mocked(toast.error).mockReset();
+	});
+
+	it("removes an untimed speaker at once, and Undo re-adds the same person at the same index", async () => {
+		// protects=no dialog for an untimed speaker, a 6s toast, and Undo = one add with a new id then ONE move to the old index; fails_when=a dialog appears, the add reuses the old id or names another person, or the move is missing, repeated or aimed elsewhere; no_claim=the server's order afterwards
+		await mountWith([sp("Ann"), sp("Bo"), sp("Cy")]);
+		await pressRemove("Bo");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(removeTableTopicsSpeakerAsTimerFn).toHaveBeenCalledWith({
+			data: {
+				meetingId: RECORDING.meetingId,
+				id: "speaker-Bo",
+				actorMemberId: RECORDING.actorMemberId,
+			},
+		});
+		expect(vi.mocked(toast).mock.lastCall?.[0]).toBe("Removed Bo");
+		expect(vi.mocked(toast).mock.lastCall?.[1]).toMatchObject({
+			duration: 6000,
+		});
+		await pressUndo();
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		const added = sent(addTableTopicsSpeakerAsTimerFn)[0];
+		expect(added.memberId).toBe("member-Bo");
+		expect(added.id).not.toBe("speaker-Bo");
+		expect(moveTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(moveTableTopicsSpeakerAsTimerFn).toHaveBeenCalledWith({
+			data: {
+				meetingId: RECORDING.meetingId,
+				id: added.id,
+				toIndex: 1,
+				actorMemberId: RECORDING.actorMemberId,
+			},
+		});
+	});
+
+	it("offers Undo for a guest on this meeting's list, by guest id", async () => {
+		// protects=a listed guest can be restored; fails_when=Undo is missing or adds a member or a new guest; no_claim=the server's guest-list refusal
+		await mountWith(
+			[sp("Gil", { memberId: null, guestId: "guest-Gil" })],
+			[{ id: "guest-Gil", name: "Gil" }],
+		);
+		await pressRemove("Gil");
+		await pressUndo();
+		expect(sent(addTableTopicsSpeakerAsTimerFn)[0]).toMatchObject({
+			guestId: "guest-Gil",
+		});
+	});
+
+	it.each([
+		["neither a member nor a guest id", null],
+		["a guest who is not on this meeting's list", "guest-elsewhere"],
+	])("offers no Undo with %s", async (_name, guestId) => {
+		// protects=no Undo that the add would refuse; fails_when=an action is offered; no_claim=a guest removed from the list after the toast
+		await mountWith([sp("Gone", { memberId: null, guestId })]);
+		await pressRemove("Gone");
+		expect(vi.mocked(toast).mock.lastCall?.[0]).toBe("Removed Gone");
+		expect(undoAction()).toBeUndefined();
+	});
+
+	it("says it couldn't restore when the add fails, and moves nothing", async () => {
+		// protects=a failed restore is reported and not followed by a move; fails_when=the move is sent or nothing is said; no_claim=the toast's looks
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValue(
+			new Error("This meeting already has 20 Table Topics speakers."),
+		);
+		await mountWith([sp("Ann"), sp("Bo")]);
+		await pressRemove("Ann");
+		await pressUndo();
+		expect(toast.error).toHaveBeenCalledWith("Couldn't restore Ann", {
+			description: "This meeting already has 20 Table Topics speakers.",
+		});
+		expect(moveTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+	});
+
+	it("says the speaker is at the end when the move back fails, without retrying", async () => {
+		// protects=a half-done restore is stated and left alone; fails_when=it is silent or the move is retried; no_claim=where the server put them
+		vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockRejectedValue(
+			new Error("That position is past the end of the list."),
+		);
+		await mountWith([sp("Ann"), sp("Bo")]);
+		await pressRemove("Ann");
+		await pressUndo();
+		expect(vi.mocked(toast).mock.lastCall?.[0]).toBe(
+			"Restored Ann at the end of the list",
+		);
+		expect(moveTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+	});
+
+	it("confirms a timed speaker with the time; Keep makes no call, Remove deletes with no Undo", async () => {
+		// protects=a recorded time is never deleted without a yes; fails_when=the call precedes the dialog, Keep calls, or the text omits the time; no_claim=the server's cascade
+		await mountWith([sp("Bo", { timing: { elapsedSeconds: 65 } })]);
+		await pressRemove("Bo");
+		const dialog = screen.getByRole("dialog");
+		expect(dialog.textContent).toContain("Remove Bo?");
+		expect(dialog.textContent).toContain(
+			"Their recorded time of 1:05 is deleted too.",
+		);
+		await tap(within(dialog).getByRole("button", { name: "Keep" }));
+		expect(removeTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+		await pressRemove("Bo");
+		await tap(
+			within(screen.getByRole("dialog")).getByRole("button", {
+				name: "Remove",
+			}),
+		);
+		await act(async () => {});
+		expect(removeTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(toast).not.toHaveBeenCalled();
+	});
+
+	it("still confirms after a save on this device and a Reset", async () => {
+		// protects=Reset clears the clock, not the stored time; fails_when=a speaker saved here is removed without a dialog after Reset; no_claim=a time saved by another device since the last list
+		vi.mocked(recordTiming).mockResolvedValue(
+			saved({
+				slotId: null,
+				tableTopicsSpeakerId: "speaker-Bo",
+				elapsedSeconds: 61,
+				windowMinSeconds: 60,
+				windowMaxSeconds: 120,
+			}),
+		);
+		await mountWith([sp("Bo")]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(61_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Reset" }));
+		await pressRemove("Bo");
+		expect(screen.getByRole("dialog").textContent).toContain("1:01");
+		expect(removeTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+	});
+
+	it("moves by absolute index, with the ends disabled, and refreshes", async () => {
+		// protects=a tap sends the neighbouring index and the list is re-read; fails_when=an end button is enabled, the index is wrong or no refresh follows; no_claim=the server's renumbering
+		await mountWith([sp("Ann"), sp("Bo"), sp("Cy")]);
+		expect(button("Move up Ann").disabled).toBe(true);
+		expect(button("Move down Cy").disabled).toBe(true);
+		expect(button("Move down Ann").disabled).toBe(false);
+		const before = vi.mocked(listTableTopicsSpeakersForTimerFn).mock.calls
+			.length;
+		await tap(button("Move up Cy"));
+		await act(async () => {});
+		await tap(button("Move down Ann"));
+		await act(async () => {});
+		expect(sent(moveTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ id: "speaker-Cy", toIndex: 1 },
+			{ id: "speaker-Ann", toIndex: 1 },
+		]);
+		expect(vi.mocked(listTableTopicsSpeakersForTimerFn).mock.calls.length).toBe(
+			before + 2,
+		);
+	});
+
+	it.each([
+		"remove",
+		"move",
+	] as const)("shows a failed %s under the card, refreshes, and keeps the list", async (kind) => {
+		// protects=a failure is said on that speaker's card and nothing changes locally; fails_when=the error is swallowed, the row vanishes or there is an automatic retry; no_claim=the message wording
+		const fn =
+			kind === "remove"
+				? removeTableTopicsSpeakerAsTimerFn
+				: moveTableTopicsSpeakerAsTimerFn;
+		vi.mocked(fn).mockRejectedValue(new Error("No signal."));
+		await mountWith([sp("Ann"), sp("Bo")]);
+		const before = vi.mocked(listTableTopicsSpeakersForTimerFn).mock.calls
+			.length;
+		await tap(button(kind === "remove" ? "Remove Ann" : "Move down Ann"));
+		await act(async () => {});
+		const card = button("Remove Ann").closest("li") as HTMLElement;
+		expect(within(card).getByRole("alert").textContent).toBe("No signal.");
+		expect(fn).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(listTableTopicsSpeakersForTimerFn).mock.calls.length).toBe(
+			before + 1,
+		);
+		expect(button("Remove Ann").disabled).toBe(false);
+		expect(toast).not.toHaveBeenCalled();
+	});
+
+	it("disables Remove while the clock runs", async () => {
+		// protects=a speaker being timed cannot be removed; fails_when=Remove is enabled on a running clock; no_claim=a paused clock (left enabled by the spec)
+		await mountWith([sp("Ann")]);
+		await tap(screen.getByRole("button", { name: "Start" }));
+		expect(button("Remove Ann").disabled).toBe(true);
+		await tap(screen.getByRole("button", { name: "Reset" }));
+		expect(button("Remove Ann").disabled).toBe(false);
+	});
+
+	it.each([
+		"recorded",
+		"typed",
+	] as const)("disables Remove while a %s save is pending", async (kind) => {
+		// protects=a save in flight blocks Remove, typed times included; fails_when=Remove is enabled before the call settles or stays off after it; no_claim=a save from a second device
+		let settle: () => void = () => {};
+		vi.mocked(recordTiming).mockReturnValue(
+			new Promise((_resolve, reject) => {
+				settle = () => reject(new Error("No signal."));
+			}),
+		);
+		await mountWith([sp("Ann")]);
+		if (kind === "recorded") {
+			await tap(screen.getByRole("button", { name: "Start" }));
+			await advance(61_000);
+			await tap(screen.getByRole("button", { name: "Stop" }));
+		} else {
+			await tap(screen.getByRole("button", { name: "Enter time" }));
+			await act(async () => {
+				fireEvent.change(screen.getByRole("textbox", { name: /time/i }), {
+					target: { value: "1:01" },
+				});
+			});
+			await tap(screen.getByRole("button", { name: "Save" }));
+		}
+		expect(button("Remove Ann").disabled).toBe(true);
+		await act(async () => settle());
+		expect(button("Remove Ann").disabled).toBe(false);
+	});
+
+	type List = Awaited<ReturnType<typeof listTableTopicsSpeakersForTimerFn>>;
+	const listOf = (
+		speakers: Sp[],
+		members: List["candidates"]["members"] = [],
+	): List => ({ speakers, candidates: { members, guests: [] } });
+	const listCalls = () =>
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mock.calls.length;
+
+	/** A promise the test settles by hand. */
+	function deferred<T>() {
+		let resolve: (v: T) => void = () => {};
+		let reject: (e: Error) => void = () => {};
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		return { promise, resolve, reject };
+	}
+	const savedBo = (elapsedSeconds: number) =>
+		saved({
+			slotId: null,
+			tableTopicsSpeakerId: "speaker-Bo",
+			elapsedSeconds,
+			windowMinSeconds: 60,
+			windowMaxSeconds: 120,
+		});
+
+	/** `matches(":disabled")` sees a disabled fieldset; `.disabled` does not. */
+	const off = (name: string) =>
+		screen.getByRole("button", { name }).matches(":disabled");
+
+	/** Start and Stop the only speaker's clock after `seconds`. */
+	async function timeFor(seconds: number) {
+		await tap(screen.getByRole("button", { name: "Start" }));
+		await advance(seconds * 1000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+	}
+
+	async function typeTime(value: string) {
+		await tap(screen.getByRole("button", { name: "Enter time" }));
+		await act(async () => {
+			fireEvent.change(screen.getByRole("textbox", { name: /time/i }), {
+				target: { value },
+			});
+		});
+	}
+	async function saveTyped() {
+		await tap(screen.getByRole("button", { name: "Save" }));
+		await act(async () => {});
+	}
+
+	const dialogText = () => screen.getByRole("dialog").textContent;
+	async function answer(name: "Keep" | "Remove") {
+		await tap(within(screen.getByRole("dialog")).getByRole("button", { name }));
+		await act(async () => {});
+		// Radix returns focus on a zero-delay timer after the content unmounts.
+		await advance(1);
+	}
+
+	it("makes the whole card inert while its remove is pending, and live again if it fails", async () => {
+		// protects=nothing can be timed or typed on a speaker who is being removed; fails_when=Start, Save or a submitted time still works during the remove, or the card stays frozen after a failure; no_claim=a second device
+		const gate = deferred<{ ok: true }>();
+		vi.mocked(removeTableTopicsSpeakerAsTimerFn).mockReturnValue(gate.promise);
+		await mountWith([sp("Bo")]);
+		await typeTime("1:01");
+		const form = screen.getByRole("form", { name: "Enter time" });
+		await tap(button("Remove Bo"));
+		expect(off("Start")).toBe(true);
+		expect(off("Save")).toBe(true);
+		expect(off("Remove Bo")).toBe(true);
+		// A disabled fieldset does not stop a submit sent to the form itself.
+		await act(async () => {
+			fireEvent.submit(form);
+		});
+		expect(recordTiming).not.toHaveBeenCalled();
+		await act(async () => gate.reject(new Error("No signal.")));
+		expect(off("Start")).toBe(false);
+		expect(off("Save")).toBe(false);
+	});
+
+	it("leaves the card live while a move is pending", async () => {
+		// protects=a reorder never stops the Timer timing; fails_when=Start is disabled during a move; no_claim=what the move does to a running clock
+		vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockReturnValue(
+			new Promise(() => {}),
+		);
+		await mountWith([sp("Ann"), sp("Bo")]);
+		await tap(button("Move down Ann"));
+		for (const start of screen.getAllByRole("button", { name: "Start" })) {
+			expect(start.matches(":disabled")).toBe(false);
+		}
+	});
+
+	it.each([
+		"arrives",
+		"fails",
+	] as const)("keeps a removed row inert while the stale list shows it and the next refresh never %s cleanly", async (kind) => {
+		// protects=a removed speaker cannot be timed, moved or removed again before the list catches up; fails_when=any of those controls is live after a successful remove; no_claim=the row's disappearance
+		await mountWith([sp("Ann"), sp("Bo")]);
+		const card = button("Remove Ann").closest("li") as HTMLElement;
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockImplementation(() =>
+			kind === "fails"
+				? Promise.reject(new Error("No signal."))
+				: new Promise(() => {}),
+		);
+		await pressRemove("Ann");
+		for (const b of within(card).getAllByRole("button")) {
+			expect(b.matches(":disabled")).toBe(true);
+		}
+		expect(within(card).getAllByRole("button").length).toBeGreaterThan(3);
+	});
+
+	it.each([
+		"recorded",
+		"typed",
+	] as const)("asks before removing when a %s save failed, with no Undo", async (kind) => {
+		// protects=a time that may be stored is never deleted without a yes; fails_when=a failed save is followed by an instant remove, the wording claims it was recorded, or Undo is offered; no_claim=whether the save committed
+		vi.mocked(recordTiming).mockRejectedValue(new Error("No signal."));
+		await mountWith([sp("Bo")]);
+		if (kind === "recorded") await timeFor(61);
+		else {
+			await typeTime("1:01");
+			await saveTyped();
+		}
+		await pressRemove("Bo");
+		expect(dialogText()).toContain(
+			"Their time of 1:01 may not have been saved. Removing them deletes it.",
+		);
+		expect(removeTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+		await answer("Remove");
+		expect(removeTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(toast).not.toHaveBeenCalled();
+	});
+
+	it("forgets an unconfirmed time once a later save succeeds, and then believes the next list", async () => {
+		// protects=a retry that lands clears the doubt, and a newer list outranks this device; fails_when=a dialog still appears after the list says there is no time; no_claim=who cleared it
+		vi.mocked(recordTiming)
+			.mockRejectedValueOnce(new Error("No signal."))
+			.mockResolvedValue(savedBo(61));
+		await mountWith([sp("Bo"), sp("Cy", { memberId: null })]);
+		await tap(screen.getAllByRole("button", { name: "Start" })[0]);
+		await advance(61_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		await tap(screen.getByRole("button", { name: "Try again" }));
+		await act(async () => {});
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		await pressRemove("Bo");
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it.each([
+		["saves", "Their recorded time of 1:01 is deleted too."],
+		["fails", "Their time of 1:01 may not have been saved."],
+	] as const)("still asks when a save that %s settles after Reset", async (kind, text) => {
+		// protects=Reset during a slow save does not lose the fact that a time exists; fails_when=Remove deletes with no dialog; no_claim=the card's receipt
+		const gate = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming).mockReturnValue(gate.promise);
+		await mountWith([sp("Bo")]);
+		await timeFor(61);
+		await tap(screen.getByRole("button", { name: "Reset" }));
+		await act(async () => {
+			if (kind === "saves") gate.resolve(savedBo(61));
+			else gate.reject(new Error("No signal."));
+		});
+		await pressRemove("Bo");
+		expect(dialogText()).toContain(text);
+	});
+
+	it("keeps Remove off until EVERY save for that speaker has settled", async () => {
+		// protects=overlapping saves are counted; fails_when=the first to settle re-enables Remove while the other is in flight; no_claim=a save from a second device
+		const first = deferred<ReturnType<typeof saved>>();
+		const second = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		await mountWith([sp("Bo")]);
+		await timeFor(61);
+		await typeTime("2:00");
+		await saveTyped();
+		expect(recordTiming).toHaveBeenCalledTimes(2);
+		await act(async () => first.resolve(savedBo(61)));
+		expect(button("Remove Bo").disabled).toBe(true);
+		await act(async () => second.resolve(savedBo(120)));
+		expect(button("Remove Bo").disabled).toBe(false);
+	});
+
+	/** Two saves for Bo in flight at once, the clock's (61s) sent first. */
+	async function overlappingSaves() {
+		const first = deferred<ReturnType<typeof saved>>();
+		const second = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming)
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		await mountWith([sp("Bo")]);
+		await timeFor(61);
+		await typeTime("2:00");
+		await saveTyped();
+		return { first, second };
+	}
+
+	it("after overlapping saves, re-reads the list once and confirms with ITS time", async () => {
+		// protects=neither send nor response order is taken for commit order; fails_when=no list call follows the last settle, one precedes it, Remove is live before it lands, or the confirm shows a response's time instead of the list's; no_claim=a second device
+		const { first, second } = await overlappingSaves();
+		const list = deferred<List>();
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(list.promise);
+		const before = listCalls();
+		await act(async () => second.resolve(savedBo(120)));
+		expect(listCalls()).toBe(before);
+		await act(async () => first.resolve(savedBo(61)));
+		expect(listCalls()).toBe(before + 1);
+		expect(button("Remove Bo").disabled).toBe(true);
+		await act(async () =>
+			list.resolve(listOf([sp("Bo", { timing: { elapsedSeconds: 90 } })])),
+		);
+		expect(button("Remove Bo").disabled).toBe(false);
+		await pressRemove("Bo");
+		expect(dialogText()).toContain("1:30");
+	});
+
+	it.each([
+		["succeed", "Their recorded time of"],
+		["fail", "may not have been saved"],
+	] as const)("still confirms when both overlapping saves %s and the re-read fails", async (kind, text) => {
+		// protects=a lost re-read never turns into a silent delete; fails_when=Remove stays off for good or deletes with no dialog; no_claim=which time was committed
+		const { first, second } = await overlappingSaves();
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockRejectedValue(
+			new Error("No signal."),
+		);
+		await act(async () => {
+			if (kind === "succeed") {
+				first.resolve(savedBo(61));
+				second.resolve(savedBo(120));
+			} else {
+				first.reject(new Error("No signal."));
+				second.reject(new Error("No signal."));
+			}
+		});
+		expect(button("Remove Bo").disabled).toBe(false);
+		await pressRemove("Bo");
+		expect(dialogText()).toContain(text);
+		expect(removeTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+	});
+
+	it("reads no list after a single save", async () => {
+		// protects=the common save costs no extra request; fails_when=a list call follows a save that overlapped nothing, including a second save made after the first settled; no_claim=other refresh triggers
+		vi.mocked(recordTiming).mockResolvedValue(savedBo(61));
+		await mountWith([sp("Bo")]);
+		const before = listCalls();
+		await timeFor(61);
+		await typeTime("2:00");
+		await saveTyped();
+		expect(recordTiming).toHaveBeenCalledTimes(2);
+		expect(listCalls()).toBe(before);
+	});
+
+	it("reads no list after overlapping saves on a speech clock", async () => {
+		// protects=only a Table Topics speaker's time is re-read from the speakers list; fails_when=a speech clock's overlap calls the list; no_claim=the speech receipt's order
+		const first = deferred<ReturnType<typeof saved>>();
+		vi.mocked(recordTiming)
+			.mockReturnValueOnce(first.promise)
+			.mockResolvedValue(saved());
+		await mount([row(), TT_ROW], LIMITS, {
+			slots: [slot(), ...TT_SLOTS],
+			recording: RECORDING,
+		});
+		await act(async () => {});
+		const before = listCalls();
+		await timeFor(61);
+		await typeTime("2:00");
+		await saveTyped();
+		await act(async () => first.resolve(saved()));
+		expect(recordTiming).toHaveBeenCalledTimes(2);
+		expect(listCalls()).toBe(before);
+	});
+
+	it("shows the server's time from a list requested after this device's save", async () => {
+		// protects=a correction made elsewhere reaches the confirm; fails_when=this device's older save still wins; no_claim=when the Timer next refreshes
+		vi.mocked(recordTiming).mockResolvedValue(savedBo(61));
+		await mountWith([sp("Bo"), sp("Cy", { memberId: null })]);
+		await tap(screen.getAllByRole("button", { name: "Start" })[0]);
+		await advance(61_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		await act(async () => {});
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([
+				sp("Bo", { timing: { elapsedSeconds: 90 } }),
+				sp("Cy", { memberId: null }),
+			]),
+		);
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		await pressRemove("Bo");
+		expect(dialogText()).toContain("1:30");
+	});
+
+	it("keeps this device's time when the list was requested before the save settled", async () => {
+		// protects=an older list cannot erase a saved time; fails_when=Remove deletes with no dialog after such a list lands; no_claim=a list requested later
+		const save = deferred<ReturnType<typeof saved>>();
+		const lateList = deferred<List>();
+		vi.mocked(recordTiming).mockReturnValue(save.promise);
+		await mountWith([sp("Bo"), sp("Cy", { memberId: null })]);
+		await tap(screen.getAllByRole("button", { name: "Start" })[0]);
+		await advance(61_000);
+		await tap(screen.getByRole("button", { name: "Stop" }));
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(
+			lateList.promise,
+		);
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		await act(async () => save.resolve(savedBo(61)));
+		await act(async () =>
+			lateList.resolve(listOf([sp("Bo"), sp("Cy", { memberId: null })])),
+		);
+		await pressRemove("Bo");
+		expect(dialogText()).toContain("1:01");
+	});
+
+	it("restores once however often Undo is tapped", async () => {
+		// protects=a double tap adds the person once; fails_when=a second add is sent; no_claim=a replay the server receives twice
+		await mountWith([sp("Ann"), sp("Bo")]);
+		await pressRemove("Ann");
+		const action = undoAction();
+		await act(async () => {
+			action?.onClick();
+			action?.onClick();
+		});
+		await act(async () => {});
+		await act(async () => {
+			action?.onClick();
+		});
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		"succeeds",
+		"fails",
+	] as const)("withholds the person's add chip while a restore that %s runs", async (kind) => {
+		// protects=Undo and the chip cannot both add the same person; fails_when=the chip is tappable while the restore runs or before the list catches up, or never returns after a failed add; no_claim=a chip tapped before Undo
+		const add = deferred<{ id: string }>();
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockReturnValue(add.promise);
+		const ann = { id: "member-Ann", name: "Ann", roleTonight: null };
+		await mountWith([sp("Ann"), sp("Bo")], [], [ann]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo")], [ann]),
+		);
+		await pressRemove("Ann");
+		const chip = () => screen.queryByRole("button", { name: "Ann" });
+		expect(chip()).not.toBeNull();
+		await pressUndo();
+		expect(chip()).toBeNull();
+		const after = deferred<List>();
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(after.promise);
+		if (kind === "fails") {
+			await act(async () => add.reject(new Error("Full.")));
+			expect(chip()).not.toBeNull();
+		} else {
+			await act(async () => add.resolve({ id: "new" }));
+			expect(chip()).toBeNull();
+			await act(async () => after.resolve(listOf([sp("Bo")], [ann])));
+			expect(chip()).not.toBeNull();
+		}
+	});
+
+	it("keeps every Move off until the list catches up with the last one", async () => {
+		// protects=a second move is never computed from a stale order; fails_when=a Move button is live while a move or its refresh is pending, or stays off afterwards; no_claim=a reorder made elsewhere
+		const move = deferred<{ ok: true }>();
+		const next = deferred<List>();
+		vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockReturnValue(move.promise);
+		const rows = [sp("Ann"), sp("Bo"), sp("Cy")];
+		await mountWith(rows);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(next.promise);
+		await tap(button("Move up Cy"));
+		expect(button("Move down Ann").disabled).toBe(true);
+		expect(button("Move up Bo").disabled).toBe(true);
+		await act(async () => move.resolve({ ok: true }));
+		expect(button("Move down Ann").disabled).toBe(true);
+		await act(async () => next.resolve(listOf(rows)));
+		expect(button("Move down Ann").disabled).toBe(false);
+	});
+
+	it.each([
+		"move",
+		"remove",
+	] as const)("keeps Move off after a %s whose re-read fails, until Reload lands", async (kind) => {
+		// protects=no index is ever read off an order that predates this device's write; fails_when=a failed re-read unlocks Move, Reload is missing or does not unlock, or the next move sends a stale index; no_claim=a reorder made elsewhere after the reload
+		await mountWith([sp("Ann"), sp("Bo"), sp("Cy")]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockRejectedValue(
+			new Error("No signal."),
+		);
+		await tap(button(kind === "move" ? "Move up Cy" : "Remove Ann"));
+		await act(async () => {});
+		expect(button("Move down Bo").disabled).toBe(true);
+		expect(button("Move up Cy").disabled).toBe(true);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf(
+				kind === "move"
+					? [sp("Ann"), sp("Cy"), sp("Bo")]
+					: [sp("Bo"), sp("Cy")],
+			),
+		);
+		await tap(button("Reload"));
+		await act(async () => {});
+		await tap(button(kind === "move" ? "Move up Bo" : "Move up Cy"));
+		expect(sent(moveTableTopicsSpeakerAsTimerFn).at(-1)).toMatchObject(
+			kind === "move"
+				? { id: "speaker-Bo", toIndex: 1 }
+				: { id: "speaker-Cy", toIndex: 0 },
+		);
+	});
+
+	it("keeps every Move off while a remove and its re-read are pending", async () => {
+		// protects=a move is never computed over a row that is going; fails_when=a Move button is live during the remove or before its re-read is applied; no_claim=the server's order
+		const gate = deferred<{ ok: true }>();
+		const next = deferred<List>();
+		vi.mocked(removeTableTopicsSpeakerAsTimerFn).mockReturnValue(gate.promise);
+		await mountWith([sp("Ann"), sp("Bo"), sp("Cy")]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(next.promise);
+		await tap(button("Remove Ann"));
+		expect(button("Move up Cy").disabled).toBe(true);
+		await act(async () => gate.resolve({ ok: true }));
+		expect(button("Move up Cy").disabled).toBe(true);
+		await act(async () => next.resolve(listOf([sp("Bo"), sp("Cy")])));
+		expect(button("Move up Cy").disabled).toBe(false);
+	});
+
+	it("captures the Undo position without the rows already leaving", async () => {
+		// protects=Undo puts the speaker back before the same neighbour; fails_when=a row still shown but removed is counted, so B returns after C; no_claim=the server's order
+		await mountWith([sp("A"), sp("B"), sp("C"), sp("D")]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(
+			new Promise(() => {}),
+		);
+		await pressRemove("A");
+		await pressRemove("B");
+		await pressUndo();
+		expect(sent(moveTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ toIndex: 0 },
+		]);
+	});
+
+	const ANN = { id: "member-Ann", name: "Ann", roleTonight: null };
+	const annChip = () => screen.getByRole("button", { name: "Ann" });
+	/** Ann removed, her Undo toast up and her add chip showing. */
+	async function removedAnn() {
+		await mountWith([sp("Ann"), sp("Bo")], [], [ANN]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo")], [ANN]),
+		);
+		await pressRemove("Ann");
+	}
+
+	it.each([
+		"pending",
+		"succeeded",
+	] as const)("does not add again on Undo when the person's chip add is %s", async (kind) => {
+		// protects=chip then Undo lists the person once; fails_when=Undo sends a second add while the chip's is running or after it succeeded and before a list shows it; no_claim=an add from another device not yet listed
+		await removedAnn();
+		if (kind === "pending") {
+			vi.mocked(addTableTopicsSpeakerAsTimerFn).mockReturnValue(
+				new Promise(() => {}),
+			);
+		} else {
+			vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(
+				new Promise(() => {}),
+			);
+		}
+		await tap(annChip());
+		await pressUndo();
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+		expect(moveTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+	});
+
+	it("does not add again on Undo when the latest list already has the person", async () => {
+		// protects=someone put back elsewhere is not doubled; fails_when=Undo trusts the list it was created with; no_claim=an add not yet listed
+		await mountWith([sp("Ann"), sp("Bo")]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo"), sp("Ann", { id: "speaker-again" })]),
+		);
+		await pressRemove("Ann");
+		await pressUndo();
+		expect(addTableTopicsSpeakerAsTimerFn).not.toHaveBeenCalled();
+	});
+
+	it("still restores on Undo after the person's chip add failed", async () => {
+		// protects=a failed chip does not disable Undo; fails_when=no second add is sent; no_claim=a chip add that committed and lost its response before any re-read
+		await removedAnn();
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
+			new Error("No signal."),
+		);
+		await tap(annChip());
+		await act(async () => {});
+		await pressUndo();
+		expect(addTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(2);
+		expect(moveTableTopicsSpeakerAsTimerFn).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a row re-created with a removed id live", async () => {
+		// protects=a removed row's id coming back (another device replaying its add) gives a usable card; fails_when=the card stays disabled because the id is still marked as leaving; no_claim=the server accepting the replayed id
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
+			new Error("No signal."),
+		);
+		await mountWith([sp("Bo"), sp("Cy")], [], [ANN]);
+		await tap(annChip());
+		await act(async () => {});
+		const id = sent(addTableTopicsSpeakerAsTimerFn)[0].id as string;
+		const withAnn = listOf([sp("Ann", { id }), sp("Bo"), sp("Cy")], [ANN]);
+		const without = listOf([sp("Bo"), sp("Cy")], [ANN]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(withAnn);
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(without);
+		await pressRemove("Ann");
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(withAnn);
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		expect(off("Remove Ann")).toBe(false);
+	});
+
+	it("sends the chip's id again on Undo after the chip add lost its response", async () => {
+		// protects=a chip add that committed unheard and then Undo make one row; fails_when=Undo mints its own id; no_claim=the server's dedupe (integration tests)
+		await removedAnn();
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
+			new Error("No signal."),
+		);
+		await tap(annChip());
+		await act(async () => {});
+		await pressUndo();
+		const [first, second] = sent(addTableTopicsSpeakerAsTimerFn);
+		expect(second.id).toBe(first.id);
+	});
+
+	it("gives a speaker re-added after removal a new id, with no old receipt or error", async () => {
+		// protects=once the list has shown a person, a later add is a new row; fails_when=the lost add's id is reused, so the card shows the removed row's Recorded time, or the chip still says Retry; no_claim=the server's cascade
+		vi.mocked(recordTiming).mockResolvedValue(
+			saved({
+				slotId: null,
+				tableTopicsSpeakerId: "x",
+				elapsedSeconds: 61,
+				windowMinSeconds: 60,
+				windowMaxSeconds: 120,
+			}),
+		);
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValueOnce(
+			new Error("No signal."),
+		);
+		await mountWith([sp("Bo"), sp("Cy")], [], [ANN]);
+		await tap(annChip());
+		await act(async () => {});
+		const id = sent(addTableTopicsSpeakerAsTimerFn)[0].id as string;
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Ann", { id }), sp("Bo"), sp("Cy")], [ANN]),
+		);
+		await tap(button("Move down Bo"));
+		await act(async () => {});
+		const card = () =>
+			screen.getByRole("button", { name: "Remove Ann" }).closest("li");
+		await tap(
+			within(card() as HTMLElement).getByRole("button", { name: "Start" }),
+		);
+		await advance(61_000);
+		await tap(
+			within(card() as HTMLElement).getByRole("button", { name: "Stop" }),
+		);
+		await act(async () => {});
+		expect(card()?.textContent).toContain("Recorded");
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo"), sp("Cy")], [ANN]),
+		);
+		await pressRemove("Ann");
+		await answer("Remove");
+		expect(screen.queryByRole("button", { name: "Retry Ann" })).toBeNull();
+		expect(screen.queryByText("No signal.")).toBeNull();
+		// The add's own refresh lists the new row.
+		vi.mocked(addTableTopicsSpeakerAsTimerFn).mockImplementationOnce(
+			(async (arg: { data: { id: string } }) => {
+				vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+					listOf([sp("Bo"), sp("Cy"), sp("Ann", { id: arg.data.id })], [ANN]),
+				);
+				return { id: arg.data.id };
+			}) as never,
+		);
+		await tap(annChip());
+		await act(async () => {});
+		expect(sent(addTableTopicsSpeakerAsTimerFn)[1].id).not.toBe(id);
+		expect(card()?.textContent).not.toContain("Recorded");
+	});
+
+	it.each([
+		"a chip tap",
+		"Undo",
+	])("uses a new id once %s has succeeded, even if no list showed the row", async (how) => {
+		// protects=a landed add's id is not reused after the row is removed elsewhere; fails_when=a success keeps the id; no_claim=the server's handling of a replayed id
+		await removedAnn();
+		if (how === "Undo") await pressUndo();
+		else {
+			await tap(annChip());
+			await act(async () => {});
+		}
+		await tap(annChip());
+		const [first, second] = sent(addTableTopicsSpeakerAsTimerFn);
+		expect(second.id).not.toBe(first.id);
+	});
+
+	it("puts a speaker back below a row whose pending removal then failed", async () => {
+		// protects=Undo's place is read at Undo time; fails_when=a row leaving at capture is left out, so B returns above A; no_claim=the server's order
+		const gate = deferred<{ ok: true }>();
+		vi.mocked(removeTableTopicsSpeakerAsTimerFn).mockReturnValueOnce(
+			gate.promise,
+		);
+		await mountWith([sp("A"), sp("B"), sp("C")]);
+		await tap(button("Remove A"));
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("A"), sp("C")]),
+		);
+		await pressRemove("B");
+		await act(async () => gate.reject(new Error("No signal.")));
+		await act(async () => {});
+		await pressUndo();
+		expect(sent(moveTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ toIndex: 1 },
+		]);
+	});
+
+	it("restores two speakers in their old order, the first removed first", async () => {
+		// protects=Undo A then Undo B gives A, B, C; fails_when=B's place is an index fixed at removal, so B lands above A; no_claim=removals with a re-read between them
+		await mountWith([sp("A"), sp("B"), sp("C")]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(
+			new Promise(() => {}),
+		);
+		await pressRemove("A");
+		const undoA = undoAction();
+		await pressRemove("B");
+		const undoB = undoAction();
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("A", { id: "speaker-A2" }), sp("C")]),
+		);
+		await act(async () => undoA?.onClick());
+		await act(async () => {});
+		await act(async () => undoB?.onClick());
+		await act(async () => {});
+		expect(sent(moveTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ toIndex: 0 },
+			{ toIndex: 1 },
+		]);
+	});
+
+	it("keeps Remove off on a restored row until the whole Undo settles", async () => {
+		// protects=the row cannot be removed between Undo's add and its move; fails_when=Remove is live on the revealed row while the move is pending, or stays off after; no_claim=a second device
+		const gate = deferred<{ ok: true }>();
+		vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockReturnValue(gate.promise);
+		const cy = { id: "member-Cy", name: "Cy", roleTonight: null };
+		await mountWith([sp("Ann"), sp("Bo")], [], [cy]);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo")], [cy]),
+		);
+		await pressRemove("Ann");
+		await pressUndo();
+		const id = sent(addTableTopicsSpeakerAsTimerFn)[0].id as string;
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockResolvedValue(
+			listOf([sp("Bo"), sp("Ann", { id })]),
+		);
+		await tap(screen.getByRole("button", { name: "Cy" }));
+		await act(async () => {});
+		expect(button("Remove Ann").disabled).toBe(true);
+		await act(async () => gate.resolve({ ok: true }));
+		await act(async () => {});
+		expect(button("Remove Ann").disabled).toBe(false);
+	});
+
+	/** Move `name` down from a focused button, with the re-read held back. */
+	async function moveDownFocused(rows: Sp[], name: string) {
+		const next = deferred<List>();
+		await mountWith(rows);
+		vi.mocked(listTableTopicsSpeakersForTimerFn).mockReturnValue(next.promise);
+		button(`Move down ${name}`).focus();
+		await tap(button(`Move down ${name}`));
+		await act(async () => {});
+		return next;
+	}
+	/** A field outside the list, focused. Removing it drops focus to body. */
+	function focusElsewhere() {
+		const input = document.body.appendChild(document.createElement("input"));
+		input.focus();
+		return input;
+	}
+
+	it("puts focus back on the same Move button once the list lands", async () => {
+		// protects=a keyboard user keeps their place after a move; fails_when=focus stays on body; no_claim=a real browser's focus fix-up
+		const next = await moveDownFocused([sp("Ann"), sp("Bo"), sp("Cy")], "Ann");
+		focusElsewhere().remove();
+		expect(document.activeElement).toBe(document.body);
+		await act(async () =>
+			next.resolve(listOf([sp("Bo"), sp("Ann"), sp("Cy")])),
+		);
+		expect(document.activeElement).toBe(button("Move down Ann"));
+	});
+
+	it("uses the other direction's button when the speaker reached an end", async () => {
+		// protects=focus is not lost on a disabled end button; fails_when=focus is on body or the disabled button; no_claim=a real browser's focus fix-up
+		const next = await moveDownFocused([sp("Ann"), sp("Bo")], "Ann");
+		await act(async () => next.resolve(listOf([sp("Bo"), sp("Ann")])));
+		expect(document.activeElement).toBe(button("Move up Ann"));
+	});
+
+	it("does not take focus from something focused since the move", async () => {
+		// protects=the page never yanks focus; fails_when=the Move button is focused over the user's field; no_claim=a field inside the moved card
+		const next = await moveDownFocused([sp("Ann"), sp("Bo"), sp("Cy")], "Ann");
+		const input = focusElsewhere();
+		await act(async () =>
+			next.resolve(listOf([sp("Bo"), sp("Ann"), sp("Cy")])),
+		);
+		expect(document.activeElement).toBe(input);
+		input.remove();
+	});
+
+	it.each([
+		"Keep",
+		"Escape",
+	] as const)("returns focus to Remove after %s", async (how) => {
+		// protects=a keyboard user stays where they were; fails_when=focus drops to body; no_claim=screen-reader announcements
+		await mountWith([sp("Bo", { timing: { elapsedSeconds: 65 } })]);
+		button("Remove Bo").focus();
+		await pressRemove("Bo");
+		if (how === "Keep") await answer("Keep");
+		else {
+			await act(async () => {
+				fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+			});
+			await advance(1);
+		}
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement).toBe(button("Remove Bo"));
+	});
+
+	it("after a confirmed remove, moves focus to the Table Topics speakers and sends that speaker", async () => {
+		// protects=focus lands somewhere stable and the confirmed row is the one deleted; fails_when=focus is on body or the id is another speaker's; no_claim=the server's cascade
+		await mountWith([sp("Ann"), sp("Bo", { timing: { elapsedSeconds: 65 } })]);
+		await pressRemove("Bo");
+		await answer("Remove");
+		expect(sent(removeTableTopicsSpeakerAsTimerFn)).toMatchObject([
+			{ id: "speaker-Bo" },
+		]);
+		expect(document.activeElement).toBe(
+			screen.getByRole("group", { name: "Table Topics speakers" }),
+		);
+	});
+
+	it.each([
+		"succeeds",
+		"add fails",
+		"move fails",
+	] as const)("re-reads the list after an Undo that %s", async (kind) => {
+		// protects=every Undo outcome ends with the server's list; fails_when=no list call follows; no_claim=what it returns
+		if (kind === "add fails") {
+			vi.mocked(addTableTopicsSpeakerAsTimerFn).mockRejectedValue(
+				new Error("Full."),
+			);
+		}
+		if (kind === "move fails") {
+			vi.mocked(moveTableTopicsSpeakerAsTimerFn).mockRejectedValue(
+				new Error("Past the end."),
+			);
+		}
+		await mountWith([sp("Ann"), sp("Bo")]);
+		await pressRemove("Ann");
+		const before = listCalls();
+		await pressUndo();
+		expect(listCalls()).toBe(before + 1);
 	});
 });

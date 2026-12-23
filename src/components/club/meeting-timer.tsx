@@ -28,8 +28,16 @@
 // a phone that dimmed — therefore costs a stale pixel and never a stale
 // measurement. See that module's header for why the obvious shape drifts.
 import { Link } from "@tanstack/react-router";
-import { Loader2 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Loader2 } from "lucide-react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
+import { toast } from "sonner";
 import {
 	type RecordOutcome,
 	SegmentClock,
@@ -40,6 +48,14 @@ import {
 } from "#/components/timer/timer-clock";
 import { TimingResult } from "#/components/timer/timing-result";
 import { Button } from "#/components/ui/button";
+import {
+	Dialog,
+	DialogContent,
+	DialogDescription,
+	DialogFooter,
+	DialogHeader,
+	DialogTitle,
+} from "#/components/ui/dialog";
 import { Input } from "#/components/ui/input";
 import { useWakeLock } from "#/hooks/use-wake-lock";
 import type { AgendaRow, AgendaSlot, TimingMarks } from "#/lib/agenda-runsheet";
@@ -52,6 +68,7 @@ import { SPEAKER_NAME_MAX } from "#/lib/table-topics-timer-speakers";
 import { isTimeableRole } from "#/lib/timeable-roles";
 import {
 	elapsedSeconds,
+	formatElapsedSeconds,
 	IDLE_TIMER,
 	type TimerAction,
 	type TimerState,
@@ -61,7 +78,9 @@ import { storedTimingPill } from "#/lib/timing-band";
 import {
 	addTableTopicsSpeakerAsTimerFn,
 	listTableTopicsSpeakersForTimerFn,
+	moveTableTopicsSpeakerAsTimerFn,
 	recordTiming,
+	removeTableTopicsSpeakerAsTimerFn,
 } from "#/server/timings";
 
 // The clock/display half lives in `#/components/timer/timer-clock` (#1248) so
@@ -275,6 +294,22 @@ export function MeetingTimer({
 	const bumpGeneration = useCallback((key: string) => {
 		generationsRef.current[key] = (generationsRef.current[key] ?? 0) + 1;
 	}, []);
+	/** Writes in flight per segment (#1899). A count, so overlapping saves are
+	 *  handled: Remove stays disabled until the last one settles. */
+	const [inFlight, setInFlight] = useState<Record<string, number>>({});
+	const countWrite = useCallback((key: string, delta: 1 | -1) => {
+		setInFlight((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + delta }));
+	}, []);
+	/** The time each save on this device stored (#1899). Reset does not clear it:
+	 *  it clears the clock, not the stored row, which a Remove would delete. */
+	const [savedTimes, setSavedTimes] = useState<Record<string, SavedTime>>({});
+	/** The time of a save that failed, which may be stored all the same (the
+	 *  response was lost) or may exist only on this card. */
+	const [unconfirmed, setUnconfirmed] = useState<Record<string, number>>({});
+	/** Saves in flight per segment, and the segments where two ran at once. */
+	const savingRef = useRef<Record<string, number>>({});
+	const overlappedRef = useRef(new Set<string>());
+	const { lastListIssued, refresh } = speakers;
 	// The tick. State, not a ref, because its only job is to make React render
 	// again — see the module header on why it carries no measurement.
 	const [now, setNow] = useState(() => Date.now());
@@ -345,6 +380,10 @@ export function MeetingTimer({
 					[segment.key]: { status: "saving" },
 				}));
 			}
+			countWrite(segment.key, 1);
+			const others = savingRef.current[segment.key] ?? 0;
+			savingRef.current[segment.key] = others + 1;
+			if (others > 0) overlappedRef.current.add(segment.key);
 			try {
 				const saved = await recordTiming({
 					data: {
@@ -358,6 +397,16 @@ export function MeetingTimer({
 						marks: sentMarks,
 						actorMemberId: recording.actorMemberId,
 					},
+				});
+				// Before the generation check: the row is stored either way (#1899).
+				const listAtSettle = lastListIssued();
+				setSavedTimes((prev) => ({
+					...prev,
+					[segment.key]: { seconds: saved.elapsedSeconds, listAtSettle },
+				}));
+				setUnconfirmed((prev) => {
+					const { [segment.key]: _drop, ...rest } = prev;
+					return rest;
 				});
 				// A response for a measurement the card has moved on from changes
 				// nothing (#1791).
@@ -377,6 +426,11 @@ export function MeetingTimer({
 					},
 				}));
 			} catch (err) {
+				// Before the generation check: a Reset does not make the doubt go away.
+				setUnconfirmed((prev) => ({
+					...prev,
+					[segment.key]: elapsedSeconds,
+				}));
 				const message =
 					err instanceof Error
 						? err.message
@@ -394,10 +448,24 @@ export function MeetingTimer({
 						retry: { elapsedSeconds, marks: sentMarks },
 					},
 				}));
+			} finally {
+				savingRef.current[segment.key] -= 1;
+				// Neither send nor response order is commit order, so after saves
+				// for one speaker overlapped, only a new list says which time is
+				// stored (#1899). Remove stays off until that list lands or fails.
+				if (
+					savingRef.current[segment.key] === 0 &&
+					overlappedRef.current.delete(segment.key) &&
+					segment.tableTopicsSpeakerId
+				) {
+					countWrite(segment.key, 1);
+					void refresh().settled.then(() => countWrite(segment.key, -1));
+				}
+				countWrite(segment.key, -1);
 			}
 			return { refusal: null, applied: true };
 		},
-		[recording, bumpGeneration],
+		[recording, bumpGeneration, countWrite, lastListIssued, refresh],
 	);
 
 	const dispatch = useCallback(
@@ -555,6 +623,10 @@ export function MeetingTimer({
 													onAction={dispatch}
 													onEnterTime={enterTime}
 													onRetry={retrySave}
+													inFlight={inFlight}
+													savedTimes={savedTimes}
+													unconfirmed={unconfirmed}
+													countWrite={countWrite}
 												/>
 											) : readOnlySegment ? (
 												<SegmentClock
@@ -625,9 +697,15 @@ export function MeetingTimer({
 // Table Topics speakers (#1696)
 // ---------------------------------------------------------------------------
 
+/** A time this device stored, and the number of the last list request issued
+ *  before its save settled. A list requested after that knows about the save, so
+ *  its `timing` wins. */
+type SavedTime = { seconds: number; listAtSettle: number };
+
 type SpeakersList = Awaited<
 	ReturnType<typeof listTableTopicsSpeakersForTimerFn>
 >;
+type Speaker = SpeakersList["speakers"][number];
 
 const NO_SPEAKERS: SpeakersList = {
 	speakers: [],
@@ -652,11 +730,15 @@ function useTableTopicsSpeakers(
 	const issued = useRef(0);
 	const applied = useRef(0);
 	const [appliedSeq, setAppliedSeq] = useState(0);
-	/** Starts a refresh and returns its number. */
-	const refresh = useCallback((): number => {
+	/** The last list applied, for a callback older than it (a toast's Undo). */
+	const latest = useRef(NO_SPEAKERS);
+	const lastListIssued = useCallback(() => issued.current, []);
+	/** Starts a refresh. `seq` is its number; `settled` resolves once it has
+	 *  been applied, superseded or has failed. */
+	const refresh = useCallback(() => {
 		const seq = ++issued.current;
-		if (!meetingId) return seq;
-		void (async () => {
+		const load = async () => {
+			if (!meetingId) return;
 			try {
 				const next = await listTableTopicsSpeakersForTimerFn({
 					data: {
@@ -666,6 +748,7 @@ function useTableTopicsSpeakers(
 				});
 				if (seq <= applied.current) return;
 				applied.current = seq;
+				latest.current = next;
 				setList(next);
 				setAppliedSeq(seq);
 				// Only the newest request may clear an error: an older success
@@ -679,13 +762,13 @@ function useTableTopicsSpeakers(
 					err instanceof Error ? err.message : "Couldn't load the speakers.",
 				);
 			}
-		})();
-		return seq;
+		};
+		return { seq, settled: load() };
 	}, [meetingId, actorMemberId]);
 	useEffect(() => {
 		refresh();
 	}, [refresh]);
-	return { list, error, refresh, appliedSeq };
+	return { list, latest, error, refresh, appliedSeq, lastListIssued };
 }
 
 function TableTopicsSpeakers({
@@ -700,6 +783,10 @@ function TableTopicsSpeakers({
 	onAction,
 	onEnterTime,
 	onRetry,
+	inFlight,
+	savedTimes,
+	unconfirmed,
+	countWrite,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	segments: SpeakerAwareSegment[];
@@ -715,9 +802,251 @@ function TableTopicsSpeakers({
 		seconds: number,
 	) => Promise<string | null>;
 	onRetry: (segment: SpeakerAwareSegment) => void;
+	inFlight: Record<string, number>;
+	savedTimes: Record<string, SavedTime>;
+	unconfirmed: Record<string, number>;
+	countWrite: (key: string, delta: 1 | -1) => void;
 }) {
+	const { list, refresh, appliedSeq } = speakers;
+	const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
+	// Being removed, or removed and waiting for the refresh that drops them: the
+	// whole card is off, so nothing can be timed on a row about to be deleted and
+	// a second tap cannot offer a second Undo. The ref is what the callbacks read,
+	// for a call a disabled fieldset does not stop.
+	const leavingRef = useRef(new Set<string>());
+	const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
+	const setIsLeaving = (speakerId: string, is: boolean) => {
+		if (is) leavingRef.current.add(speakerId);
+		else leavingRef.current.delete(speakerId);
+		setLeaving(new Set(leavingRef.current));
+	};
+	useEffect(() => {
+		// An id the list no longer has is done leaving: a row later re-created
+		// with it (a chip replaying its add) is live.
+		const listed = new Set(speakers.list.speakers.map((sp) => sp.id));
+		let changed = false;
+		for (const id of leavingRef.current) {
+			if (!listed.has(id)) changed = leavingRef.current.delete(id);
+		}
+		if (changed) setLeaving(new Set(leavingRef.current));
+	}, [speakers.list]);
+	// A move sends an absolute index read off the rendered list. So after any
+	// write here that changes who is listed or in what order, no move until a
+	// list requested AFTER that write settled has been applied. A failed refresh
+	// leaves Move off; Reload issues a newer one.
+	const [writesInFlight, setWritesInFlight] = useState(0);
+	const [awaitedSeq, setAwaitedSeq] = useState(0);
+	const movesLocked = writesInFlight > 0 || appliedSeq < awaitedSeq;
+	const beginListWrite = () => setWritesInFlight((n) => n + 1);
+	/** Returns the number of the refresh that will show the write. */
+	const endListWrite = () => {
+		const { seq } = refresh();
+		setAwaitedSeq(seq);
+		setWritesInFlight((n) => n - 1);
+		return seq;
+	};
+	// Chip key of each person an Undo is putting back: null while it runs, then
+	// the number of the refresh that will show them.
+	const [restoring, setRestoring] = useState<Record<string, number | null>>({});
+	// Chip keys put back (by their chip or by Undo) since their last removal, so
+	// an older toast's Undo does not add them twice.
+	const putBackRef = useRef(new Set<string>());
+	// Chip key -> the row id of an add not yet seen to land, shared by the chip
+	// and Undo: the server dedupes on it, so the two cannot add a person twice.
+	const addIds = useRef(new Map<string, string>());
+	// The Move button that had focus when tapped: disabling it drops focus.
+	const refocusRef = useRef<{ id: string; direction: "up" | "down" } | null>(
+		null,
+	);
+	const [confirming, setConfirming] = useState<{
+		speaker: Speaker;
+		key: string;
+		seconds: number;
+		unconfirmed: boolean;
+	} | null>(null);
+	// The dialog has no trigger of its own, so focus is put back by hand: on the
+	// Remove button that opened it, or on the list once the row is going.
+	const listRef = useRef<HTMLDivElement>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+
+	useEffect(() => {
+		const wanted = refocusRef.current;
+		if (movesLocked || !wanted) return;
+		refocusRef.current = null;
+		// Only if focus was lost: never taken from something focused since.
+		const active = document.activeElement;
+		if (active && active !== document.body && !active.matches(":disabled")) {
+			return;
+		}
+		const find = (direction: "up" | "down") =>
+			listRef.current?.querySelector<HTMLButtonElement>(
+				`[data-move="${wanted.id}:${direction}"]:not(:disabled)`,
+			);
+		(
+			find(wanted.direction) ?? find(wanted.direction === "up" ? "down" : "up")
+		)?.focus();
+	}, [movesLocked]);
+
+	/** One remove or move: counted as a write on the speaker, its failure shown
+	 *  under the card, and the list re-read either way. True on success. */
+	const write = async (
+		key: string,
+		speakerId: string,
+		fallback: string,
+		send: () => Promise<unknown>,
+	): Promise<boolean> => {
+		setRowErrors((prev) => {
+			const { [speakerId]: _drop, ...rest } = prev;
+			return rest;
+		});
+		countWrite(key, 1);
+		beginListWrite();
+		try {
+			await send();
+			return true;
+		} catch (err) {
+			setRowErrors((prev) => ({
+				...prev,
+				[speakerId]: err instanceof Error ? err.message : fallback,
+			}));
+			return false;
+		} finally {
+			countWrite(key, -1);
+			endListWrite();
+		}
+	};
+
+	const move = (key: string, speakerId: string, toIndex: number) =>
+		write(key, speakerId, "Couldn't move that speaker.", () =>
+			moveTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id: speakerId, toIndex, actorMemberId },
+			}),
+		);
+
+	/** Put a removed speaker back: a new row, then one move to the old place,
+	 *  which is after the nearest of `before` still listed. */
+	const restore = async (
+		name: string,
+		subject: { memberId: string } | { guestId: string },
+		before: string[],
+	) => {
+		const chipKey = chipKeyOf(subject);
+		const id = addIdFor(addIds.current, chipKey);
+		const keys = speakers.latest.current.speakers
+			.filter((sp) => !leavingRef.current.has(sp.id))
+			.map(speakerKey);
+		const previous = [...before].reverse().find((k) => keys.includes(k));
+		const toIndex = previous ? keys.indexOf(previous) + 1 : 0;
+		putBackRef.current.add(chipKey);
+		setRestoring((prev) => ({ ...prev, [chipKey]: null }));
+		// Counted on the new row, which another refresh may reveal early.
+		countWrite(`tt:${id}`, 1);
+		beginListWrite();
+		let added = false;
+		try {
+			await addTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, actorMemberId, ...subject },
+			});
+			added = true;
+			addIds.current.delete(chipKey);
+			await moveTableTopicsSpeakerAsTimerFn({
+				data: { meetingId, id, toIndex, actorMemberId },
+			});
+		} catch (err) {
+			if (added) toast(`Restored ${name} at the end of the list`);
+			else {
+				toast.error(`Couldn't restore ${name}`, {
+					description: err instanceof Error ? err.message : undefined,
+				});
+			}
+		}
+		countWrite(`tt:${id}`, -1);
+		const seq = endListWrite();
+		if (added) setRestoring((prev) => ({ ...prev, [chipKey]: seq }));
+		else {
+			putBackRef.current.delete(chipKey);
+			setRestoring((prev) => {
+				const { [chipKey]: _drop, ...rest } = prev;
+				return rest;
+			});
+		}
+	};
+
+	/** Already put back, or being: an add chip since the removal, or a row in
+	 *  the latest list. Read at Undo time, never from the toast's own render. */
+	const isBack = (subject: { memberId: string } | { guestId: string }) =>
+		putBackRef.current.has(chipKeyOf(subject)) ||
+		speakers.latest.current.speakers.some(
+			(sp) =>
+				!leavingRef.current.has(sp.id) &&
+				("memberId" in subject
+					? sp.memberId === subject.memberId
+					: sp.guestId === subject.guestId),
+		);
+
+	const remove = async (speaker: Speaker, key: string, offerUndo: boolean) => {
+		if (leavingRef.current.has(speaker.id)) return;
+		// Who was above, leaving rows included: their removal may yet fail.
+		const before = list.speakers
+			.slice(
+				0,
+				list.speakers.findIndex((sp) => sp.id === speaker.id),
+			)
+			.map(speakerKey);
+		// Offered only where the add would be accepted again: a member still
+		// linked, or a guest on this meeting's list.
+		const subject = speaker.memberId
+			? { memberId: speaker.memberId }
+			: speaker.guestId &&
+					list.candidates.guests.some((g) => g.id === speaker.guestId)
+				? { guestId: speaker.guestId }
+				: null;
+		setIsLeaving(speaker.id, true);
+		refocusRef.current = null;
+		if (subject) putBackRef.current.delete(chipKeyOf(subject));
+		const ok = await write(
+			key,
+			speaker.id,
+			"Couldn't remove that speaker.",
+			() =>
+				removeTableTopicsSpeakerAsTimerFn({
+					data: { meetingId, id: speaker.id, actorMemberId },
+				}),
+		);
+		if (!ok) {
+			setIsLeaving(speaker.id, false);
+			return;
+		}
+		if (!offerUndo) return;
+		// One Undo per toast: only the first tap sends it.
+		let undone = false;
+		toast(`Removed ${speaker.name}`, {
+			duration: 6000,
+			...(subject
+				? {
+						action: {
+							label: "Undo",
+							onClick: () => {
+								if (undone || isBack(subject)) return;
+								undone = true;
+								void restore(speaker.name, subject, before);
+							},
+						},
+					}
+				: {}),
+		});
+	};
+
 	return (
-		<div className="space-y-2">
+		// Focusable only so a confirmed remove has somewhere stable to put focus.
+		// biome-ignore lint/a11y/useSemanticElements: a fieldset here would be a form group, which this is not
+		<div
+			ref={listRef}
+			role="group"
+			aria-label="Table Topics speakers"
+			tabIndex={-1}
+			className="space-y-2 focus:outline-none"
+		>
 			{speakers.error ? (
 				<div className="flex flex-wrap items-center gap-2">
 					<p className="text-destructive text-xs">{speakers.error}</p>
@@ -736,25 +1065,49 @@ function TableTopicsSpeakers({
 					No speakers yet. Add each one as they stand up, then time them.
 				</p>
 			) : null}
-			<ul className="space-y-2">
+			<ul className="space-y-4">
 				{segments.map((segment) => {
-					const stored = speakers.list.speakers.find(
+					const index = list.speakers.findIndex(
 						(sp) => sp.id === segment.tableTopicsSpeakerId,
-					)?.timing;
+					);
+					const speaker = list.speakers[index];
+					const stored = speaker.timing;
+					const saved = savedTimes[segment.key];
+					const recordedSeconds =
+						saved && appliedSeq <= saved.listAtSettle
+							? saved.seconds
+							: stored?.elapsedSeconds;
+					const doubtfulSeconds = unconfirmed[segment.key];
+					const gone = leaving.has(speaker.id);
+					const busy = (inFlight[segment.key] ?? 0) > 0;
+					const running =
+						(states[segment.key] ?? IDLE_TIMER).phase === "running";
 					return (
-						<li key={segment.key}>
-							<SegmentClock
-								segment={segment}
-								state={states[segment.key] ?? IDLE_TIMER}
-								now={now}
-								limits={limits}
-								outcome={outcomes[segment.key]}
-								canRecord
-								headingLevel={3}
-								onAction={(action) => onAction(segment, action)}
-								onEnterTime={(seconds) => onEnterTime(segment, seconds)}
-								onRetry={() => onRetry(segment)}
-							/>
+						<li key={segment.key} className="space-y-2">
+							<fieldset disabled={gone} className="min-w-0">
+								<SegmentClock
+									segment={segment}
+									state={states[segment.key] ?? IDLE_TIMER}
+									now={now}
+									limits={limits}
+									outcome={outcomes[segment.key]}
+									canRecord
+									headingLevel={3}
+									onAction={(action) => {
+										if (leavingRef.current.has(speaker.id)) return;
+										onAction(segment, action);
+									}}
+									onEnterTime={async (seconds) =>
+										leavingRef.current.has(speaker.id)
+											? "That speaker is being removed."
+											: onEnterTime(segment, seconds)
+									}
+									onRetry={() => {
+										if (leavingRef.current.has(speaker.id)) return;
+										onRetry(segment);
+									}}
+								/>
+							</fieldset>
 							{stored && !outcomes[segment.key] ? (
 								<p className="flex flex-wrap items-center gap-x-2 text-muted-foreground text-xs">
 									Already recorded
@@ -775,17 +1128,160 @@ function TableTopicsSpeakers({
 									/>
 								</p>
 							) : null}
+							<div className="flex flex-wrap gap-2">
+								<Button
+									type="button"
+									variant="outline"
+									className="min-h-11"
+									aria-label={`Move up ${speaker.name}`}
+									data-move={`${speaker.id}:up`}
+									disabled={gone || movesLocked || index === 0}
+									onClick={(e) => {
+										refocusRef.current =
+											document.activeElement === e.currentTarget
+												? { id: speaker.id, direction: "up" }
+												: null;
+										void move(segment.key, speaker.id, index - 1);
+									}}
+								>
+									<ArrowUp className="size-4" aria-hidden />
+									Move up
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									className="min-h-11"
+									aria-label={`Move down ${speaker.name}`}
+									data-move={`${speaker.id}:down`}
+									disabled={
+										gone || movesLocked || index === list.speakers.length - 1
+									}
+									onClick={(e) => {
+										refocusRef.current =
+											document.activeElement === e.currentTarget
+												? { id: speaker.id, direction: "down" }
+												: null;
+										void move(segment.key, speaker.id, index + 1);
+									}}
+								>
+									<ArrowDown className="size-4" aria-hidden />
+									Move down
+								</Button>
+								<Button
+									type="button"
+									variant="ghost"
+									className="ml-auto min-h-11 text-destructive hover:text-destructive"
+									aria-label={`Remove ${speaker.name}`}
+									disabled={gone || running || busy}
+									onClick={(e) => {
+										const seconds = recordedSeconds ?? doubtfulSeconds;
+										if (seconds === undefined) {
+											void remove(speaker, segment.key, true);
+											return;
+										}
+										returnFocusRef.current = e.currentTarget;
+										setConfirming({
+											speaker,
+											key: segment.key,
+											seconds,
+											unconfirmed: recordedSeconds === undefined,
+										});
+									}}
+								>
+									Remove
+								</Button>
+							</div>
+							{rowErrors[speaker.id] ? (
+								<p className="text-destructive text-xs" role="alert">
+									{rowErrors[speaker.id]}
+								</p>
+							) : null}
 						</li>
 					);
 				})}
 			</ul>
+			<Dialog
+				open={confirming !== null}
+				onOpenChange={(open) => {
+					if (!open) setConfirming(null);
+				}}
+			>
+				{confirming ? (
+					<DialogContent
+						onCloseAutoFocus={(e) => {
+							e.preventDefault();
+							returnFocusRef.current?.focus();
+						}}
+					>
+						<DialogHeader>
+							<DialogTitle>Remove {confirming.speaker.name}?</DialogTitle>
+							<DialogDescription>
+								{confirming.unconfirmed
+									? "Their time of "
+									: "Their recorded time of "}
+								<span className="tabular-nums">
+									{formatElapsedSeconds(confirming.seconds)}
+								</span>
+								{confirming.unconfirmed
+									? " may not have been saved. Removing them deletes it."
+									: " is deleted too."}
+							</DialogDescription>
+						</DialogHeader>
+						<DialogFooter>
+							<Button
+								type="button"
+								variant="outline"
+								className="min-h-11"
+								onClick={() => setConfirming(null)}
+							>
+								Keep
+							</Button>
+							<Button
+								type="button"
+								variant="destructive"
+								className="min-h-11"
+								onClick={() => {
+									returnFocusRef.current = listRef.current;
+									setConfirming(null);
+									void remove(confirming.speaker, confirming.key, false);
+								}}
+							>
+								Remove
+							</Button>
+						</DialogFooter>
+					</DialogContent>
+				) : null}
+			</Dialog>
 			<AddSpeakerControls
 				speakers={speakers}
 				meetingId={meetingId}
 				actorMemberId={actorMemberId}
+				restoring={restoring}
+				putBackRef={putBackRef}
+				addIds={addIds}
 			/>
 		</div>
 	);
+}
+
+/** The add chip's key for a member or a guest. */
+const chipKeyOf = (subject: { memberId: string } | { guestId: string }) =>
+	"memberId" in subject
+		? `member:${subject.memberId}`
+		: `guest:${subject.guestId}`;
+
+/** A listed speaker's chip key; the row id when nobody is linked. */
+const speakerKey = (sp: Speaker) =>
+	sp.memberId
+		? chipKeyOf({ memberId: sp.memberId })
+		: sp.guestId
+			? chipKeyOf({ guestId: sp.guestId })
+			: sp.id;
+
+function addIdFor(ids: Map<string, string>, chipKey: string) {
+	const id = ids.get(chipKey) ?? crypto.randomUUID();
+	ids.set(chipKey, id);
+	return id;
 }
 
 /** More chips than this and the "Find someone" box appears (#1898). Judged on
@@ -803,16 +1299,27 @@ type Chip = {
 };
 
 /** One-tap chips for everyone already known, and an always-on new-guest field
- *  (#1898). Every add mints its ids once and keeps them across a failure, so a
- *  replay of a lost acknowledgement adds nothing twice. */
+ *  (#1898). Every add mints its ids once and keeps them across a failure, until
+ *  the person is listed, so a replay of a lost acknowledgement adds nothing
+ *  twice. */
 function AddSpeakerControls({
 	speakers,
 	meetingId,
 	actorMemberId,
+	restoring,
+	putBackRef,
+	addIds,
 }: {
 	speakers: ReturnType<typeof useTableTopicsSpeakers>;
 	meetingId: string;
 	actorMemberId: string;
+	/** Marked while a chip's add runs and after it succeeds. */
+	putBackRef: RefObject<Set<string>>;
+	/** Chip key -> row id, shared with Undo. */
+	addIds: RefObject<Map<string, string>>;
+	/** People an Undo is putting back (#1899): no chip, so it cannot add them a
+	 *  second time. Same shape as `hidden`, with null while the add runs. */
+	restoring: Record<string, number | null>;
 }) {
 	const { list, appliedSeq, refresh } = speakers;
 	const searchId = useId();
@@ -824,7 +1331,17 @@ function AddSpeakerControls({
 	// Hidden until a refresh with that number (or a later one) is applied; from
 	// then on the server's `speakers` alone decide.
 	const [hidden, setHidden] = useState<Record<string, number>>({});
-	const chipIds = useRef(new Map<string, string>());
+	// A listed person's add has landed: a later one, after a removal, is a new
+	// row with a new id and no old error.
+	useEffect(() => {
+		const listed = list.speakers.map(speakerKey);
+		for (const key of listed) addIds.current.delete(key);
+		setFailed((f) =>
+			Object.fromEntries(
+				Object.entries(f).filter(([key]) => !listed.includes(key)),
+			),
+		);
+	}, [list.speakers, addIds]);
 
 	const inList = new Set<string>();
 	for (const sp of list.speakers) {
@@ -863,7 +1380,9 @@ function AddSpeakerControls({
 			),
 	].filter(
 		(c) =>
-			!inList.has(c.key) && !(c.key in hidden && appliedSeq < hidden[c.key]),
+			!inList.has(c.key) &&
+			!(c.key in hidden && appliedSeq < hidden[c.key]) &&
+			!(c.key in restoring && appliedSeq < (restoring[c.key] ?? Infinity)),
 	);
 	const showSearch = chips.length > CHIP_SEARCH_THRESHOLD;
 	useEffect(() => {
@@ -875,11 +1394,8 @@ function AddSpeakerControls({
 		: chips;
 
 	const tap = async (chip: Chip) => {
-		let id = chipIds.current.get(chip.key);
-		if (!id) {
-			id = crypto.randomUUID();
-			chipIds.current.set(chip.key, id);
-		}
+		const id = addIdFor(addIds.current, chip.key);
+		putBackRef.current.add(chip.key);
 		setPending((p) => ({ ...p, [chip.key]: true }));
 		setFailed((f) => {
 			const { [chip.key]: _drop, ...rest } = f;
@@ -896,11 +1412,12 @@ function AddSpeakerControls({
 						: { guestId: chip.id }),
 				},
 			});
-			chipIds.current.delete(chip.key);
+			addIds.current.delete(chip.key);
 			setQuery("");
-			const seq = refresh();
+			const { seq } = refresh();
 			setHidden((h) => ({ ...h, [chip.key]: seq }));
 		} catch (err) {
+			putBackRef.current.delete(chip.key);
 			setFailed((f) => ({
 				...f,
 				[chip.key]: err instanceof Error ? err.message : ADD_SPEAKER_FAILED,

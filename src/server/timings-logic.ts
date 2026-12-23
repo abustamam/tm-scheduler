@@ -90,6 +90,7 @@ import {
 	TABLE_TOPICS_CAP_MESSAGE,
 } from "#/lib/table-topics-timer-speakers";
 import { isTimeableRole, TimingNotRecordableError } from "#/lib/timeable-roles";
+import { formatElapsedSeconds } from "#/lib/timer-state";
 import { logActivity } from "./activity";
 import { listNotComingWithNames } from "./attendance-plan-logic";
 import {
@@ -100,7 +101,11 @@ import {
 	type ResolvedMembership,
 	requireClubRole,
 } from "./guards";
-import { addTableTopicsSpeaker } from "./minutes-logic";
+import {
+	addTableTopicsSpeaker,
+	moveTableTopicsSpeaker,
+	removeTableTopicsSpeaker,
+} from "./minutes-logic";
 import { resolveWriteActor } from "./write-actor-logic";
 
 /** Which arm admitted the write — the pgEnum's own union, DERIVED so the two
@@ -118,6 +123,12 @@ export const TIMING_NOT_PERMITTED_MESSAGE =
  *  reason, as planned attendance's. */
 export const TIMING_OVERWRITE_MESSAGE =
 	"Someone else already recorded a time for this segment. Ask an officer or the Toastmaster to correct it.";
+
+export const SPEAKER_NOT_ON_MEETING_MESSAGE =
+	"That speaker isn't on this meeting.";
+
+export const SPEAKER_PAST_END_MESSAGE =
+	"That position is past the end of the list.";
 
 export const MEETING_CANCELLED_MESSAGE =
 	"This meeting was cancelled, so there is nothing to record against it.";
@@ -307,6 +318,8 @@ export interface RecordedTiming {
 	grantedVia: TimingGrantedVia;
 	recordedByMemberId: string | null;
 }
+
+type Tx = Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
 
 /** The name a Table Topics timing is recorded under, where a slot's role name
  *  would otherwise go. */
@@ -692,6 +705,178 @@ export async function addTableTopicsSpeakerAsTimer(
 			},
 			tx,
 		);
+	});
+}
+
+/**
+ * The speaker a remove or move names, looked up by id ALONE, on any meeting, so
+ * that another meeting's speaker is told apart from one that is already gone.
+ * Another meeting's is refused; a missing one is null.
+ */
+async function findTimerSpeaker(
+	tx: Tx,
+	meetingId: string,
+	id: string,
+): Promise<{ name: string } | null> {
+	const [row] = await tx
+		.select({
+			meetingId: tableTopicsSpeakers.meetingId,
+			memberName: members.name,
+			guestName: guests.name,
+		})
+		.from(tableTopicsSpeakers)
+		.leftJoin(members, eq(members.id, tableTopicsSpeakers.memberId))
+		.leftJoin(guests, eq(guests.id, tableTopicsSpeakers.guestId))
+		.where(eq(tableTopicsSpeakers.id, id))
+		.limit(1);
+	if (!row) return null;
+	if (row.meetingId !== meetingId) {
+		throw new Error(SPEAKER_NOT_ON_MEETING_MESSAGE);
+	}
+	return { name: row.memberName ?? row.guestName ?? "Speaker" };
+}
+
+/**
+ * Remove a Table Topics speaker from the timer page (#1899).
+ *
+ * A session-less write that DELETES rows (the speaker, and by cascade their
+ * recorded time), so it is on the `CLAUDE.md` "Which review" list. What bounds
+ * it: the Timer/TMOD/officer ladder, this meeting's own speakers only, and an
+ * audit row carrying the deleted time and the name of who had recorded it
+ * (`timeRecordedByName`, null for nobody): a claimed Timer may delete a time
+ * someone else recorded, so the log says whose it was. The NAME, because a
+ * membership merge re-points only `memberId` / `fromMemberId` in details and
+ * deletes the absorbed member, which would orphan any other id.
+ *
+ * A speaker that is already gone is a success that writes nothing: a replay of
+ * this remove and an earlier remove from the minutes leave the same state.
+ */
+export async function removeTableTopicsSpeakerAsTimer(input: {
+	meetingId: string;
+	/** `table_topics_speakers.id`. */
+	id: string;
+	claimedActorMemberId?: string | null;
+}): Promise<{ ok: true }> {
+	const { meeting, actor } = await admitTableTopicsTimer(input);
+	return db.transaction(async (tx) => {
+		// The gates again, UNDER the lock, as in the add.
+		const [locked] = await tx
+			.select({ status: meetings.status, clubId: meetings.clubId })
+			.from(meetings)
+			.where(eq(meetings.id, meeting.id))
+			.for("update");
+		if (!locked) throw new Error("Meeting not found.");
+		await assertClubNotArchived(locked.clubId, tx);
+		assertMeetingAccepts(locked.status, "record", {
+			messages: { cancelled: MEETING_CANCELLED_MESSAGE },
+		});
+
+		const speaker = await findTimerSpeaker(tx, meeting.id, input.id);
+		if (!speaker) return { ok: true as const };
+
+		// Read before the delete cascades it away. A time saved by another device
+		// between this read and the commit is deleted too and not named here.
+		const [timing] = await tx
+			.select({
+				elapsedSeconds: meetingTimings.elapsedSeconds,
+				recordedByName: members.name,
+			})
+			.from(meetingTimings)
+			.leftJoin(members, eq(members.id, meetingTimings.recordedByMemberId))
+			.where(eq(meetingTimings.tableTopicsSpeakerId, input.id))
+			.limit(1);
+		const elapsedSeconds = timing?.elapsedSeconds ?? null;
+
+		await removeTableTopicsSpeaker({ meetingId: meeting.id, id: input.id }, tx);
+		await logActivity(tx, {
+			clubId: locked.clubId,
+			actorMemberId: actor.actorMemberId,
+			action: "tt_speaker_remove",
+			targetType: "meeting",
+			targetId: meeting.id,
+			detail: {
+				tableTopicsSpeakerId: input.id,
+				name: speaker.name,
+				grantedVia: actor.via,
+				...(elapsedSeconds === null
+					? {}
+					: {
+							elapsedSeconds,
+							timeRecordedByName: timing?.recordedByName ?? null,
+							// What the feed words (`activity-format.ts`).
+							change: formatElapsedSeconds(elapsedSeconds),
+						}),
+			},
+		});
+		return { ok: true as const };
+	});
+}
+
+/**
+ * Move a Table Topics speaker from the timer page (#1899), to an ABSOLUTE
+ * 0-based position so a replayed request lands in the same place.
+ *
+ * `moveTableTopicsSpeaker` silently returns for an out-of-range or unchanged
+ * target, so both are decided here, under the lock, before it is called.
+ */
+export async function moveTableTopicsSpeakerAsTimer(input: {
+	meetingId: string;
+	/** `table_topics_speakers.id`. */
+	id: string;
+	toIndex: number;
+	claimedActorMemberId?: string | null;
+}): Promise<{ ok: true }> {
+	const { meeting, actor } = await admitTableTopicsTimer(input);
+	return db.transaction(async (tx) => {
+		// The gates again, UNDER the lock, as in the add.
+		const [locked] = await tx
+			.select({ status: meetings.status, clubId: meetings.clubId })
+			.from(meetings)
+			.where(eq(meetings.id, meeting.id))
+			.for("update");
+		if (!locked) throw new Error("Meeting not found.");
+		await assertClubNotArchived(locked.clubId, tx);
+		assertMeetingAccepts(locked.status, "record", {
+			messages: { cancelled: MEETING_CANCELLED_MESSAGE },
+		});
+
+		const speaker = await findTimerSpeaker(tx, meeting.id, input.id);
+		if (!speaker) throw new Error(SPEAKER_NOT_ON_MEETING_MESSAGE);
+
+		// Ordered exactly as `moveTableTopicsSpeaker` orders.
+		const ordered = await tx
+			.select({ id: tableTopicsSpeakers.id })
+			.from(tableTopicsSpeakers)
+			.where(eq(tableTopicsSpeakers.meetingId, meeting.id))
+			.orderBy(asc(tableTopicsSpeakers.sortOrder), asc(tableTopicsSpeakers.id));
+		const fromIndex = ordered.findIndex((r) => r.id === input.id);
+		const { toIndex } = input;
+		if (toIndex >= ordered.length) throw new Error(SPEAKER_PAST_END_MESSAGE);
+		// The replay: already there, so no write and no activity row.
+		if (toIndex === fromIndex) return { ok: true as const };
+		const direction = toIndex < fromIndex ? "up" : "down";
+
+		await moveTableTopicsSpeaker(
+			{ meetingId: meeting.id, id: input.id, toIndex, direction },
+			tx,
+		);
+		await logActivity(tx, {
+			clubId: locked.clubId,
+			actorMemberId: actor.actorMemberId,
+			action: "tt_speaker_move",
+			targetType: "meeting",
+			targetId: meeting.id,
+			detail: {
+				tableTopicsSpeakerId: input.id,
+				name: speaker.name,
+				grantedVia: actor.via,
+				fromIndex,
+				toIndex,
+				// What the feed words (`activity-format.ts`).
+				change: direction,
+			},
+		});
+		return { ok: true as const };
 	});
 }
 

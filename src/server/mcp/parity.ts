@@ -345,6 +345,20 @@ export const PARITY_ROWS: ParityRow[] = [
 				"the live timer page adds a Table Topics speaker as a device; the connector's record_table_topics covers the minutes",
 		},
 	}),
+	row("timings", "removeTableTopicsSpeakerAsTimerFn", "public", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"the live timer page removes a Table Topics speaker as a device; the connector's record_table_topics covers the minutes",
+		},
+	}),
+	row("timings", "moveTableTopicsSpeakerAsTimerFn", "public", {
+		notOnConnector: {
+			category: "UI-only state",
+			reason:
+				"the live timer page reorders a Table Topics speaker as a device; the connector's record_table_topics covers the minutes",
+		},
+	}),
 	row("timings", "listTableTopicsSpeakersForTimerFn", "public", {
 		notOnConnector: {
 			category: "UI-only state",

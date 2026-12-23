@@ -674,6 +674,7 @@ const MEETING_WRITERS: Record<string, Entry> = {
 		refusedBy: [
 			"src/server/minutes.ts#moveTableTopics",
 			"src/server/mcp/tools/record-table-topics.ts#recordTableTopicsTool",
+			"src/server/timings-logic.ts#moveTableTopicsSpeakerAsTimer",
 		],
 	},
 	"src/server/minutes-logic.ts#removeGuestPresent": {
@@ -688,6 +689,7 @@ const MEETING_WRITERS: Record<string, Entry> = {
 		refusedBy: [
 			"src/server/minutes.ts#removeTableTopics",
 			"src/server/mcp/tools/record-table-topics.ts#recordTableTopicsTool",
+			"src/server/timings-logic.ts#removeTableTopicsSpeakerAsTimer",
 		],
 	},
 	"src/server/minutes-logic.ts#upsertAwardRow": {
