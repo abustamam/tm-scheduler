@@ -40,8 +40,13 @@ import { NextMeetingBodyView, type RosterBody } from "./next-meeting-body";
  *
  * Fonts: the harness maps every host to NOTFOUND, so Manrope never loads and
  * `CHROME_ENV` pins the fallback face. The floor below carries margin for that.
+ * macOS ignores that pin, so the control is skipped there (#1907): local
+ * measurements on macOS are not calibrated, and CI is the measure.
  */
 const hasChrome = findChrome() !== null;
+
+/** The platform, never the measured scale: see `print-fonts.test.ts`. */
+const ignoresFontPin = process.platform === "darwin";
 
 /**
  * The smallest scale the projected slide may need, at a realistic worst case
@@ -52,9 +57,11 @@ const hasChrome = findChrome() !== null;
  * short open markers: the fourteen-role worst case collapsed needs 0.82, the
  * same fourteen roles as rows (the control) 0.74, an all-open line-up 1.00, a
  * full row cap (10) 0.85, a full open-row cap (8) plus the filled line 0.85.
- * The local Playwright chrome-headless-shell (old headless) lays the same
- * bodies out shorter (worst 1.00, control 0.88), so local numbers are not the
- * measure; CI is. The worst case clears the floor by only 0.02, so a longer
+ * A Playwright chrome-headless-shell on macOS lays the same bodies out shorter
+ * (worst 1.00, control 0.88). That is the face alone (#1907): macOS ignores the
+ * pin, and with Verdana substituted, which measures the pinned width in
+ * `print-fonts.test.ts`'s probe, the control passes in the same browser. So the
+ * control is skipped on macOS, and CI is the measure. The worst case clears the floor by only 0.02, so a longer
  * open marker or filled line fails it. At 0.80
  * the 1.8cqw role rows still project at 1.44cqw, about 28px on a 1920px-wide
  * projector.
@@ -214,40 +221,50 @@ describe.skipIf(!hasChrome)(
 	"the next-meeting slide fits one slide legibly (#932)",
 	{ timeout: CHROME_TEST_TIMEOUT_MS },
 	() => {
-		// protects=fourteen roles collapse to a slide at or above MIN_SCALE where the same fourteen as rows would not;
+		const scale = (n: Natural) => fitScale(BOX, n);
+
+		// protects=fourteen roles collapse to a slide at or above MIN_SCALE;
 		// fails_when=rosterBody stops collapsing, or the open text grows long enough to shrink the collapsed slide below the floor;
 		// no_claim=the Manrope face (the harness pins a wider fallback), or the row cap itself
-		it("at a realistic worst case, where listing every role would not", () => {
+		it("at a realistic worst case, filled or all open", () => {
 			const worst = bodyOf(WORST);
 			// Not vacuous: this case really is past the row cap, so the collapsing
 			// is what is being measured.
 			expect(worst.filled).not.toBeNull();
-			const control: RosterBody = {
-				...worst,
-				// Production's own row builder, so the control's open markers are
-				// whatever the slide really prints.
-				rows: WORST.map(rosterRow),
-				filled: null,
-			};
 			const allOpen = bodyOf(
 				WORST.map((r) => role(r.label, [], r.names.length + r.openCount)),
 			);
-			const [w, c, o] = measure(
-				["worst", "control", "all-open"],
-				frame("worst", worst) +
-					frame("control", control) +
-					frame("all-open", allOpen),
+			const [w, o] = measure(
+				["worst", "all-open"],
+				frame("worst", worst) + frame("all-open", allOpen),
 			);
-			if (!w || !c || !o) throw new Error("missing measurement");
-			const scale = (n: Natural) => fitScale(BOX, n);
+			if (!w || !o) throw new Error("missing measurement");
 
 			expect(scale(w)).toBeGreaterThanOrEqual(MIN_SCALE);
 			// A next meeting nobody has signed up for yet — the common case a week
 			// out — collapses the open roles too, and stays as legible.
 			expect(scale(o)).toBeGreaterThanOrEqual(MIN_SCALE);
-			// The control: fourteen rows would have shrunk the slide well past it.
-			expect(scale(c)).toBeLessThan(MIN_SCALE);
 		});
+
+		// protects=the floor above can tell the overflow rule from its absence;
+		// fails_when=fourteen roles listed a row each would still be at or above MIN_SCALE;
+		// no_claim=anything on macOS, where the narrower face lets the rows fit
+		it.skipIf(ignoresFontPin)(
+			"where listing every role would not (skipped on macOS, which ignores the font pin; CI enforces it)",
+			() => {
+				const control: RosterBody = {
+					...bodyOf(WORST),
+					// Production's own row builder, so the control's open markers are
+					// whatever the slide really prints.
+					rows: WORST.map(rosterRow),
+					filled: null,
+				};
+				const [c] = measure(["control"], frame("control", control));
+				if (!c) throw new Error("missing measurement");
+				// Fourteen rows would have shrunk the slide well past it.
+				expect(scale(c)).toBeLessThan(MIN_SCALE);
+			},
+		);
 
 		/**
 		 * The two caps, measured AT the cap and against the absolute floor — never

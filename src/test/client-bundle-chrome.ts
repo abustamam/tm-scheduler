@@ -124,7 +124,15 @@ window.addEventListener("error", function (e) {
 				"--dump-dom",
 				`file://${join(dir, "page.html")}`,
 			],
-			{ encoding: "utf8", stdio: "pipe", timeout: 50_000, env: CHROME_ENV },
+			{
+				encoding: "utf8",
+				stdio: "pipe",
+				timeout: 50_000,
+				env: CHROME_ENV,
+				// The whole DOM comes back on stdout, and a batch of paginate
+				// scenarios passes Node's 1 MiB default (#1907: ENOBUFS).
+				maxBuffer: 64 * 1024 * 1024,
+			},
 		);
 		const result = /data-result="([^"]*)"/.exec(dom)?.[1];
 		if (result === undefined) {

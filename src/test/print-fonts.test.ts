@@ -14,7 +14,9 @@
  * than a hope, and it earned its place twice over:
  *
  *  · `FONTCONFIG_FILE` is inert wherever fontconfig is not the font backend.
- *    macOS Chrome uses CoreText and ignores the file completely.
+ *    macOS Chrome uses CoreText and ignores the file completely, so the
+ *    measurement below is SKIPPED on macOS (#1907): print measurements there
+ *    are not calibrated, and CI is the measure.
  *  · A malformed conf is discarded WHOLE and silently. The first draft of
  *    `print-fonts.conf` had a doubled hyphen inside an XML comment, which is
  *    illegal; fontconfig dropped the file and fell back, and every wrapper
@@ -33,6 +35,10 @@ import {
 } from "./print-page-count";
 
 const hasChrome = findChrome() !== null;
+
+/** The platform, never the measured face: a condition on what was measured
+ *  would also skip a broken pin on Linux, which is what this file catches. */
+const ignoresFontPin = process.platform === "darwin";
 
 /**
  * Long enough that advance-width differences accumulate into different wrap
@@ -83,8 +89,8 @@ describe("the faces the geometry suites measure with", () => {
 		).toBe(true);
 	});
 
-	it.skipIf(!hasChrome)(
-		"resolves the blocked web fonts to the PINNED fallback",
+	it.skipIf(!hasChrome || ignoresFontPin)(
+		"resolves the blocked web fonts to the PINNED fallback (skipped on macOS, which ignores the font pin; CI enforces it)",
 		() => {
 			const [sans, serif] = measuredHeights(
 				printableDocument(
@@ -100,8 +106,7 @@ describe("the faces the geometry suites measure with", () => {
 				"mean in CI. Check that src/test/print-fonts.conf parses " +
 				"(`FONTCONFIG_FILE=src/test/print-fonts.conf fc-match sans-serif` " +
 				"should answer DejaVu Sans; a malformed file fails SILENTLY), and " +
-				"that DejaVu is installed. On macOS Chrome uses CoreText and " +
-				"ignores fontconfig entirely.";
+				"that DejaVu is installed.";
 			expect(sans, `sans stack: ${hint}`).toBe(EXPECTED.sans);
 			expect(serif, `serif stack: ${hint}`).toBe(EXPECTED.serif);
 		},

@@ -244,8 +244,17 @@ agent sandbox, which turns an honest skip into 135s of `ETIMEDOUT`. A browser th
 is worse than one that is not found. A Playwright `chrome-headless-shell` works and returns in ~0.2s:
 
 ```bash
-CHROME_PATH="$HOME/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell" bun run test
+CHROME_PATH="$(ls -d "$HOME"/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-*/chrome-headless-shell | sort -V | tail -n 1)" bun run test
 ```
+
+It picks the newest installed build. Do not put the `*` inside the quotes: `CHROME_PATH` then holds a
+literal `*`, `findChrome` cannot run it, and the suites skip while the run reads green (#1907). If
+`ls` reports no match, no headless shell is installed and the suites will skip.
+
+**On macOS two checks are still skipped** (#1907), because Chrome there ignores the font pin below:
+the pinned-face check in `print-fonts.test.ts` and the fourteen-rows control in
+`next-meeting-slide-geometry.test.tsx`. Print measurements on macOS are therefore not calibrated;
+CI is the measure.
 
 Numbers measured through this harness are NOT comparable to the deployed page: it runs with
 `--host-resolver-rules=MAP * ~NOTFOUND`, so Fraunces and Manrope never load and the platform's
@@ -272,7 +281,8 @@ the fallback and `print-page-count.ts` sets it as `FONTCONFIG_FILE` on every Chr
   disagree. `src/test/print-fonts.test.ts` measures the resulting face (940 pinned, 828 on Noto
   Sans) so that shows up as one named red test.
 - **Linux only.** macOS Chrome uses CoreText and ignores fontconfig, so there the variable is
-  still present and the canary is what says so.
+  still present but does nothing. `print-fonts.test.ts` skips its measurement there, on the
+  platform and never on what was measured, which would also hide a broken pin on Linux.
 
 **Read the lint gate with `--diagnostic-level=error`.** `src/db/seed.ts` carries ~118 pre-existing
 `noNonNullAssertion` warnings, which Biome does not fail on, so the tail of a `bun run check` run is
