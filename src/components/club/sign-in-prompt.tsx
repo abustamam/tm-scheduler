@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { OneTapSignIn } from "./one-tap-sign-in";
 
 /**
@@ -41,7 +42,9 @@ function Armed({
 		if (!el) return;
 		const sync = () => setRendered(el.childElementCount > 0);
 		sync();
-		const observer = new MutationObserver(sync);
+		// Flushed: a scheduled render would leave one task in which the control
+		// and the fallback are both in the DOM, and the browser may paint it.
+		const observer = new MutationObserver(() => flushSync(sync));
 		observer.observe(el, { childList: true });
 		return () => observer.disconnect();
 	}, []);
