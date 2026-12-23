@@ -375,10 +375,13 @@ describe("rsvp page", () => {
 		}
 	});
 
-	// protects=a picked member is never shown the /signin link and the one-tap
-	//   control together.
-	// fails_when=any DOM state the browser could paint holds both.
-	// no_claim=a real browser's paint timing.
+	// protects=a picked member sees the /signin link first, and never together
+	//   with the one-tap control.
+	// fails_when=a sampled state (after a childList mutation, for this one
+	//   prompt) holds both, or no sampled state holds the link without the
+	//   control.
+	// no_claim=states no childList mutation leads to, the other prompts, or a
+	//   real browser's paint timing.
 	it("signed out, picked: the /signin fallback and the one-tap control are never both on the page", async () => {
 		signedOutAs(true);
 		vi.mocked(getPickedMemberSignInTarget).mockResolvedValueOnce({
@@ -390,15 +393,20 @@ describe("rsvp page", () => {
 		);
 		let both = 0;
 		let controlSeen = 0;
+		let fallbackAlone = 0;
 		// Looks in a later microtask: every observer callback has run by then, and
 		// a browser can paint only after the microtasks drain.
 		const look = () => {
 			const control = document.body.textContent?.includes(
 				"Email a sign-in link to",
 			);
-			if (!control) return;
+			const fallback = document.querySelector('a[href^="/signin"]');
+			if (!control) {
+				if (fallback) fallbackAlone++;
+				return;
+			}
 			controlSeen++;
-			if (document.querySelector('a[href^="/signin"]')) both++;
+			if (fallback) both++;
 		};
 		const probe = new MutationObserver(() => queueMicrotask(look));
 		probe.observe(document.body, { childList: true, subtree: true });
@@ -411,6 +419,7 @@ describe("rsvp page", () => {
 		} finally {
 			probe.disconnect();
 		}
+		expect(fallbackAlone).toBeGreaterThan(0);
 		expect(controlSeen).toBeGreaterThan(0);
 		expect(both).toBe(0);
 	});
