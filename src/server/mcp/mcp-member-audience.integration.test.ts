@@ -117,6 +117,12 @@ function officerInputs(
 			meetingId: s.meetingId,
 			operations: [{ op: "add", label: "Break", minutes: 5 }],
 		},
+		// #1909: a name-only preview of a real guest.
+		edit_guest: {
+			clubId: s.clubId,
+			guestId: guestIds.keep,
+			name: "Renamed Guest",
+		},
 		edit_member: {
 			clubId: s.clubId,
 			memberId: s.memberId,
@@ -214,14 +220,14 @@ describe.skipIf(!hasTestDb)("member connector audience (#1281)", () => {
 		expect(Object.keys(officerInputs({} as SeededClub)).sort()).toEqual(
 			[...OFFICER_TOOLS].sort(),
 		);
-		expect(OFFICER_TOOLS).toHaveLength(41);
+		expect(OFFICER_TOOLS).toHaveLength(42);
 	});
 
 	it.each(
 		OFFICER_TOOLS,
 	)("%s: an officer is served, a member is refused with the exact message", async (name) => {
 		const s = await club();
-		// Real guests, so merge_guests and convert_guest previews succeed for the
+		// Real guests, so edit_guest, merge_guests and convert_guest previews succeed for the
 		// officer: a NOT_FOUND there would be "past authorization" and prove less.
 		const mk = async (n: string) => {
 			const [g] = await testDb

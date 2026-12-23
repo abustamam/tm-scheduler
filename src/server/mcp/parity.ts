@@ -404,7 +404,7 @@ export const PARITY_ROWS: ParityRow[] = [
 	}),
 	row("guest-pipeline", "recordGuestInvite", "admin", { gap: true }),
 	row("guest-pipeline", "setGuestStage", "admin", { gap: true }),
-	row("guest-pipeline", "updateGuest", "admin", { gap: true }),
+	row("guest-pipeline", "updateGuest", "admin", { tool: "edit_guest" }),
 	row("guest-pipeline", "deleteGuest", "admin", { gap: true }),
 	row("guest-pipeline", "convertGuestToMember", "admin", {
 		tool: "convert_guest",
