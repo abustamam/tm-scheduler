@@ -17,9 +17,17 @@ describe("guest-book apply lock order", () => {
 		const from = APPLY.indexOf("export async function applyGuestBookPlan");
 		expect(from).toBeGreaterThanOrEqual(0);
 		const body = APPLY.slice(from);
-		const club = body.indexOf("await lockClubForWrite(");
-		const persons = body.indexOf("await lockPersonsInOrder(");
-		const replan = body.indexOf("await replan()", persons);
+		// At the callback body's own depth: an `if`, a `&&` or a block around
+		// the club lock changes the line and stops it matching.
+		const club = body.search(
+			/\n\t\t\tawait lockClubForWrite\(tx, input\.club\.clubId\);\n/,
+		);
+		const persons = body.indexOf(
+			"await lockPersonsInOrder(tx, noKeyUpdate(...personIds));",
+		);
+		// The assignment, not the call: a discarded re-plan leaves the plan read
+		// before the Person locks as the one executed.
+		const replan = body.indexOf("planned = await replan();", persons);
 		const writes = [
 			"createGuestRecord(",
 			"fillBlankGuestBookContact(",

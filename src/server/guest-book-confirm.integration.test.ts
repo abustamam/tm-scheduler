@@ -69,13 +69,18 @@ vi.mock("#/server/guest-book-apply", async (importOriginal) => {
 });
 
 const { CLUB_BUSY_MESSAGE } = await import("#/server/club-write-lock");
+const { CLUB_ARCHIVED_MESSAGE } = await import("#/lib/club-archive");
+const { NO_PERMISSION_MESSAGE } = await import("#/server/guards");
 const { recordGuestBookTool } = await import(
 	"#/server/mcp/tools/record-guest-book"
 );
 const { hashApiToken } = await import("#/server/api-tokens-logic");
-const { applyPendingPlan, loadPendingPlan, patchPendingPlan } = await import(
-	"#/server/guest-book-pending-logic"
-);
+const {
+	applyPendingPlan,
+	loadPendingPlan,
+	patchPendingPlan,
+	TRY_AGAIN_MESSAGE,
+} = await import("#/server/guest-book-pending-logic");
 // The sweep is the LIFECYCLE's, not this tool's, since #812.
 const { fillBlankGuestBookContact } = await import("#/server/guest-book-apply");
 const { matchGuest } = await import("#/server/guest-pipeline-logic");
@@ -1777,10 +1782,9 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 		const id = await preview([line, line]);
 		const view = await pointAt(id, sasha.id, 0);
 		expect(view.lines[0]?.changes?.[field]).toBe(value);
-		// The second line is matched against the value the first one is saving.
-		expect(view.lines[1]?.outcome).toBe(
-			field === "email" ? "matched" : "ambiguous",
-		);
+		// The second line matches the value the first one is saving: asked, never
+		// merged by itself.
+		expect(view.lines[1]?.outcome).toBe("ambiguous");
 
 		// "Someone new" stays an explicit answer: a new guest holding the value,
 		// with no warning, as for a value another guest already has on file.
@@ -1797,13 +1801,16 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 			id: view.entries[1]?.id as string,
 			resolve: null,
 		});
-		if (field === "phone") {
-			// The candidate shows what is on file, not the value still pending.
-			expect(last.blocking[0]?.candidates).toEqual([
-				expect.objectContaining({ guestId: sasha.id, phone: null }),
-			]);
-			last = await pointAt(id, sasha.id, 1);
-		}
+		expect(last.blocking[0]?.message).toMatch(
+			/an earlier line on this page saves/,
+		);
+		expect(last.blocking[0]?.message).not.toMatch(/on file/);
+		// The candidate shows what is on file, not the value still pending.
+		expect(last.blocking[0]?.candidates).toEqual([
+			expect.objectContaining({ guestId: sasha.id, [field]: null }),
+		]);
+		last = await pointAt(id, sasha.id, 1);
+		expect(last.lines[1]).toMatchObject({ changes: null, notSaved: [] });
 		expect((await apply(id, last.planHash)).ok).toBe(true);
 		expect((await stored(sasha.id))[field]).toBe(value);
 		const after = await rows();
@@ -1986,6 +1993,204 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 			await expect(apply(id, view.planHash)).rejects.toThrow(
 				new Error(CLUB_BUSY_MESSAGE),
 			);
+		} finally {
+			applyFailure.error = null;
+		}
+	});
+
+	const ALICE = { name: "Alice Marsh", phone: "+15551110001" };
+	const BOB = { name: "Bob Tanner", phone: "+15551110002" };
+	const HOUSEHOLD = "household@example.com";
+
+	it.each([
+		["own phones, Alice first", [ALICE, BOB], false],
+		["own phones, Bob first", [BOB, ALICE], false],
+		[
+			"one shared phone, Alice first",
+			[ALICE, { ...BOB, phone: ALICE.phone }],
+			false,
+		],
+		[
+			"one shared phone, Bob first",
+			[{ ...BOB, phone: ALICE.phone }, ALICE],
+			false,
+		],
+		["the first already present", [ALICE, BOB], true],
+	])("keeps each line with its own guest under one household email: %s", async (_, order, attended) => {
+		const ids: string[] = [];
+		for (const [i, g] of order.entries()) {
+			ids.push((await addGuest({ ...g, attended: attended && i === 0 })).id);
+		}
+		const id = await preview(order.map((g) => ({ ...g, email: HOUSEHOLD })));
+		const view = editable(await load(id));
+		expect(view.blocking).toEqual([]);
+		expect(view.lines.map((l) => l.guestId)).toEqual(ids);
+		expect(view.lines[1]?.notSaved).toEqual([
+			{ field: "email", value: HOUSEHOLD, reason: "held_by_other" },
+		]);
+		expect((await apply(id, view.planHash)).ok).toBe(true);
+		expect((await rows()).attendance.map((a) => a.guestId).sort()).toEqual(
+			[...ids].sort(),
+		);
+	});
+
+	it.each([
+		["email", "alex@example.com"],
+		["phone", "+15552223333"],
+	] as const)("asks about a different visitor sharing a pending %s", async (field, value) => {
+		const sasha = await addGuest({ name: "Sasha" });
+		const id = await preview([
+			{ name: "Alexander Smith", [field]: value },
+			{ name: "Jordan Vale", [field]: value },
+		]);
+		const view = await pointAt(id, sasha.id);
+		expect(view.lines[1]?.outcome).toBe("ambiguous");
+		expect(view.blocking[0]?.candidates).toEqual([
+			expect.objectContaining({ guestId: sasha.id }),
+		]);
+		expect((await apply(id, view.planHash)).ok).toBe(false);
+	});
+
+	it.each([
+		["email", "alex@example.com"],
+		["phone", "+15552223333"],
+	] as const)("offers both the pending holder of a %s and the visitor's own card, the cap notwithstanding", async (field, value) => {
+		const own: string[] = [];
+		for (const name of ["Jordan Vale", "Jordan Ames", "Jordan Boyd"]) {
+			own.push((await addGuest({ name })).id);
+		}
+		// Added last, so oldest-first ordering alone would cut them.
+		const sasha = await addGuest({ name: "Sasha" });
+		const id = await preview([
+			{ name: "Alexander Smith", [field]: value },
+			{ name: "Jordan Vale", [field]: value },
+		]);
+		const view = await pointAt(id, sasha.id);
+		const ids = view.blocking[0]?.candidates.map(
+			(c) => c.kind === "guest" && c.guestId,
+		);
+		expect(ids).toEqual([sasha.id, own[0], own[1]]);
+	});
+
+	it("says an earlier line saves a number only this page holds", async () => {
+		const view = editable(
+			await load(
+				await preview([
+					{ name: "Alexander Smith", phone: ALEX.phone },
+					{ name: "Jordan Vale", phone: ALEX.phone },
+				]),
+			),
+		);
+		expect(view.blocking[0]?.message).toMatch(
+			/an earlier line on this page saves/,
+		);
+		expect(view.blocking[0]?.message).not.toMatch(/on file/);
+	});
+
+	it("tells an MCP caller of a pending contact without a stored name or contact", async () => {
+		const sasha = await addGuest({ name: "Sasha Quimby" });
+		const result = (await recordGuestBookTool.handler(
+			{
+				clubId: seed.clubId,
+				meetingDate: pastMeetingDate,
+				entries: [
+					{ name: "Alexander Smith", email: ALEX.email },
+					{ name: "Jordan Vale", email: ALEX.email },
+				],
+				resolve: { "0": sasha.id },
+			},
+			{ rawToken: token },
+		)) as { blocking: unknown[] };
+		const blocking = JSON.stringify(result.blocking);
+		expect(blocking).toContain("an earlier line on this page saves");
+		expect(blocking).not.toContain("Quimby");
+		expect(blocking).not.toContain(ALEX.email);
+	});
+
+	it("lists the member who owns the line's number ahead of name hits", async () => {
+		for (const [name, phone] of [
+			["Quillon", null],
+			["Quillon Reyes", null],
+			["Reyes", null],
+			["Aaron Boyd", ALEX.phone],
+		] as const) {
+			const [person] = await testDb
+				.insert(people)
+				.values({ name, phone })
+				.returning({ id: people.id });
+			await testDb.insert(members).values({
+				clubId: seed.clubId,
+				personId: person?.id as string,
+				name,
+			});
+		}
+		const view = editable(
+			await load(await preview([{ name: "Quillon Reyes", phone: ALEX.phone }])),
+		);
+		expect(view.blocking[0]?.candidates.map((c) => c.name)).toContain(
+			"Aaron Boyd",
+		);
+		expect(view.blocking[0]?.candidates[0]?.name).toBe("Aaron Boyd");
+	});
+
+	const queryFailure = (code: string) =>
+		new Error(`Failed query: update "people" params: ${ALEX.email}`, {
+			cause: Object.assign(new Error("driver"), { code }),
+		});
+
+	it("answers any other driver failure on apply with a try-again sentence", async () => {
+		const id = await preview([ALEX]);
+		const view = editable(await load(id));
+		const failure = queryFailure("23505");
+		applyFailure.error = failure;
+		try {
+			const thrown = await apply(id, view.planHash).then(
+				() => null,
+				(e: Error) => e,
+			);
+			expect(thrown?.message).toBe(TRY_AGAIN_MESSAGE);
+			expect(thrown?.cause).toBe(failure);
+		} finally {
+			applyFailure.error = null;
+		}
+	});
+
+	it("answers a driver failure on an edit with a try-again sentence", async () => {
+		const id = await preview([ALEX]);
+		const view = editable(await load(id));
+		// A NUL byte is refused by jsonb (22P05): a real driver failure whose
+		// query text carries the whole page.
+		const thrown = await patchPendingPlan({
+			pendingId: id,
+			userId: seed.adminUserId,
+			edit: {
+				kind: "field",
+				id: view.entries[0]?.id as string,
+				field: "name",
+				value: `Bad${String.fromCharCode(0)}Name`,
+			},
+		}).then(
+			() => null,
+			(e: Error) => e,
+		);
+		expect(thrown?.message).toBe(TRY_AGAIN_MESSAGE);
+		expect(thrown?.cause).toBeInstanceOf(Error);
+	});
+
+	it("still delivers a deliberate refusal from the apply as it is", async () => {
+		const id = await preview([ALEX]);
+		const view = editable(await load(id));
+		applyFailure.error = new Error(NO_PERMISSION_MESSAGE);
+		try {
+			await expect(apply(id, view.planHash)).resolves.toMatchObject({
+				ok: false,
+				message: NO_PERMISSION_MESSAGE,
+			});
+			applyFailure.error = new Error(CLUB_ARCHIVED_MESSAGE);
+			await expect(apply(id, view.planHash)).resolves.toMatchObject({
+				ok: false,
+				message: CLUB_ARCHIVED_MESSAGE,
+			});
 		} finally {
 			applyFailure.error = null;
 		}

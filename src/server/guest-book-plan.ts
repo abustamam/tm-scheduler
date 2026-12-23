@@ -422,8 +422,12 @@ export async function plan(
 	);
 
 	// What earlier lines of this page already claim: the blank a guest's detail
-	// fills, the addresses and numbers being written, and the guests renamed.
-	const fills = new Map<string, Partial<Record<ContactField, string>>>();
+	// fills (and the guest that line resolved to), the addresses and numbers
+	// being written, and the guests renamed.
+	const fills = new Map<
+		string,
+		{ guestId: string } & Partial<Record<ContactField, string>>
+	>();
 	const claimed = {
 		email: new Map<string, string | null>(),
 		phone: new Map<string, string | null>(),
@@ -520,6 +524,7 @@ export async function plan(
 			claimed[field].set(key, guest.personId);
 			fills.set(guest.personId, {
 				...fills.get(guest.personId),
+				guestId: guest.id,
 				[field]: value,
 			});
 		}
@@ -707,13 +712,11 @@ export async function plan(
 			return onFileGuest(chosen, "resolved");
 		}
 
-		// Matched against what this page is already saving, so a later line cannot
-		// give a second guest a value an earlier line gives this one.
+		// Matched against what is STORED (and the page's new guests) only. A value
+		// an earlier line is still only saving never decides a match: below, it
+		// can only raise the question.
 		const m = matchGuest(
-			[
-				...candidates.map((c) => ({ ...c, ...fills.get(c.personId) })),
-				...plannedNew,
-			],
+			[...candidates, ...plannedNew],
 			{ name: raw.name, email, phone },
 			// MCP planning asks about a name-only line whose name matches someone
 			// already on file; the public guest book keeps creating a new guest
@@ -721,28 +724,23 @@ export async function plan(
 			{ nameOnlyAmbiguity: true },
 		);
 
-		if (m.outcome === "ambiguous") {
+		const unresolved = (
+			reason: string,
+			message: string,
+			candidateList: GuestBookCandidate[],
+			ask = "Say which guest this is",
+		): PlannedEntry => {
 			blocking.push({
 				code: "AMBIGUOUS_GUEST",
 				entryIndex: index,
-				message:
-					m.reason === "phone_name_disagree"
-						? `Entry ${index}: that phone number is on file under a different name. Say which guest this is, or that it is someone new.`
-						: `Entry ${index}: a guest with that name is already on file and this line has no email or phone. Say which guest this is, or that it is someone new.`,
+				message: `Entry ${index}: ${message} ${ask}, or that it is someone new.`,
 				// UNMASKED, and masked by `toPublicBlocking` on the way to an MCP
 				// caller only. The confirm page needs these values: an email is
 				// routinely the only thing distinguishing two guests with one name,
 				// which is the question this item is asking.
 				detail: {
-					reason: m.reason,
-					// A goes-by hit is offered beside what the contact rule found.
-					candidates: [
-						// As on file, not with the values this page is saving.
-						...m.candidates.map((c) => byId.get(c.id) ?? c),
-						...candidates.filter(
-							(c) => goesByHit(c) && !m.candidates.some((x) => x.id === c.id),
-						),
-					].map(guestCandidateOf),
+					reason,
+					candidates: candidateList,
 				} satisfies AmbiguousGuestDetail,
 			});
 			return {
@@ -752,9 +750,47 @@ export async function plan(
 				minutesRecipient: false,
 				write: null,
 			};
+		};
+		// The message is shown to an MCP caller too: no stored name or contact.
+		const EARLIER_LINE =
+			"an earlier line on this page saves that email or phone.";
+
+		if (m.outcome === "ambiguous") {
+			// A goes-by hit is offered beside what the contact rule found.
+			const offered = [
+				...m.candidates,
+				...candidates.filter(
+					(c) => goesByHit(c) && !m.candidates.some((x) => x.id === c.id),
+				),
+			].map(guestCandidateOf);
+			// A number only an earlier NEW line holds is not on file yet.
+			if (m.candidates.every((c) => c.id.startsWith("new:"))) {
+				return unresolved(m.reason, EARLIER_LINE, offered);
+			}
+			return unresolved(
+				m.reason,
+				m.reason === "phone_name_disagree"
+					? "that phone number is on file under a different name."
+					: "a guest with that name is already on file and this line has no email or phone.",
+				offered,
+			);
 		}
 
 		if (m.outcome === "new") {
+			// The guests an earlier line is giving this line's email or phone. Never
+			// an answer by itself: the two lines may be one household.
+			const lineKeys = {
+				email: contactKey("email", email),
+				phone: contactKey("phone", phone),
+			};
+			const pendingHits = [...fills.values()].flatMap((f) => {
+				const shared = (["email", "phone"] as const).some(
+					(k) => lineKeys[k] && contactKey(k, f[k]) === lineKeys[k],
+				);
+				const guest = shared ? byId.get(f.guestId) : undefined;
+				return guest ? [guest] : [];
+			});
+
 			// A line that did not resolve by contact is still a possible duplicate
 			// when its name is close to a club guest or member: the SAME rule
 			// `record_attendance` applies to a `newGuest` (#1658). `matchGuest`
@@ -764,40 +800,41 @@ export async function plan(
 			// duplicate-line case, handled above.
 			// Guests first: they are the only selectable answers. The FULL list
 			// decides ambiguity; only the display is capped.
-			const allClose: GuestBookCandidate[] = [
-				...strongestFirst(candidates.filter(isNear)).map(guestCandidateOf),
+			const holdsContact = (p: (typeof memberRows)[number]) =>
+				sharesContact(p, { email, phone }, countryCode);
+			const near: GuestBookCandidate[] = [
 				...strongestFirst(
-					memberRows.filter(
-						(p) => isNear(p) || sharesContact(p, { email, phone }, countryCode),
+					candidates.filter((c) => isNear(c) && !pendingHits.includes(c)),
+				).map(guestCandidateOf),
+				// The member who holds the line's contact ahead of any name hit.
+				...strongestFirst(
+					memberRows.filter((p) => isNear(p) || holdsContact(p)),
+				)
+					.sort((a, b) => Number(holdsContact(b)) - Number(holdsContact(a)))
+					.map(
+						(p): GuestBookCandidate => ({
+							kind: "member",
+							memberId: p.id,
+							name: p.name,
+							email: p.email ?? null,
+							phone: p.phone ?? null,
+						}),
 					),
-				).map(
-					(p): GuestBookCandidate => ({
-						kind: "member",
-						memberId: p.id,
-						name: p.name,
-						email: p.email ?? null,
-						phone: p.phone ?? null,
-					}),
-				),
 			];
-			const close = allClose.slice(0, MAX_NEAR_NAME_CANDIDATES);
-			if (allClose.length === 0) return asNew();
-			blocking.push({
-				code: "AMBIGUOUS_GUEST",
-				entryIndex: index,
-				message: `Entry ${index}: that name is close to someone already on file. Say who this is, or that it is someone new.`,
-				detail: {
-					reason: "near_name",
-					candidates: close,
-				} satisfies AmbiguousGuestDetail,
-			});
-			return {
-				...base,
-				outcome: "ambiguous",
-				guestId: null,
-				minutesRecipient: false,
-				write: null,
-			};
+			// The pending holders lead, so the cap cannot cut them.
+			const close = [...pendingHits.map(guestCandidateOf), ...near].slice(
+				0,
+				MAX_NEAR_NAME_CANDIDATES,
+			);
+			if (close.length === 0) return asNew();
+			return pendingHits.length > 0
+				? unresolved("earlier_line_contact", EARLIER_LINE, close)
+				: unresolved(
+						"near_name",
+						"that name is close to someone already on file.",
+						close,
+						"Say who this is",
+					);
 		}
 
 		// Matched a guest this same page already plans to create: one guest, one

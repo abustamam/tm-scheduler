@@ -32,7 +32,7 @@
  * The WRITE is delegated to `guest-book-apply.ts`, which fills in the shared
  * locked skeleton with this tool's re-plan, hash comparison and inserts.
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, isNull } from "drizzle-orm";
 import { db } from "#/db";
 import { mcpPendingPlans } from "#/db/schema";
 import { CLUB_ARCHIVED_MESSAGE } from "#/lib/club-archive";
@@ -468,6 +468,37 @@ export async function patchPendingPlan(input: {
 	userId: string;
 	edit: PendingEntryEdit;
 }): Promise<PendingPlanView> {
+	try {
+		return await patchPending(input);
+	} catch (err) {
+		throw withoutQueryText(err);
+	}
+}
+
+export const TRY_AGAIN_MESSAGE =
+	"Something went wrong saving that page. Please try again.";
+
+/**
+ * A driver failure arrives as `Failed query: … params: …`, which holds
+ * visitors' contact details and would be shown to the officer. Both writes here
+ * pass what they throw through this. A plain `Error` carrying a deliberate
+ * sentence is returned as it is.
+ */
+function withoutQueryText(err: unknown): unknown {
+	if (isDeadlock(err) || isLockTimeout(err)) {
+		return new Error(CLUB_BUSY_MESSAGE, { cause: err });
+	}
+	const driver =
+		err instanceof DrizzleQueryError ||
+		(err instanceof Error && err.message.startsWith("Failed query:"));
+	return driver ? new Error(TRY_AGAIN_MESSAGE, { cause: err }) : err;
+}
+
+async function patchPending(input: {
+	pendingId: string;
+	userId: string;
+	edit: PendingEntryEdit;
+}): Promise<PendingPlanView> {
 	const resolved = await resolvePending(
 		input.pendingId,
 		input.userId,
@@ -553,6 +584,18 @@ export async function applyPendingPlan(input: {
 	userId: string;
 	planHash: string;
 }): Promise<ApplyPendingResult> {
+	try {
+		return await applyPending(input);
+	} catch (err) {
+		throw withoutQueryText(err);
+	}
+}
+
+async function applyPending(input: {
+	pendingId: string;
+	userId: string;
+	planHash: string;
+}): Promise<ApplyPendingResult> {
 	const resolved = await resolvePending(
 		input.pendingId,
 		input.userId,
@@ -633,12 +676,7 @@ export async function applyPendingPlan(input: {
 				};
 			}
 		}
-		// A row lock or a deadlock lost inside the apply arrives as the driver's
-		// `Failed query: … params: …`, which holds visitors' contact details and
-		// would be shown to the officer. Nothing was written, so say "try again".
-		if (isDeadlock(err) || isLockTimeout(err)) {
-			throw new Error(CLUB_BUSY_MESSAGE, { cause: err });
-		}
+		// A driver failure is rethrown here and reworded by `withoutQueryText`.
 		if (!(err instanceof McpError)) throw err;
 		// No `ARCHIVED` arm, for the same reason as the render path: the archive
 		// refusal inside the lock comes from `assertStillClubAdmin` as a plain
