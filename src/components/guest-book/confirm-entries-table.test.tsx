@@ -338,7 +338,9 @@ describe("a line for a guest already on file (#1895)", () => {
 			{ ...onFile, renameFrom: { name: "Sasha", preferredName: "Sash" } },
 			entry,
 		);
-		expect(document.body.textContent).toContain("Replaces goes by Sash.");
+		expect(document.body.textContent).toContain(
+			"Replaces the goes-by name Sash.",
+		);
 	});
 
 	it("names no goes-by replacement when the rename keeps it", () => {
@@ -346,7 +348,9 @@ describe("a line for a guest already on file (#1895)", () => {
 			{ ...onFile, renameFrom: { name: "Old", preferredName: "Sasha" } },
 			entry,
 		);
-		expect(document.body.textContent).not.toContain("Replaces goes by");
+		expect(document.body.textContent).not.toContain(
+			"Replaces the goes-by name",
+		);
 	});
 
 	it("says an earlier line saves the value a later line differs from", () => {

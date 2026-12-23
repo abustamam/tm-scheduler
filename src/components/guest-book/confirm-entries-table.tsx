@@ -303,7 +303,7 @@ export function ConfirmEntriesTable({
 															line.renameFrom.preferredName !==
 																line.renameOffer.preferredName ? (
 																<span className="block text-muted-foreground">
-																	Replaces goes by{" "}
+																	Replaces the goes-by name{" "}
 																	{line.renameFrom.preferredName}.
 																</span>
 															) : null}
