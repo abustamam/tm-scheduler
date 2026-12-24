@@ -266,9 +266,9 @@ type GuestKeys = {
 	email: string | null;
 	/**
 	 * The guest row's own note (#1157): an address typed without an officer's
-	 * session. It matches this card, and is never a Person fact. Optional because a
-	 * candidate a caller synthesises (the guest-book plan's not-yet-created guests)
-	 * has none.
+	 * session. It matches this card, and is never a Person fact. Every loader
+	 * selects it; optional only so a test fixture that builds a candidate by hand
+	 * can leave it out (absent reads as null).
 	 */
 	bookEmail?: string | null;
 	phone: string | null;
