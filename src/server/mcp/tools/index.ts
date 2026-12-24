@@ -30,6 +30,7 @@ import { deleteAgendaTemplateTool } from "./delete-agenda-template";
 import { duplicateAgendaTemplateTool } from "./duplicate-agenda-template";
 import { editAgendaTool } from "./edit-agenda";
 import { editAgendaTemplateTool } from "./edit-agenda-template";
+import { editGuestTool } from "./edit-guest";
 import { editMeetingTool } from "./edit-meeting";
 import { editMemberTool } from "./edit-member";
 import { editRoleSlotsTool } from "./edit-role-slots";
@@ -121,6 +122,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 	setContactPreferenceTool,
 	addMembersTool,
 	editMemberTool,
+	editGuestTool,
 	setMemberStandingTool,
 	mergeGuestsTool,
 	mergeMembersTool,

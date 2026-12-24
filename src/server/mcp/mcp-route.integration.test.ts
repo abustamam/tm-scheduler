@@ -212,6 +212,7 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			"duplicate_agenda_template",
 			"edit_agenda",
 			"edit_agenda_template",
+			"edit_guest",
 			"edit_meeting",
 			"edit_member",
 			"edit_role_slots",
@@ -880,6 +881,14 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 				keepGuestId: contactful!.id,
 				absorbGuestId: dupe!.id,
 			}),
+			// #1909. A preview only: the other guest holds the address and the
+			// number, so the plan is blocked and shows both contacts, masked.
+			toolsCall("edit_guest", {
+				clubId: seed.clubId,
+				guestId: contactful!.id,
+				email: "dupe.address@example.com",
+				phone: "+15559876543",
+			}),
 			toolsCall("merge_members", {
 				clubId: seed.clubId,
 				keepMemberId: mergeKeep!.id,
@@ -985,6 +994,11 @@ describe.skipIf(!hasTestDb)("/api/mcp (#773)", () => {
 			);
 		}
 		expect(isErrorByTool.get("merge_members")).toBe(false);
+		// #1909: the edit preview succeeded and shows before and after, masked.
+		expect(isErrorByTool.get("edit_guest")).toBe(false);
+		for (const m of maskedBoth) {
+			expect(rawByTool.get("edit_guest")).toContain(m);
+		}
 		for (const m of [
 			maskEmail("roster.keeper@example.com"),
 			maskPhone("+15555556666"),
