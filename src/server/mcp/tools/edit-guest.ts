@@ -4,16 +4,20 @@
  * (`updateGuest`), writing through THE SAME WRITER: `applyUpdateGuest`
  * (guest-pipeline-logic.ts). No rule of the edit is reimplemented as a gate.
  *
- * Two ways it differs from `edit_member`:
+ * A refused contact change fails the WHOLE edit, the name included (unlike
+ * `edit_member`, which saves the rest): the contact is locked
+ * (`guestContactRefusalFor`), or `findGuestForContact` finds another guest in
+ * the club with that email, or with that phone under an agreeing name (a shared
+ * household phone under another name is allowed, as in the app). The preview
+ * predicts both as blocking items, and apply returns `BLOCKED` before reaching
+ * the writer while one stands. The writer re-checks under its own locks.
  *
- * - A refused contact change fails the WHOLE edit, the name included: the
- *   contact is locked (`guestContactRefusalFor`), or another guest in the club
- *   already holds that email or phone (`findGuestForContact`). The preview
- *   predicts both as blocking items, and apply returns `BLOCKED` while one
- *   stands. A prediction, not the gate: the writer's own WHERE decides.
- * - `applyUpdateGuest` CLEARS `preferredName` when omitted, so this tool passes
- *   the current `name` and `preferredName` through when the caller did not send
- *   them. `email` and `phone` are forwarded only when the caller sent them.
+ * As in `edit_member`, an omitted `preferredName` would be CLEARED by the
+ * writer, so the current `name` and `preferredName` are passed through when the
+ * caller did not send them. `email` and `phone` are forwarded only when sent.
+ *
+ * Saving any edit on a guest who is left with an email also removes the card's
+ * unconfirmed guest-book address (`guests.bookEmail`); the plan says so.
  *
  * Email and phone are MASKED in every response, before and after. The plan hash
  * covers the raw values, current and requested, because two different addresses
@@ -98,6 +102,8 @@ interface Change {
 	field: Field;
 	before: string | null;
 	after: string | null;
+	/** Set when the masked `before` and `after` read the same. */
+	note?: string;
 }
 
 interface Plan {
@@ -105,6 +111,8 @@ interface Plan {
 	/** Only fields whose value would differ; email and phone masked. */
 	changes: Change[];
 	blocking: { code: "CONTACT_LOCKED" | "CONTACT_IN_USE"; message: string }[];
+	/** The unconfirmed guest-book address (masked) this edit would remove. */
+	clearsGuestBookEmail?: string;
 }
 
 interface Built {
@@ -115,6 +123,26 @@ interface Built {
 }
 
 const blankToNull = (v: string | null | undefined) => v?.trim() || null;
+
+export const SAME_MASK_NOTE =
+	"The value does differ; only the masked forms look the same.";
+export const STORED_PREFERRED_NAME_TOO_LONG_MESSAGE =
+	"the STORED goes-by name is longer than 80 characters, so this edit cannot keep it. Send a shorter preferredName, or null, in the same call.";
+
+/** `maskPhone` returns null for text with no digits, which is still a value. */
+const showPhone = (p: string | null | undefined) =>
+	maskPhone(p) ?? (p?.trim() ? "•••" : null);
+
+const contactChange = (
+	field: "email" | "phone",
+	before: string | null,
+	after: string | null,
+): Change => ({
+	field,
+	before,
+	after,
+	...(before !== null && before === after ? { note: SAME_MASK_NOTE } : {}),
+});
 
 type Args = z.infer<z.ZodObject<typeof inputSchema>>;
 
@@ -130,6 +158,7 @@ async function build(
 			preferredName: guests.preferredName,
 			email: people.email,
 			phone: people.phone,
+			bookEmail: guests.bookEmail,
 		})
 		.from(guests)
 		.innerJoin(people, eq(people.id, guests.personId))
@@ -152,7 +181,12 @@ async function build(
 		throw new McpError(
 			"VALIDATION",
 			parsed.error.issues
-				.map((i) => `${i.path.join(".") || "input"}: ${i.message}`)
+				.map((i) => {
+					const path = i.path.join(".") || "input";
+					const stored =
+						path === "preferredName" && args.preferredName === undefined;
+					return `${path}: ${stored ? STORED_PREFERRED_NAME_TOO_LONG_MESSAGE : i.message}`;
+				})
 				.join("; "),
 		);
 	}
@@ -184,18 +218,14 @@ async function build(
 		phone !== cur.phone &&
 		phone !== toStoredPhone(cur.phone, cc);
 	if (emailChanged) {
-		changes.push({
-			field: "email",
-			before: maskEmail(cur.email),
-			after: maskEmail(email),
-		});
+		changes.push(
+			contactChange("email", maskEmail(cur.email), maskEmail(email)),
+		);
 	}
 	if (phoneChanged) {
-		changes.push({
-			field: "phone",
-			before: maskPhone(cur.phone),
-			after: maskPhone(phone),
-		});
+		changes.push(
+			contactChange("phone", showPhone(cur.phone), showPhone(phone)),
+		);
 	}
 
 	const blocking: Plan["blocking"] = [];
@@ -225,8 +255,21 @@ async function build(
 		}
 	}
 
+	// The writer drops the note whenever the guest is left with an email, even on
+	// a name-only edit. An edit with no changes never calls the writer.
+	const resultingEmail = emailChanged ? email : cur.email;
+	const clears =
+		changes.length > 0 && resultingEmail !== null
+			? maskEmail(cur.bookEmail)
+			: null;
+
 	return {
-		plan: { guestId, changes, blocking },
+		plan: {
+			guestId,
+			changes,
+			blocking,
+			...(clears ? { clearsGuestBookEmail: clears } : {}),
+		},
 		raw: { current: cur, next: { ...input, email, phone } },
 		input,
 	};
@@ -247,13 +290,18 @@ export const editGuestTool: McpToolDefinition = {
 			"Correct one guest's name, goes-by name (preferredName), email or " +
 			"phone, as a club admin would on the guest board. Id from " +
 			"find_people. Send only what changes: omitted fields are left as they " +
-			"are. Call once WITHOUT planHash to preview: it writes nothing and shows " +
+			"are. For a guest who has already joined, correct the roster entry " +
+			"with edit_member, since a guest-name edit does not change it. Call " +
+			"once WITHOUT planHash to preview: it writes nothing and shows " +
 			"each changed field before and after (email and phone masked), any " +
-			"blocking item, and a planHash. Show the plan to the user in full; " +
+			"blocking item, any unconfirmed guest-book address the edit would " +
+			"remove, and a planHash. Show the plan to the user in full; " +
 			"after they agree, call again with the same input plus the planHash. " +
 			"A contact change is blocked when the person has signed in or is or was " +
-			"a member, or another guest in the club has that email or phone; a " +
-			"blocked edit writes nothing, the name included. GavelUp messages no one.",
+			"a member, or another guest in the club has that email, or has that " +
+			"phone under a matching name (one phone shared under different names " +
+			"is allowed); a blocked edit writes nothing, the name included. " +
+			"GavelUp messages no one.",
 		inputSchema,
 	},
 	handler: async (rawInput, ctx) => {
@@ -313,6 +361,9 @@ export const editGuestTool: McpToolDefinition = {
 			applied: true,
 			clubId: club.clubId,
 			changed: p.changes,
+			...(p.clearsGuestBookEmail
+				? { clearedGuestBookEmail: p.clearsGuestBookEmail }
+				: {}),
 			note: "GavelUp tells no one. Let the guest know yourself if they should hear of this.",
 		};
 	},
