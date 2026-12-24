@@ -810,10 +810,15 @@ export async function plan(
 		]
 			.filter(Boolean)
 			.join(" and ");
-		const earlierLine = `an earlier line on this page saves that ${sharedText}.`;
+		const savedEarlier = `earlier line on this page saves that ${sharedText}.`;
 		// An earlier new line cannot be picked, so say what to do if it is them.
-		const dropOrSay =
-			"Drop this line if it is the same visitor, or say who this is, or that it is someone new.";
+		// "Say who this is" only when the picker has someone to pick: guests only.
+		const dropOrSay = (offered: GuestBookCandidate[]) =>
+			`Drop this line if it is the same visitor, or ${
+				offered.some((c) => c.kind === "guest")
+					? "say who this is, or that"
+					: "say that"
+			} it is someone new.`;
 
 		if (m.outcome === "ambiguous") {
 			// The pending holders and goes-by hits are offered beside what the
@@ -825,13 +830,20 @@ export async function plan(
 					...candidates.filter(goesByHit),
 				]),
 			].map(guestCandidateOf);
-			return unresolved(
-				m.reason,
+			const onFile =
 				m.reason === "phone_name_disagree"
 					? "that phone number is on file under a different name."
-					: "a guest with that name is already on file and this line has no email or phone.",
-				offered,
-			);
+					: "a guest with that name is already on file and this line has no email or phone.";
+			// The line may also repeat an earlier one: without saying so, "someone
+			// new" would create that visitor twice.
+			return shared.size > 0
+				? unresolved(
+						m.reason,
+						`${onFile} An ${savedEarlier}`,
+						offered,
+						dropOrSay(offered),
+					)
+				: unresolved(m.reason, onFile, offered);
 		}
 
 		// A line that did not resolve by contact is still a possible duplicate
@@ -866,7 +878,12 @@ export async function plan(
 			MAX_NEAR_NAME_CANDIDATES,
 		);
 		if (shared.size > 0) {
-			return unresolved("earlier_line_contact", earlierLine, close, dropOrSay);
+			return unresolved(
+				"earlier_line_contact",
+				`an ${savedEarlier}`,
+				close,
+				dropOrSay(close),
+			);
 		}
 		// The same name twice with nothing to tell the two apart.
 		if (
@@ -875,10 +892,10 @@ export async function plan(
 			plannedNew.some((p) => namesAgree(p.name, raw.name))
 		) {
 			return unresolved(
-				"name_only",
-				"an earlier line on this page has the same name and this line has no email or phone.",
+				"earlier_line_name",
+				"an earlier line on this page has a matching name and this line has no email or phone.",
 				close,
-				dropOrSay,
+				dropOrSay(close),
 			);
 		}
 		if (close.length === 0) return asNew();

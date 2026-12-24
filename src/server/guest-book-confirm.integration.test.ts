@@ -2241,8 +2241,10 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 		const { ids, message } = offeredIds(view, 1);
 		expect(ids).toEqual([]);
 		expect(message).toContain(`an earlier line on this page saves ${what}`);
-		expect(message).toContain("Drop this line if it is the same visitor");
-		expect(message).not.toMatch(/on file/);
+		expect(message).toContain(
+			"Drop this line if it is the same visitor, or say that it is someone new.",
+		);
+		expect(message).not.toMatch(/on file|say who/);
 
 		const answered = await answerNew(id, view, 1);
 		expect((await apply(id, answered.planHash)).ok).toBe(true);
@@ -2256,8 +2258,22 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 		const view = editable(await load(id));
 		const { ids, message } = offeredIds(view, 1);
 		expect(ids).toEqual([]);
-		expect(message).toContain("an earlier line on this page has the same name");
-		expect(message).not.toMatch(/on file|saves that/);
+		expect(message).toContain(
+			"an earlier line on this page has a matching name",
+		);
+		expect(message).not.toMatch(/on file|saves that|say who/);
+		// The reason reaches an MCP caller only.
+		const mcp = (await recordGuestBookTool.handler(
+			{
+				clubId: seed.clubId,
+				meetingDate: pastMeetingDate,
+				entries: [{ name: "Jane Roe" }, { name: "Jane Roe" }],
+			},
+			{ rawToken: token },
+		)) as { blocking: { detail?: { reason?: string } }[] };
+		expect(mcp.blocking.map((b) => b.detail?.reason)).toEqual([
+			"earlier_line_name",
+		]);
 		const answered = await answerNew(id, view, 1);
 		expect((await apply(id, answered.planHash)).ok).toBe(true);
 		expect((await rows()).guests).toHaveLength(2);
@@ -2283,7 +2299,37 @@ describe.skipIf(!hasTestDb)("the guest-book confirm page (#806)", () => {
 		const id = await preview([{ name: ALEX.name, email: ALEX.email }, ALEX]);
 		const view = editable(await load(id));
 		expect(view.lines.map((l) => l.outcome)).toEqual(["new", "ambiguous"]);
-		expect(offeredIds(view, 1).ids).toEqual([sasha.id]);
+		const { ids, message } = offeredIds(view, 1);
+		expect(ids).toEqual([sasha.id]);
+		// Without the earlier line, "someone new" would create this visitor twice.
+		expect(message).toContain("that phone number is on file");
+		expect(message).toContain("An earlier line on this page saves that email.");
+		expect(message).toContain(
+			"Drop this line if it is the same visitor, or say who this is, or that it is someone new.",
+		);
+		expect(message).not.toMatch(/Sasha|example\.com|555/);
+	});
+
+	it("offers nothing to say when only a member can be hinted", async () => {
+		const [person] = await testDb
+			.insert(people)
+			.values({ name: "Aaron Boyd" })
+			.returning({ id: people.id });
+		await testDb.insert(members).values({
+			clubId: seed.clubId,
+			personId: person?.id as string,
+			name: "Aaron Boyd",
+		});
+		const view = editable(
+			await load(
+				await preview([QUINN, { name: "Aaron Boyd", email: HOUSEHOLD }]),
+			),
+		);
+		const { ids, message } = offeredIds(view, 1);
+		expect(ids).toEqual([]);
+		expect(view.blocking[0]?.candidates.map((c) => c.kind)).toEqual(["member"]);
+		expect(message).toContain("Drop this line");
+		expect(message).not.toContain("say who");
 	});
 
 	it("absorbs a repeated line once the earlier one answered for that phone", async () => {
